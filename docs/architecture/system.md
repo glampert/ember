@@ -1,0 +1,306 @@
+# System Layer (`ember::sys`)
+
+The system layer wraps the platform: kernel primitives, IOP modules, file IO, save storage and
+input. Shared code lives in `engine/sys/`, platform code in `engine/ps2/sys/` and
+`engine/pc/sys/`. See [overview.md](overview.md).
+
+## 1. Threads and kernel primitives
+
+These are RAII, move-only wrappers over EE kernel objects on PS2 and over standard library
+equivalents on PC.
+
+```cpp
+namespace ember::sys {
+class Semaphore {                 // PS2: CreateSema/WaitSema/iSignalSema; PC: std::counting_semaphore
+public:
+    bool init(u32 initial, u32 max, const char* debug_name);
+    void wait();
+    bool try_wait();
+    void signal();
+    void signal_from_interrupt(); // PS2: iSignalSema; only valid inside an interrupt handler
+    ~Semaphore();
+};
+class Mutex { /* Semaphore(1, 1) on PS2 */ };
+class ScopedLock { /* ... */ };
+
+enum class ThreadPriority : u8 { HiresPass, Main, Loader, Network, Idle };   // relative to main
+struct ThreadDesc {
+    const char* name;
+    void (*entry)(void* user);
+    void* user;
+    void* stack;                  // static array or mem::alloc(Tag::Core, Align16)
+    u32 stack_bytes;
+    ThreadPriority priority;
+};
+class Thread {
+public:
+    bool start(const ThreadDesc& desc);
+    void join();
+    ~Thread();
+};
+
+void sleep_us(u32 microseconds);
+} // namespace ember::sys
+
+namespace ember::sys::ps2 {
+class InterruptHandler {          // AddIntcHandler / EnableIntc, removed on destruction
+public:
+    bool install(s32 cause, s32 (*handler)(s32), void* arg);
+    ~InterruptHandler();
+};
+class Alarm;                      // SetAlarm wrapper
+}
+```
+
+### 1.1 Thread priority contract (PS2)
+
+The EE kernel does not time-slice. A thread runs only when every thread of higher priority is
+blocked. The table below is therefore part of the engine's contract, not a tuning detail.
+
+| Thread | Priority | Runs when |
+|---|---|---|
+| Hi-res pass | highest | woken by the H-blank timer interrupt during hi-res modes |
+| Main | main | always, except while it sleeps (vsync, `aio` wait, SIF RPC) |
+| Loader | main + 1 | main sleeps (vsync wait sleeps on a semaphore, never spins) |
+| Network / debug link | main + 2 | main and loader both sleep |
+
+Other rules carried over:
+- Interrupt handlers for the GS (`INTC_GS`) must handle every pending event and toggle the
+  interrupt mask on the way out, because the INTC is edge-triggered. Read the mask with
+  `GsGetIMR`: `GsPutIMR` returns the new mask, not the old one.
+- ps2sdk uses timers T2 and T3. T0 and T1 are free for Ember; T1 is the hi-res H-blank counter.
+
+## 2. IOP modules (`ember::sys::iop`)
+
+```cpp
+namespace ember::sys::iop {
+enum class ModuleId : u8 { Sio2man, Padman, Mcman, Mcserv, Iomanx, Filexio, Dev9, Atad, Hdd, Pfs,
+                           Bdm, BdmFatfs, Usbd, UsbmassBd, Ps2kbd, Libsd, EmberAudio,
+                           Netman, Smap, Ps2ip, Count };
+enum class Source : u8 { Rom, Embedded, File };
+struct ModuleDesc {
+    ModuleId id;
+    const char* name;
+    Source source;
+    std::span<const u8> image;      // Embedded: .bootdata blob
+    const char* args;               // e.g. ps2hdd "-o 4 -n 20"
+    const char* resident_library;   // reuse an already-resident module (smod/slib probe)
+    u32 depends_mask;
+};
+enum class BootProfile : u8 { HostFs, Usb, Hdd, Disc };
+class ModuleManager {
+public:
+    bool boot(BootProfile profile);   // reset IOP (not on HostFs), sbv patches, start core set
+    bool require(ModuleId id);        // starts id + its dependencies on demand
+    bool is_loaded(ModuleId id) const;
+    void release_boot_data();         // returns .bootdata to the heap
+};
+}
+```
+
+### 2.1 Boot sequence (ported from doom3-bfg-ps2 / quake2-ps2 `iop_boot.cpp`)
+
+```
+detect boot device from argv[0]
+ ├─ host: (PCSX2 / ps2link) → no IOP reset; sbv_patch_enable_lmb + sbv_patch_fileio
+ └─ otherwise → SifIopReset("", 0) + SifIopSync; sbv patches (LMB, prefix check)
+                ├─ iomanX → fileXio (buffer raised from 16 to 64 KiB)
+                ├─ Hdd profile:  dev9 → atad → ps2hdd "-o 4 -n 20" → ps2fs "-m 1 -o 16 -n 40" → mount pfs0:
+                ├─ Usb profile:  bdm → bdmfs_fatfs → usbd → usbmass_bd → poll mass0..9: (≤ 10 s)
+                └─ Disc profile: libcdvd (own ISO9660 reader, see §3)
+then on demand: SIO2MAN/PADMAN (ROM), MCMAN/MCSERV (ROM), libsd + ember_audio, usbd + ps2kbd, netman + smap + ps2ip
+```
+
+Rules:
+- **Always reset the IOP on console boots.** A launcher's leftover modules (e.g. `usbhdfsd`)
+  froze runs in quake2-ps2.
+- ROM SIO2MAN/PADMAN ⇒ ROM MCMAN/MCSERV. ps2sdk's own `mcman` needs ps2sdk's `sio2man`, so
+  the two families cannot be mixed. Each ROM module loads once.
+- **Never** LOADFILE an IRX straight off `mass:`; that overflowed a 2 KB IOP stack. The EE
+  reads the file and calls `SifExecModuleBuffer`.
+- A launcher can leave a pad port open that keeps DMAing into EE memory. Pad init closes both
+  ports first.
+
+## 3. File IO (`ember::sys::fs`)
+
+One API covers host, USB, HDD, disc and memory card.
+
+```cpp
+namespace ember::sys::fs {
+enum class Device : u8 { Host, Usb, Hdd, Disc, MemoryCard, Count };   // PC: Host + user data dir
+enum class Priority : u8 { Critical, High, Normal, Low };
+enum class WriteMode : u8 { Truncate, Append };
+
+// Engine paths are device-independent ("data/levels/graybox.epk"); mounts map prefixes to devices.
+bool mount(const char* engine_prefix, Device device, const char* device_root);   // "data/" → "cdrom0:\DATA\"
+
+class ReadFile {                  // read-only: assets, configs (all devices)
+public:
+    bool open(const char* path);
+    u32  read(void* dst, u32 bytes);
+    bool seek(u64 offset);
+    u64  size() const;
+    void close();
+};
+
+class WriteFile {                 // write: logs, captures, saves (host/USB/HDD/MC; never disc)
+public:
+    bool open(const char* path, WriteMode mode);
+    u32  write(const void* src, u32 bytes);
+    bool flush();                 // PFS: fileXioSync
+    void close();                 // FatFs persists data only on close
+};
+
+struct FileId { u16 index; u16 generation; };
+struct ReadRequest {
+    FileId file;
+    u64 offset;
+    u32 bytes;
+    void* dest;                   // 64-B aligned, size rounded to 64 B (SIF DMA target)
+    Priority priority;
+};
+struct Piece { u64 offset; u32 bytes; void* dest; };
+struct Ticket { u16 slot; u16 sequence; };
+enum class Status : u8 { Pending, InFlight, Done, Failed, Cancelled };
+
+class AsyncReader {               // loader thread, 32 KiB chunks, re-picks the best request per chunk
+public:
+    bool init(u32 max_requests);
+    FileId open(const char* path);
+    void close(FileId file);
+    Ticket submit(const ReadRequest& request);
+    Ticket submit_gather(FileId file, std::span<const Piece> pieces, Priority priority);
+    Status poll(Ticket ticket) const;
+    u32  progress(Ticket ticket) const;
+    bool cancel(Ticket ticket);
+    void wait(Ticket ticket);     // sleeps; lets the loader run
+};
+}
+```
+
+### 3.1 Devices
+
+| Device | PS2 implementation | Notes |
+|---|---|---|
+| Host | `host:` via ROM FILEIO (PCSX2 HostFs, ps2link) | `sbv_patch_fileio`: ROM FILEIO's `remove()` also runs `mkdir` |
+| Usb | `mass0-9:` via bdm + FatFs, through fileXio | data persists only on `close()` |
+| Hdd | `pfs0:` via APA/PFS, through fileXio | needs `fileXioSync`; mounting a large APA chain is slow |
+| Disc | own ISO9660 index + `sceCdRead` (port of quake2-ps2 `cdvd_device`) | no `cdfs.irx` (limited to 4 open files and 16 KiB reads); polls `sceCdSync(1)` + `DelayThread`, since `sceCdSync(0)` spins |
+| MemoryCard | libmc | at most 3 open handles; no `O_TRUNC`; `mcInit` spins forever if MCSERV is not running |
+
+Paths always carry a device prefix, because libcglue rewrites paths that lack one. On PC,
+every device maps to a directory.
+
+### 3.2 Async loader rules
+- The loader thread never allocates, logs, opens or closes files. It only reads into memory it
+  was given.
+- Destinations are SIF DMA targets: 64-byte aligned and whole 64-byte units. Missing a
+  `SyncDCache` corrupted CLUTs on a real console but not in PCSX2.
+- Gathered reads matter. Hardware is latency-bound: about 33 ms per read on USB and 12 ms on
+  HDD, measured in doom3-bfg-ps2.
+- The USB keyboard poll is itself a file read on the IOP. While a loader read is in flight it
+  can stall a frame for about 300 ms (§5), so it backs off while the loader is busy.
+
+## 4. Save game storage (`ember::sys::save`)
+
+Save storage resolves to either the memory card or a plain file. On PC it is always a file.
+
+```cpp
+namespace ember::sys::save {
+enum class DeviceKind : u8 { MemoryCard, File };   // PC: always File
+struct IconDesc { std::span<const u8> icon_sys; std::span<const u8> icon; };
+struct StorageConfig {
+    DeviceKind kind;
+    const char* title_id;          // memory card directory, e.g. "EMBER-TPG"
+    const char* file_root;         // File: "<boot drive>/save/" or the PC user data dir
+    const IconDesc* icon;          // icon.sys + icon for the PS2 browser (MC only)
+};
+enum class SlotState : u8 { Empty, Valid, Corrupt, Incompatible };
+struct SlotInfo { SlotState state; u32 bytes; u64 timestamp; FixedString<32> label; };
+
+class SaveStorage {
+public:
+    bool init(const StorageConfig& config);
+    SlotInfo query(u32 slot);
+    bool write(u32 slot, std::span<const u8> data, const char* label);   // deflate + CRC, A/B write
+    bool read(u32 slot, Array<u8>* out);                                 // inflate + CRC check
+    bool erase(u32 slot);
+    bool busy() const;                // true while the device is being written (show a notice)
+    const char* last_error() const;   // message for the player
+};
+}
+```
+
+This is a port of quake2-ps2's `src/ps2/save/` (slot archive, memory card and drive devices,
+`mc_icon`).
+- **Format.** Each slot is an archive: a header, an entry table, then miniz-deflated blobs.
+  Each slot is CRC-32 checked and stamped with a game version fingerprint, so incompatible
+  saves are reported, not loaded.
+- **A/B writes.** Each slot has two copies and the newer valid one wins, so a failed write
+  never loses the previous save.
+- **Notices.** Messages like "Saving, do not remove the memory card" are the game's job;
+  `busy()` tells it when to show one.
+- **Icons.** The memory card directory gets `icon.sys` and an icon so the PS2 browser shows the
+  save properly.
+
+## 5. Input (`ember::sys::input`)
+
+```cpp
+namespace ember::sys::input {
+enum class Button : u8 { Up, Down, Left, Right, Cross, Circle, Square, Triangle,
+                         L1, R1, L2, R2, L3, R3, Start, Select, Count };
+struct PadState {
+    u32 buttons;                  // held, bit per Button
+    u32 pressed;                  // went down this frame
+    u32 released;                 // went up this frame
+    f32 left_x, left_y, right_x, right_y;   // dead zone applied, [-1, 1]
+    bool connected;
+};
+struct KeyEvent { u8 usage; bool down; };   // USB HID usage
+struct InputFrame { u32 frame; PadState pad; FixedArray<KeyEvent, 16> keys; };
+
+class InputSystem {
+public:
+    bool init();
+    void poll(InputFrame* out);
+    s32  active_pad_port() const;    // -1 when no controller is connected
+    void set_rumble(u8 small_motor, u8 large_motor);
+};
+
+class Keyboard {                     // optional, opt-in
+public:
+    bool init();                     // loads usbd + ps2kbd on demand
+    void poll(InputFrame* out);
+};
+
+class InputRecorder { public: bool start(const char* path); void record(const InputFrame& frame); void stop(); };
+class InputPlayer   { public: bool load(const char* path); bool next(InputFrame* out); };   // .einp, delta-coded
+}
+```
+
+**Pad (PS2).** Ported from quake2-ps2's `pad.cpp` and `rumble.cpp`.
+- Both ports are opened (`padPortOpen` with a 64-byte-aligned DMA area), and the libpad state
+  machine runs per port: `padInfoMode` → `padSetMainMode(DUALSHOCK, LOCK)` → `padInfoAct` /
+  `padSetActAlign` for the actuators → `padRead`.
+- The first controller that connects, on port 0 or port 1, becomes the active pad. Unplugging
+  it re-runs detection, and the active pad switches if a controller is connected to the other
+  port.
+- The dead zone is 0.25, because worn pads drift.
+
+**USB keyboard.** Opt-in.
+- The application creates a `Keyboard` itself. If it never does, the IRX modules are not loaded,
+  nothing is polled, and `--gc-sections` drops the code.
+- Once enabled, it uses `ps2kbd` in raw non-blocking mode and maps HID usages to engine keys.
+- Each poll is a file read on the IOP, which was measured stalling a frame for about 300 ms
+  behind a loader read. So the poll rate drops while the loader is busy, and drops to 4 Hz
+  while the keyboard is idle.
+
+**PC.** glfw gamepad and keyboard map to the same structures.
+
+**Recording and playback.**
+- `.einp` files hold a header, then delta-coded `InputFrame`s.
+- Playback injects input at `poll()`, so the game sees exactly what was recorded.
+- Determinism contract: gameplay runs on a fixed tick, the RNG is seeded, and smoketests run
+  with `assets::Mode::BlockingAtFence` so streaming timing cannot change gameplay.
+- Replays are deterministic per platform, not across platforms, because EE and host float
+  rounding differ.

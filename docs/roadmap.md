@@ -1,0 +1,259 @@
+# Ember Roadmap
+
+Milestones build toward two vertical slices of `samples/third-person-game`. Each milestone ends
+with an **acceptance gate**. A gate passes only when its checks run in CI on PC, in PCSX2, and
+on real PS2 hardware wherever performance or hardware behaviour is involved. The architecture
+is in [architecture/overview.md](architecture/overview.md); decisions are in
+[decisions.md](decisions.md).
+
+```
+M0 Foundations ─▶ M1 Core ─▶ M2 System ─▶ M3 Low-level gfx ─▶ M4 Assets v1 ─▶ M5 Renderer v1 ─▶ M6 World/anim/physics
+                                                                   │                                   │
+                                                                   └─▶ M7 Audio (parallel after M4) ───┤
+                                                                                                       ▼
+                                                              ★ Slice v1: third-person-game (resident level + SFX) ★
+                                                                                                       ▼
+                         M8 Renderer v2 ─▶ M9 Streaming heap · level streaming · video
+                                                                   ▼
+                                     ★ Slice v2: multi-section streamed level ★ ─▶ M10 Hi-res ─▶ M11 Ship hardening
+```
+
+---
+
+## M0: Foundations
+
+The git repo and these documents already exist.
+
+- [ ] `LICENSE-MIT` + `LICENSE-APACHE`, `README.md`.
+- [ ] Submodules in `external/`: imgui, glfw, miniaudio, miniz, volk, Vulkan-Headers,
+      VulkanMemoryAllocator, pl_mpeg, oxide-vcl (pinned commits).
+- [ ] CMake: `cmake/toolchains/ps2-ee.cmake` and `ps2-iop.cmake`; `EmberOptions`,
+      `EmberWarnings`, `EmberVu`, `EmberIrx`, `EmberGame`, `EmberTests`; `CMakePresets.json`
+      with every preset in [build.md](architecture/build.md).
+- [ ] Submodule-ready layout: the `ember/` include prefix, a check of the checkout directory
+      name, target-scoped flags, `PROJECT_IS_TOP_LEVEL` gating.
+- [ ] `engine/config.h`, `engine/types.h`, a minimal `assert.h`/`log.h`.
+- [ ] Minimal test framework and runner (`EMBER_TEST`, `EMBER_TESTS_DONE` marker).
+- [ ] Hello programs: an ELF that clears the screen and logs in PCSX2; a PC window.
+- [ ] oxide-vusl custom command builds a trivial VU program; IRX embedding works with one module.
+- [ ] `AGENTS.md`, `CLAUDE.md` (→ AGENTS.md).
+- [ ] `.claude/rules/*.md`, seeded from both ports' rules and LESSONS_LEARNED and rewritten for
+      Ember.
+- [ ] Skills: build, test, run-pcsx2, cook, vu-program, new-module, capture.
+- [ ] Cargo workspace skeleton; `ember-run` v0 (PC + PCSX2 launch, marker parsing); `ember-lint`.
+- [ ] CI: `engine.yml` (ps2 container pinned by digest; Linux/macOS/Windows clang) and
+      `tools.yml`; docs-only changes skip CI.
+
+**Gate**
+- All 5 PS2 presets and the PC presets build in CI.
+- A test ELF reports `EMBER_TESTS_DONE passed=N failed=0` in PCSX2, and on PC under `pc-asan`.
+
+## M1: Core
+
+- [ ] Types, attributes, `Qword`, `copy_qword`/`store_qword`, `count_leading_zeros`.
+- [ ] Assert, log (sinks, channels, compile-out), `fatal_error`.
+- [ ] `mem`:
+  - small tier + TLSF, tags and ledgers, poison checks (port from doom3-bfg-ps2);
+  - `Alignment`, `LinearArena`, `DeferredObject`, `enter_main`;
+  - the `_ps2sdk_memory_init` hook.
+- [ ] Containers: `Array`, `FixedArray`, `RingBuffer`, `BitArray`, `FixedString`,
+      `IntrusiveList`, `HashMap`, `Pool`/`Handle`.
+- [ ] Hashing: FNV-1a 32/64, murmur fmix, `StringId`.
+- [ ] Math: types, scalar replacements (same polynomials on both platforms), VU0 macro-mode
+      routines with on-target tests.
+- [ ] JSON reader/writer with its own float parsing.
+- [ ] Time, `EMBER_PROFILE_SCOPE`, `FrameProfiler`.
+
+**Gate**
+- At least 90% line coverage of core on host.
+- Every core test passes on PC (`pc-asan`), in PCSX2 and on hardware.
+- Math results match between EE and host within documented tolerances.
+- A heap stress test (random alloc/free, mixed sizes and alignments) returns all ledgers to
+  baseline.
+
+## M2: System
+
+- [ ] Thread, Semaphore, Mutex, ScopedLock, InterruptHandler, Alarm (RAII); thread priority
+      contract.
+- [ ] `iop::ModuleManager`: boot profiles (HostFs, Usb, Hdd, Disc), sbv patches, resident
+      module probe, `release_boot_data`.
+- [ ] `fs`:
+  - mounts; devices for host, USB, HDD, disc (own ISO9660 + `sceCdRead`) and memory card;
+  - `ReadFile`/`WriteFile`;
+  - `AsyncReader` with priorities, gathered reads and cancellation.
+- [ ] `sys::save::SaveStorage`: slot archive, miniz, CRC, A/B writes, memory card icons; file
+      device on PC.
+- [ ] Input:
+  - pad with port 0/1 detection, rumble and dead zone;
+  - opt-in `Keyboard`; glfw on PC;
+  - `InputRecorder`/`InputPlayer`.
+- [ ] Crash handler, fatal screen, stack trace, symbolization in `ember-run`.
+- [ ] `ember-mcp` v0.
+
+**Gate**
+- Boots from USB, HDD, a disc image, and `host:` in PCSX2.
+- Async read soak test: 1 GiB of random reads with checksums, on USB and HDD.
+- Input record → replay produces identical per-frame state hashes.
+- Saves round-trip on memory card and file, including a simulated write failure (A/B recovery).
+- With the keyboard disabled, its symbols are absent from the ELF.
+
+## M3: Low-level graphics
+
+- [ ] `gs::Device`:
+  - NTSC/PAL, field/frame and 480p modes;
+  - the 3 frame formats × 2 depth formats, live `restart`;
+  - sleeping vsync, boot splash, VRAM capture.
+- [ ] `dma::DisplayList` + `ChainRing` (scratchpad, fromSPR drain, pipelined kick, fences, hang
+      dump).
+- [ ] `vif` encoders (shared with host tests).
+- [ ] `vu::ProgramManager` with passthrough, clipper and a test Static program.
+- [ ] `vram::Allocator`; image upload path.
+- [ ] Minimal 2D (sprites, rects, debug font).
+- [ ] PC: Vulkan device, swapchain, frame contexts, pipelines, uploads.
+
+**Gate**
+- A spinning lit cube with a 2D overlay runs at 60 fps NTSC / 50 PAL on hardware.
+- A mode-switch matrix test cycles every mode and format live without corruption.
+- A capture-compare smoketest passes on both platforms.
+
+## M4: Assets v1
+
+- [ ] `ember-formats` with C++ header codegen and CI `--check`.
+- [ ] `ember-gs`, `ember-vif`, `ember-tex` (palettization, mips, fallback mips).
+- [ ] `ember-mesh` (static and skinned meshes, VU batch partitioning, `.eanm` animations).
+- [ ] `ember-world` (graybox `.ewld`/`.ecol`, spawns from glTF `extras`).
+- [ ] `ember-pack` (with optional miniz); `ember-cook` (incremental cache).
+- [ ] C++: `AssetManager`, `Package`, loader tables, EE-side inflate, resident fallback mips.
+- [ ] PC conversion decoders (`gs_swizzle`, `vif_decode`, `adpcm`).
+
+**Gate**
+- The graybox level and the character glTF cook; a no-op re-cook takes under 1 s.
+- Both load on PS2 and PC.
+- Cooker output round-trips through the C++ decoders in host tests.
+
+## M5: Renderer v1
+
+- [ ] `renderer::Renderer`, `View`, `Canvas`; sort keys and radix sort; frustum culling (VU0).
+- [ ] Pipelines: Static (vertex colours), StaticLit (one directional + point lights), Skinned,
+      Sprite, Debug (`add_debug`).
+- [ ] Materials (pass tables); `TextureCache` with plan, repack and Belady eviction.
+- [ ] Bitmap fonts and HUD.
+- [ ] ImGui on both platforms with pad navigation; profiler, memory and VRAM windows; GPU
+      sampler; frame log.
+
+**Gate**
+- The graybox level plus 8 skinned characters run at 60 fps NTSC / 50 PAL on hardware, in the
+  32/16 profile.
+- Frame-log stage budgets ([budgets.md](architecture/budgets.md)) are met.
+- ImGui is fully navigable with a pad.
+- `-O2` vs `-O3` code size and performance are measured and recorded (decision D-9).
+
+## M6: World, animation, physics
+
+- [ ] `world::World`, `ComponentStore`, `System` interface and phases, deferred destroy.
+- [ ] Built-in components and systems ([world.md](architecture/world.md)).
+- [ ] Level spawn from `.ewld`.
+- [ ] `AnimationSystem`: clip sampling; idle/walk/run/jump blending; VU0 joint palettes.
+- [ ] `physics::CollisionWorld` (static BVH, raycast, capsule sweep, overlap);
+      `CharacterMover`.
+- [ ] `FollowCameraSystem` (orbit, spring arm with a collision sweep, look-ahead).
+- [ ] `samples/third-person-game` game code, built through `ember_add_game_executable`.
+
+**Gate**
+- Physics and ECS unit tests pass.
+- A character-controller smoketest with recorded input passes: stairs, ramps, ledges, slopes.
+
+## M7: Audio
+
+Can start in parallel after M4; must finish before slice v1.
+
+- [ ] `engine/ps2/iop_modules/ember_audio`:
+  - RPC server and command ring;
+  - voices, SPU2 RAM bank heap, streams with file reads on the IOP;
+  - status DMA back to the EE.
+- [ ] `audio::AudioSystem` (EE), `protocol.h`, 3D attenuation and pan.
+- [ ] `ember-audio`: ADPCM encoder, banks, streams, loop points.
+- [ ] PC miniaudio backend.
+
+**Gate**
+- A music stream plus 32 simultaneous SFX play with no EE stall over 0.5 ms.
+- Streams survive loader contention on disc and on USB.
+- A 1-hour soak shows no drift and no underrun.
+
+## ★ Slice v1: `samples/third-person-game`
+
+- An animated third-person character with idle/walk/run/jump, driven by the gamepad.
+- A follow camera that orbits on the right stick and does not clip through walls.
+- A graybox level with floors, ramps, stairs, platforms and obstacles, fully resident (no
+  section streaming).
+- Sound effects: footsteps keyed to the animation, jump and land sounds, ambient loops placed
+  in the level as 3D emitters, and a music stream.
+- A debug HUD and ImGui overlay.
+
+**Acceptance**
+- 60 fps NTSC / 50 fps PAL on real hardware.
+- Boots from USB and HDD, and from `host:` in PCSX2.
+- A recorded-input smoketest runs in CI on PC and in PCSX2, with capture compare.
+- Memory ledgers return to baseline after unloading the level.
+
+## M8: Renderer v2
+
+- [ ] Lightmapped Static world (baked layers, intensity atlases + vertex chroma).
+- [ ] Dynamic lightmap updates (quake2-ps2 style), budgeted per frame.
+- [ ] Environment-map pass.
+- [ ] VU1 particles (stateless emitters); VU0 micro-mode stateful particles as an experiment.
+- [ ] Section/portal visibility.
+
+**Gate**
+- A lit showcase level runs at 60 fps.
+- Dynamic-light page updates stay within their per-frame budget.
+
+## M9: Streaming heap, level streaming, video
+
+- [ ] `mem::StreamingHeap`: fenced compaction, pinning, relocation callbacks; stress tests.
+- [ ] Section-based streaming with per-type budgets, prefetch of neighbour sections, the jump
+      policy and logging of fallback mips.
+- [ ] `ember-video` and the `.emv` container; `video::MoviePlayer` (IPU/libmpeg, audio through
+      an ember_audio stream); pl_mpeg on PC.
+
+**Gate**
+- A large level streams from disc with the streaming heap at ≤ 18 MiB and no hitch over one
+  frame.
+- Fragmentation stays under 10% after 30 minutes.
+- A movie plays at full rate with A/V sync on hardware.
+
+## ★ Slice v2: streamed `third-person-game`
+
+The graybox level grows and splits into several sections (e.g. courtyard → corridor → tower →
+caves). Sections are connected through portals and doorways and stream in and out as the player
+crosses them, together with their textures, models, collision, SFX banks and music. The
+per-section budgets are set so that the whole level cannot be resident at once.
+
+**Acceptance**
+- A full traversal from USB and from a disc image completes with no hitch over one frame.
+- Every section texture is on screen within its prefetch window; any frame that shows a
+  fallback mip is logged.
+- Memory ledgers and the streaming heap return to baseline after a round trip.
+- A recorded-input smoketest of the full traversal runs on PC and in PCSX2.
+
+## M10: Hi-res
+
+- [ ] `gfx::hires::BeamRacer`: T1 H-blank counter and pass thread, ZBUF fixups,
+      `StripClassifier`/skip tags.
+- [ ] 720p and 1080i modes; watchdog fallback to 480p; hi-res content budget.
+- [ ] Captures composited from strips.
+
+**Gate**
+- Menus, a movie and slice v1 (reduced content) run stable for 1 hour on hardware at 720p.
+- No torn strips.
+
+## M11: Ship hardening
+
+- [ ] `net::DebugLink` (PC first, then PS2 network); `ember-mcp` v1.
+- [ ] LTO configurations measured; Release stripping verified (no log strings in the ELF).
+- [ ] ISO mastering with access-order layout; disc boot tests.
+- [ ] Full smoketest suite on hardware; documentation pass.
+
+**Gate**
+- Both slices pass their acceptance tests from a disc image on hardware.
+- CI is green on all presets.

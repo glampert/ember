@@ -1,0 +1,81 @@
+# Rust Tooling (`tools/`)
+
+Host tools are written in Rust: a single Cargo workspace on the latest stable Rust, formatted
+with rustfmt, and lint-clean under `cargo clippy --all-targets -- -D warnings`. Python is
+allowed for small scripts in `tools/scripts/`. See [overview.md](overview.md).
+
+## 1. Workspace
+
+```
+tools/
+├── Cargo.toml                 # [workspace], shared lints, edition 2024
+├── crates/
+│   ├── ember-formats/         # binary layouts + C++ header codegen
+│   ├── ember-gs/              # GS memory model
+│   ├── ember-vif/             # VIF packet builder/decoder
+│   ├── ember-tex/             # textures
+│   ├── ember-mesh/            # meshes, skins, animations
+│   ├── ember-world/           # levels, sections, collision
+│   ├── ember-audio/           # ADPCM encoding
+│   ├── ember-video/           # movie cooking
+│   ├── ember-pack/            # packages, disc layout
+│   ├── ember-cook/            # CLI driver (binary)
+│   ├── ember-run/             # run + test harness (binary)
+│   ├── ember-mcp/             # MCP server (binary)
+│   ├── ember-prof/            # frame log analysis (binary)
+│   └── ember-lint/            # C++ banned-API checks (binary)
+└── scripts/
+```
+
+| Crate | Purpose |
+|---|---|
+| `ember-formats` | `#[repr(C)]` layouts (bytemuck), versions, magic numbers. **Generates the C++ headers** in `engine/assets/formats/generated/`, with `static_assert`s on size and field offsets. `ember-cook codegen --check` runs in CI |
+| `ember-gs` | GS memory model: swizzle/unswizzle for PSMCT32/16 and PSMT8/4, CSM1 CLUT order, block and page math, footprint sizing (far-corner block). Port of doom3-bfg-ps2's `gs_memory.cpp` |
+| `ember-vif` | VIF packet builder and decoder, mirroring `gfx::vif` encoders bit for bit |
+| `ember-tex` | PNG/TGA loading, palettization to 4/8-bit (quality-driven choice), mip generation, CLUT packing, `.etex` cooking, fallback-mip entries |
+| `ember-mesh` | glTF 2.0 import. Splits meshes into batches that fit VU1 memory (≤ 88 unique vertices at 3 qwords per vertex), builds strip index streams, quantizes (s16 positions, 4.12 UVs), partitions skins (≤ 24 joints per batch), samples and compresses animations. Writes `.emdl`/`.eanm` |
+| `ember-world` | glTF scene → sections, portals, static batches, lightmap layers, entity spawns from node `extras`, collision BVH. Writes `.ewld`/`.ecol` |
+| `ember-audio` | WAV/FLAC decode, resampling, SPU2 ADPCM encoder (port of quake2-ps2's `musenc`), loop points, `.esnd` banks and `.estr` streams |
+| `ember-video` | drives an external ffmpeg to produce MPEG-1 elementary streams, interleaves `.emv` with ADPCM audio |
+| `ember-pack` | `.epk` builder (sorted TOC, 2048-B alignment, access-order layout, per-entry miniz decision), ISO image mastering |
+| `ember-cook` | CLI driver. Content-hash incremental cache in `build/cache/` (a no-op re-cook takes under a second), dependency tracking between assets, parallel cooking, deterministic output |
+| `ember-run` | launches PC builds, PCSX2 (`-batch -elf`, HostFs) or a console via ps2client. Collects logs and captures, parses `[EMBER-TEST]` markers, compares captures, symbolizes crash addresses. Replaces doom3-bfg-ps2's `run_pcsx2_test.py` |
+| `ember-mcp` | MCP server for coding agents ([debug-and-testing.md §2](debug-and-testing.md#2-debug-link-and-mcp)) |
+| `ember-prof` | frame log analysis: per-stage timings, comparisons between runs, VU cost fits |
+| `ember-lint` | checks engine C++ for banned headers, `double` literals, untagged `new`, side effects in log arguments, and `#ifdef` on `EMBER_*` macros |
+
+## 2. Cooking flow
+
+```
+assets/ (glTF, PNG, WAV, MP4)                       build/cooked/<platform-neutral>/
+      │                                                       ▲
+      ▼                                                       │
+ ember-cook ── reads asset manifest (JSON) ── content hash ── cache hit? ──yes──┘
+      │ no
+      ├─ ember-tex   → .etex (+ fallback mips)
+      ├─ ember-mesh  → .emdl, .eanm
+      ├─ ember-world → .ewld, .ecol
+      ├─ ember-audio → .esnd, .estr
+      ├─ ember-video → .emv
+      └─ ember-pack  → .epk per level/section (+ ISO for disc builds)
+```
+
+There is one cooked output for both platforms. The PC converts on load
+([streaming.md §4](streaming.md#4-pc-load-time-conversion)).
+
+## 3. VU programs
+
+VU programs are compiled by CMake custom commands calling `oxide-vusl`, built from the
+`external/oxide-vcl` submodule ([build.md §3](build.md#3-custom-build-steps)). `ember-cook` may
+depend on oxide-vcl's `vusl` crate by path, to read program reflection JSON (VU memory layout)
+when it cooks batches whose sizes must match a program's buffers.
+
+## 4. Conventions
+
+- Standard Rust naming. `unsafe_code = "forbid"` at workspace level, except where a crate
+  documents why it needs `unsafe`.
+- Errors use `anyhow` in binaries and `thiserror` in libraries.
+- Every crate has unit tests. Cooker crates also have golden-file tests against small fixtures
+  in `tools/crates/<crate>/tests/data/`.
+- Every binary format change bumps the format version in `ember-formats`. The engine refuses to
+  load a mismatched version, with a clear error.

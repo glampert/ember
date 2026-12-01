@@ -1,0 +1,45 @@
+# Decision Log
+
+Decisions taken while turning [design.md](design.md) into the architecture in
+[architecture/](architecture/overview.md). Each entry is numbered and stays numbered; a
+decision that is revised gets a new entry that references the old one.
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-1 | Dual license, **MIT OR Apache-2.0**. Only the author's own PS2 backend code from quake2-ps2 and doom3-bfg-ps2 is ported; anything derived from id Software code is rewritten. Provenance is recorded in [reuse.md](reuse.md). | Permissive licensing for an engine meant to be reused; matches oxide-vcl. The earlier ports are GPL, but the author holds copyright on their own backend code and can relicense it. |
+| D-2 | CMake for every target, with Ember's own toolchain files. Plain Makefiles for PS2 only if CMake hits a blocker in M0. | ps2sdk's sample toolchain files prove CMake works but are outdated (`CMakeForceCompiler`, no VU or IRX rules). |
+| D-3 | VU programs are written in VUSL and compiled with oxide-vusl; the generated headers are the EE↔VU contract. | Measured gains over openvcl in both ports; layout mismatches become build errors. |
+| D-4 | Row-major matrices, row vectors (`v' = v * M`). PC shaders use `row_major`. | Keeps the ported VU0 macro-mode assembly unchanged. |
+| D-5 | The same polynomial math functions on PC and PS2. | Host and target results stay close; avoids `<cmath>` and `double`. |
+| D-6 | New top-level `samples/` directory for game code; the first sample is `samples/third-person-game`. | design.md's layout has no place for game code; the sample also dogfoods the submodule workflow. |
+| D-7 | Includes are written `#include "ember/engine/..."`. The include root is the directory containing the checkout. Games use Ember as a git submodule named `ember`; CMake checks the directory name, and every setting is target-scoped. | Unambiguous includes in game repos; works the same standalone and as a submodule. |
+| D-8 | One cooked format per asset, native to the PS2. The PC converts on load through shared decoders. | One cook, two loaders; the decoders also serve host tests and capture comparison. |
+| D-9 | Profile and Release use `-O3` as specified. Re-measure `-O2` vs `-O3` at M5 and consider per-file `-Os` for cold code. | doom3-bfg-ps2 measured `-O3` adding 0.7 MB for no gain; Ember's code may differ. |
+| D-10 | Videos are cooked as MPEG-1 (IPU on PS2, pl_mpeg on PC). Fallback: MPEG-2 plus a PC-only transcode. | One stream for both platforms; the IPU's MPEG-1 mode is verified in M9. |
+| D-11 | `design.md` moved to `docs/design.md`. All files under `docs/` use lower-case names. | Requested; the docs tree is consistent. |
+| D-12 | No virtuals or concepts for platform parity: each platform uses the same class and member names, and a missing member is a compile error at the call site. Virtuals are fine where dispatch is rare (e.g. `world::System`, one call per system per tick). | Zero-cost dispatch, no dependency on concepts. |
+| D-13 | Profile builds have no asserts. ASan/UBSan builds use `-O1`. | Profile performance stays close to Release; sanitizer builds stay fast enough for smoketests. |
+| D-14 | The default allocation alignment is 8; over-alignment (16/64/128) is requested explicitly with `enum class Alignment`. | Matches the EE's default new alignment; an enum class blocks implicit integer conversions. |
+| D-15 | Package entries are optionally miniz-compressed and inflated on the EE. Textures keep a resident low-mip fallback; missing models draw nothing. | Less bandwidth on slow devices; classic texture streaming fallback. |
+| D-16 | The USB keyboard is opt-in and costs nothing when unused. The pad is auto-detected on port 0 or 1. | The keyboard poll stalled frames in earlier ports; most games never need it. |
+| D-17 | EE-side IOP code lives in `engine/ps2/sys/iop/`; IRX module sources live in `engine/ps2/iop_modules/`. | Keeps the EE-side manager apart from the code that runs on the IOP. |
+| D-18 | A local git repo from the first phase. The vertical slice comes in two stages: v1 with a resident level and sound effects, v2 with a multi-section streamed level. | Gets a playable slice early, then proves streaming on the same game. |
+| D-19 | Systems (`world::System`) are a virtual interface and may hold state. | One virtual call per system per frame is negligible, and stateful systems are simpler. |
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| A 60 fps target with real 3D content (doom3-bfg-ps2 targets 30 fps). | Content budgets enforced by the cooker; frame-log gates on hardware from M3 onward. |
+| Beam racing is fragile: a late strip corrupts the picture, and replay multiplies VU1/GS cost. doom3-bfg-ps2 rejected it for world rendering. | Opt-in mode with its own content budget and a 480p watchdog; scheduled late (M10). |
+| Defragmenting with DMA references in flight. | Fenced moves (`last_used_frame < completed_frame`), pinning, relocation callbacks, heavy stress tests. |
+| Complexity of a custom IRX; one drive shared between EE and IOP reads. | Small, well-tested IOP module; deep stream buffers; an IOP-side read scheduler; soak tests. |
+| PCSX2 fidelity gaps (EE cache, GS/VU timing, VU overruns, ST precision). | Hardware runs are required for gates. |
+| ps2sdk quirks (sysconf, macro bugs, `mcInit` hang, fileXio close return value). | Rules files plus wrappers that never use the buggy APIs. |
+| ImGui uses `double` for time, which is soft-float on the EE. | Debug/Profile only; never in Release. |
+
+## Open questions
+
+- Exact hi-res VRAM layout for 1080i (field-height buffer vs. alternatives). Decided in M10.
+- Whether VU0 micro-mode particles beat VU1-only particles. An experiment in M8.
+- Default PAL profile (32/32 leaves only 917,504 B for textures). Decided with captures at M5.

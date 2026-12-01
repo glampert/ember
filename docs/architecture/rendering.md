@@ -1,0 +1,455 @@
+# Rendering
+
+Rendering is split into two modules:
+
+- **`gfx`**: low-level graphics for each platform, PS2 (`gs`, `dma`, `vif`, `vu`, `vram`,
+  `hires`) and PC (`vk`). It has no common public API; only `renderer` calls it.
+- **`renderer`**: the high-level layer, which deals in views, models, meshes, materials,
+  textures and world geometry. It has its own platform backend that calls into `gfx`.
+
+The design follows doom3-bfg-ps2's rendering architecture (`docs/plans/RENDERING_ARCHITECTURE.md`
+in that repo) and Renderware's Sky2 pipelines. See [overview.md](overview.md) for the frame
+timeline and [budgets.md](budgets.md) for VRAM and VU1 budgets.
+
+## 1. PS2 low-level graphics (`ember::gfx`)
+
+| Namespace / folder | Responsibility | Ported from |
+|---|---|---|
+| `gfx::gs` `ps2/gfx/gs/` | GS init/restart, display modes, contexts, register encoders, vsync/flip, capture | doom3-bfg-ps2 `gs.cpp`, `video_mode.h`; quake2-ps2 `gs.cpp`, `splash_screen.cpp`, `gamma.h` |
+| `gfx::dma` `ps2/gfx/dma/` | scratchpad `DisplayList`, `ChainRing`, fences, pipelined kick | doom3-bfg-ps2 `dma.h`, `dma_list.*`, `pipeline_wait.h` |
+| `gfx::vif` `ps2/gfx/vif/` | constexpr VIFcode encoders, host-safe (shared with tools and tests) | doom3-bfg-ps2 `vif.h` |
+| `gfx::vu` `ps2/gfx/vu/` | `ProgramManager` (resident clipper + swap region), VUSL programs, layouts | doom3-bfg-ps2 `vu.*`, `vu1progs/` |
+| `gfx::vram` `ps2/gfx/vram/` | page/block allocator, texture cache with a per-pass plan and Belady eviction | doom3-bfg-ps2 `vram.*`, `world_textures.*` |
+| `gfx::hires` `ps2/gfx/hires/` | 720p/1080i beam-racing strip presenter | quake2-ps2 `hi_res.*` |
+
+### 1.1 GS device and display modes
+
+```cpp
+namespace ember::gfx::gs {
+enum class Standard : u8 { Ntsc, Pal };
+enum class Output : u8 { Interlaced, Progressive480, Hires720, Hires1080i };
+enum class Interlace : u8 { Field, Frame };
+enum class FrameFormat : u8 { Color16, Color32Display16, Color32 };   // draw/display bits
+enum class DepthFormat : u8 { Depth16, Depth32 };   // 16 → PSMZ16/PSMZ16S (matched to the colour group), 32 → PSMZ32
+struct DisplayMode {
+    Output output;
+    Standard standard;
+    u16 width;
+    u16 height;
+    Interlace interlace;
+    FrameFormat frame_format;
+    DepthFormat depth_format;
+};
+struct VramLayout { u32 frame_block[2]; u32 depth_block; u32 texture_begin; u32 texture_end; }; // 256-B blocks
+enum class PresentMode : u8 { Pipelined, Immediate };
+
+class Device {
+public:
+    bool init(const DisplayMode& mode);
+    bool restart(const DisplayMode& mode);    // between frames only: full GS reset, textures evicted (EE copies kept)
+    void wait_vsync();                        // sleeps on the VBLANK semaphore
+    void present(PresentMode mode);           // Pipelined (default) | Immediate (captures/tests)
+    const VramLayout& layout() const;
+    bool capture(Image* out) const;           // reads back VRAM (VIF1 + MSKPATH3 + FINISH + BUSDIR)
+};
+
+// Register encoders. These replace ps2sdk macros with known bugs (unparenthesized
+// arguments in VU_GS_PRIM/VU_GS_GIFTAG, per-field masking in GS_SET_DIMX).
+constexpr u64 tex0(u32 tbp, u32 tbw, Psm psm, u32 tw, u32 th, bool rgba, TexFunc fn,
+                   u32 cbp, Psm cpsm, u32 csm, u32 csa, u32 cld);
+constexpr u64 frame(u32 fbp, u32 fbw, Psm psm, u32 mask);
+constexpr u64 zbuf(u32 zbp, Psm psm, bool mask);
+constexpr u64 dimx(const s8 (&matrix)[4][4]);
+struct GifTag { u64 lo, hi; };
+constexpr GifTag gif_tag(u32 nloop, bool eop, bool pre, u32 prim, GifFlag flag, u32 nreg, u64 regs);
+class GifWriter;   // PACKED/A+D writer used by DisplayList::begin_direct
+} // namespace ember::gfx::gs
+```
+
+Display modes:
+- **NTSC 640×448** and **PAL 640×512**: interlaced, FIELD mode, full-height buffer, flicker
+  filter on. **FRAME** mode draws a half-height buffer shown on both fields and has no flicker
+  filter; it is the fill-rate fallback.
+- **480p**: `GRAPH_MODE_HDTV_480P` in FRAME mode, filter off. It writes DISPLAY1/2 directly
+  (magnification that fits, centred, BIOS DX/DY offsets). `DISPLAY.magH` must be 2 for
+  progressive and 4 for interlaced.
+- **720p and 1080i**: see §1.6. 1080i needs `SMODE2 = (1, 1, 0)` after `SetGsCrt`.
+- Ember makes the `graph_set_mode` calls itself, because libgraph's `graph_initialize` always
+  uses the console's own region.
+
+Framebuffer formats:
+
+| `FrameFormat` | Buffers | Use |
+|---|---|---|
+| `Color32` (32/32) | two `PSMCT32` + depth | best quality; 8-bit destination alpha |
+| `Color32Display16` (32/16) | one `PSMCT32` draw buffer + one `PSMCT16S` display buffer, copied during vblank as dithered 64-pixel columns | default for 640-wide 3D: 32-bit blending with 16-bit VRAM cost |
+| `Color16` (16/16) | two `PSMCT16` + depth | most texture VRAM; 1-bit alpha; dithering (`DIMX` packed by hand) |
+
+Depth formats:
+- Depth must belong to the colour buffer's format group. `PSMZ16S` pairs with 32-bit colour,
+  `PSMZ16` with `PSMCT16`, and `PSMZ32` only with 32-bit colour. `init` rejects any other
+  combination.
+- `ZTEST` is `GREATER_EQUAL` and the near plane maps to the maximum depth value. `TEST.ZTE`
+  must be 1.
+
+Mode changes:
+- They go through `renderer::set_display_mode()` and take effect at the next frame boundary
+  with a full `gs::Device::restart()`.
+- The engine never re-lays out buffers under a running GS. PCSX2's hardware renderer returned
+  stale render targets when doom3-bfg-ps2 tried that.
+- Textures leave VRAM and upload again on their next use; their EE copies stay resident.
+
+vsync and the boot splash:
+- An `INTC_VBLANK_S` handler signals a semaphore, and `wait_vsync()` sleeps on it.
+- The pipelined present flips on the next vsync of either field.
+- A boot splash is drawn into the first framebuffer's exact layout before the IOP comes up
+  (from quake2-ps2's `splash_screen.cpp`).
+
+### 1.2 Display list and pipelined frames
+
+```cpp
+namespace ember::gfx::dma {
+struct BatchRef;     // cooked VIF packet in EE RAM: address, qword count
+struct StateBlock;   // GS state for a batch (rides in the VU output packet)
+class ChainRing;     // main-RAM ring written only by fromSPR DMA (no D-cache flush per kick)
+
+class DisplayList {  // 2 × 8 KiB SPR halves → fromSPR drain into a ChainRing (CNT/REF/CALL/END)
+public:
+    void begin_frame(ChainRing& ring);
+    gs::GifWriter begin_direct(u32 max_qwords);
+    void end_direct(gs::GifWriter& writer);
+    void flush_paths();
+    void set_program(vu::ProgramId program);
+    void set_frame_constants(const vu::FrameConstants& constants);
+    void draw_batch(const BatchRef& batch, const StateBlock& state);  // MSCAL deferred into the next tag
+    void upload_image(const TextureImage& image, u32 gs_block);       // FLUSHA first
+    void signal_fence(u32 id);
+    void end_frame();                                                 // FLUSH + FINISH + END
+};
+bool chain_done(u32 frame);
+}
+```
+
+**The display list lives in the scratchpad.** Every DMA tag and VIF/GIF payload is written into
+two 8 KiB halves of the 16 KiB scratchpad. A full half drains to the main-RAM `ChainRing` by
+`fromSPR` DMA while the EE fills the other half.
+- The EE never writes the ring through the cache, so no `FlushCache` is needed per kick.
+- Per-frame dynamic data (joint palettes, light blocks, particle emitters) is written into CNT
+  payload, never into cached main memory.
+- The chain uses only CNT, REF, CALL, RET and END tags, so it is position-independent.
+- A ring that fills mid-frame kicks, waits and restarts at offset 0. This is counted as a
+  "drain" and never wraps.
+
+**Pipelining.** Two rings: the EE builds frame N+1 while DMA, VU1 and the GS draw frame N.
+`end_frame()` closes the chain. The kick that sends N+1 first waits for N's FINISH and
+presents N.
+
+**Ordering rules** (VIF1 decodes a DIRECT block as soon as it arrives, so a DIRECT is *not*
+ordered against geometry the previous batch has yet to XGKICK):
+- Per-batch GS state rides in the VU output packet, where XGKICK orders it.
+- Texture uploads are preceded by `FLUSHA`.
+- A bare `DIRECT` state block is used only at frame start or after an explicit `FLUSH`.
+- In a multi-tag XGKICK, only the last GIF tag may set EOP.
+- SCISSOR does not clip image uploads.
+
+**Hang detection.** In assert builds, waits have a one-second deadline. When it expires, the
+engine dumps `D1_CHCR`, `VIF1_STAT`, `GIF_STAT`, `CSR` and VU1 data memory, then calls
+`fatal_error`.
+
+### 1.3 VIF encoders
+
+```cpp
+namespace ember::gfx::vif {
+enum class UnpackFormat : u8 { S32 = 0x0, S16 = 0x1, S8 = 0x2, V2_32 = 0x4, V2_16 = 0x5, V2_8 = 0x6,
+                               V3_32 = 0x8, V3_16 = 0x9, V3_8 = 0xA, V4_32 = 0xC, V4_16 = 0xD,
+                               V4_8 = 0xE, V4_5 = 0xF };
+constexpr u32 unpack(UnpackFormat format, u32 count, u32 address, bool add_tops, bool zero_extend);
+constexpr u32 stcycl(u8 cycle, u8 write);
+constexpr u32 base(u32 qwords);
+constexpr u32 offset(u32 qwords);
+constexpr u32 itop(u32 value);
+constexpr u32 mscal(u32 address);
+constexpr u32 mpg(u32 count, u32 address);
+constexpr u32 direct(u32 qwords);
+constexpr u32 kNop = 0x00000000, kFlushE = 0x10000000, kFlush = 0x11000000, kFlushA = 0x13000000;
+}
+```
+
+The encoders are host-safe. The Rust cooker (`ember-vif`) produces the same packets, and host
+tests decode cooked packets with the C++ decoder.
+
+### 1.4 VU1 programs and the program manager
+
+```cpp
+namespace ember::gfx::vu {
+enum class ProgramId : u8 { Passthrough, Clipper, Static, StaticLit, Skinned, EnvMap, Particles,
+                            Sprites, Sky, DebugLines, Count };
+struct MpgChain;     // prebuilt DMA sub-chain that uploads a program with MPG
+class ProgramManager {
+public:
+    void init();                                  // uploads the resident set (passthrough, clipper)
+    const MpgChain* bind(ProgramId program);      // nullptr if already resident
+    void invalidate();                            // after anything else touched micro memory
+};
+} // layouts: #include "vu/static.vusl.h" (generated) + static_asserts on EE structs
+```
+
+**Programs.** Written in VUSL and compiled by oxide-vusl ([build.md §3](build.md#3-custom-build-steps)).
+The generated header holds the VU memory layout, and EE structs `static_assert` against it, so a
+layout mismatch fails the build instead of rendering garbage.
+
+**Micro memory.**
+- The resident clipper library sits at the top of micro memory, and programs call it with
+  `jalr`.
+- Swappable programs are bump-allocated below it and evicted wholesale when a new program does
+  not fit.
+- `bind` returns a prebuilt MPG chain that the display list CALLs only when the program is not
+  already resident.
+
+**Data memory** (1024 qwords; the layout lives in `vu_memory.vush`):
+
+```
+qw 0..15     frame constants: view-projection, GS scale/offset, clip scale, fog, null tag, stats
+qw 16..39    per-program work area (lights, joint palette window, env-map params)
+qw 40..651   double-buffered input (BASE 40, OFFSET 306) → XTOP / XITOP
+qw 652..953  two output windows, alternated across batches, XGKICKed over PATH1
+qw 954..1023 clipper ping-pong buffers + saves
+```
+- These are starting numbers from doom3-bfg-ps2. Each program's generated header is the
+  source of truth.
+- Size a batch by its *last* write. An overrun into the other half of the double buffer hangs
+  a real console while PCSX2 shows nothing.
+
+**Clipping.**
+- The projection maps the screen to ±(width/4096, height/4096), so the GS's 4096-pixel window
+  acts as a guard band. The picture is centred at X = 2048.
+- A batch with every vertex inside the band takes the fast strip path.
+- Otherwise each triangle tests its vertices' clip flags: OR = 0 means emit as is, AND ≠ 0
+  means reject, and anything else goes to the Sutherland-Hodgman clipper (near plane and band).
+  In doom3-bfg-ps2, 92% of clipper calls used to emit nothing before this flag test.
+- Add `1e-20` to clip w so a w of 0 does not lose UVs.
+- A program that kicks its own input must kick a null tag second.
+
+### 1.5 VRAM and the texture cache
+
+```cpp
+namespace ember::gfx::vram {
+enum class Granularity : u8 { Block, Page };     // 256 B / 8 KiB
+struct Allocation { u32 block; u32 blocks; u16 slot; u16 generation; };
+class Allocator {
+public:
+    void init(u32 begin_block, u32 end_block);
+    Allocation allocate(u32 blocks, Granularity granularity);
+    void free(Allocation allocation);
+};
+
+class TextureCache {                    // EE RAM is the home; VRAM is a per-pass staging area
+public:
+    void begin_plan();
+    void plan_use(TextureId texture, u32 draw_index);
+    void commit(dma::DisplayList& list);              // upload in draw order; evict furthest-next-use
+    StateBlockRef bind(TextureId texture, u32 draw_index);
+    const CacheStats& stats() const;                  // uploads, repacks, mid-pass evictions
+};
+}
+```
+
+Textures stay resident in EE RAM. VRAM holds only what the current pass needs.
+
+**Per-pass plan.** Each pass first plans its textures in draw order, then makes them resident:
+1. Textures that are already resident stay where they are.
+2. If the new set will not fit around them, the arena empties and takes the planned set in
+   order. This is counted as a repack.
+3. If the set does not fit even in an empty arena, textures are evicted mid-pass. The victim is
+   the texture whose next use in the plan is furthest away (Belady's choice).
+
+This is safe because the GS runs the chain in order and every upload is preceded by `FLUSHA`.
+
+**State blocks.** A state block that the chain already REFs is never rewritten. A texture that
+moves gets a fresh state block from a pool.
+
+**Rules carried over from the earlier ports:**
+- TBW must be even for PSMT8/PSMT4.
+- Size textures by their far-corner block.
+- Normalized ST spans the power-of-two TW/TH, not the image size.
+- Large S/T values lose precision on hardware (not in PCSX2), so per-face ST is rebased.
+- Both GS contexts share one CLUT buffer.
+- CSM1 swaps the middle two 8-entry blocks of each 32-entry group.
+
+### 1.6 Display modes and VRAM profiles
+
+VRAM is 4 MiB: 512 pages of 8 KiB.
+
+| Mode | Profile (16-bit depth) | Fixed VRAM | Left for textures |
+|---|---|---|---|
+| NTSC 640×448 | 32/32 (2× CT32 + Z16S) | 350 pages, 2,867,200 B | 1,327,104 B |
+| NTSC 640×448 | 32/16 (CT32 draw + CT16S display + Z16S) | 280 pages, 2,293,760 B | 1,900,544 B |
+| NTSC 640×448 | 16/16 (2× CT16 + Z16) | 210 pages, 1,720,320 B | 2,473,984 B |
+| PAL 640×512 | 32/32 | 400 pages | 917,504 B |
+| PAL 640×512 | 16/16 | 240 pages | 2,228,224 B |
+| 480p 640×480 | 16/16 | 240 pages | 2,228,224 B |
+| 720p 1280×720 | hi-res: one CT16 display buffer + strip Z16 | ≈ 260 pages | ≈ 2.0 MB (measure) |
+| 1080i 1920×1080 | hi-res: field-height 1920×540 CT16 buffer + strip Z16 | ≈ 300 pages | ≈ 1.7 MB (measure) |
+
+- Page geometry: a PSMCT32 page is 64×32 pixels and a PSMCT16 page is 64×64, so a 640×448
+  CT32 buffer is 10 × 14 = 140 pages and a CT16 buffer is 10 × 7 = 70 pages.
+- `Depth32` (PSMZ32) doubles depth VRAM: 140 pages instead of 70 at 640×448, which leaves
+  753,664 B for textures in 32/32.
+
+### 1.7 Hi-res beam racing (`gfx::hires`)
+
+```
+scanout ──▶ line 0 ──────────────────────────────────────────────── line 719
+             [strip 0][strip 1][strip 2] ... [strip 11]   (64-row page strips)
+beam:              ▲ here
+GS redraws:  [strip 0 done][strip 1 drawing]       ← one strip behind the beam
+             each strip = replay of frame N's chain with SCISSOR + ZBUF fixup;
+             batches outside the strip are skipped via patched skip tags (StripClassifier)
+```
+
+```cpp
+namespace ember::gfx::hires {
+struct StripConfig { u16 strip_rows = 64; u16 strip_count; };
+class StripClassifier {             // per batch: which strips its screen bounds touch
+public:
+    void classify(const dma::ChainRing& chain, std::span<const ScreenBounds> bounds);
+    void patch_skips(u32 strip);    // rewrites skip tags in front of batches outside 'strip'
+};
+class BeamRacer {
+public:
+    bool start(const gs::DisplayMode& mode, const StripConfig& config);  // T1 H-blank counter + pass thread
+    void submit_frame(const dma::ChainRing& chain, StripClassifier& classifier);
+    void stop();
+    const BeamStats& stats() const; // late strips, replay cost
+};
+}
+```
+
+There is one 16-bit display buffer at full output resolution, and only a strip-sized depth
+buffer. Each strip is redrawn every field just behind the beam, by replaying the last finished
+frame's DMA chain.
+- **Timing.** EE timer T1 counts H-blanks and its interrupt wakes a highest-priority pass
+  thread. quake2-ps2 found that an interrupt per H-sync line costs a quarter of the EE.
+- **Per-strip work.** Each pass patches the chain's ZBUF writes and the skip tags.
+
+The constraints are recorded up front, because doom3-bfg-ps2 rejected this technique for its
+world rendering:
+- The whole list replays once per strip touched, which multiplies VU1 and GS setup cost.
+- Colour is 16-bit only.
+- No full frame exists for framebuffer effects. Captures composite the strips.
+- A late strip corrupts the picture instead of slipping a frame.
+
+Hi-res therefore runs with its own content budget (menus, video, light 3D) and a watchdog that
+falls back to 480p after repeated late strips. This is milestone M10.
+
+### 1.8 PC low-level graphics (`ember::gfx::vk`)
+
+- Vulkan 1.2 with `VK_KHR_dynamic_rendering`, so it runs on MoltenVK on macOS.
+- volk loads the API, VulkanMemoryAllocator manages memory, and glfw provides the surface.
+- Types: `vk::Device`, `vk::Swapchain`, `vk::FrameContext` (2 frames in flight),
+  `vk::Pipeline`, `vk::Buffer`, `vk::Image`, `vk::UploadQueue`.
+- Validation layers are on in `pc-debug`.
+
+## 2. Renderer (`ember::renderer`)
+
+### 2.1 Public API (common to both platforms)
+
+```cpp
+namespace ember::renderer {
+using TextureId = assets::Handle<Texture>;
+using ModelId = assets::Handle<Model>;
+struct Camera { Mat4 view; f32 fov_y, aspect, near_z, far_z; };
+struct DrawInstance { ModelId model; Mat4 world; const Mat4* skin_palette; u16 joint_count; u16 flags; };
+struct PointLight { Vec3 position; f32 radius; Vec3 color; };
+struct DirectionalLight { Vec3 direction; Vec3 color; Vec3 ambient; };   // one per view
+struct DebugLine { Vec3 a, b; Color color; };
+struct DebugPoint { Vec3 position; f32 size; Color color; };
+struct DebugLabel { Vec3 position; Color color; FixedString<32> text; };
+struct DebugDraw {   // batched; compiled out of Release
+    std::span<const DebugLine> lines;
+    std::span<const DebugPoint> points;
+    std::span<const DebugLabel> labels_3d;
+};
+
+class View {
+public:
+    void set_camera(const Camera& camera);
+    void set_directional_light(const DirectionalLight& light);
+    void add_model(const DrawInstance& instance);
+    void add_light(const PointLight& light);
+    void add_particles(const ParticleEmitterState& emitter);
+    void add_debug(const DebugDraw& debug);
+    void set_environment_map(TextureId sphere_map);
+};
+
+class Canvas {  // 2D: sprites, bitmap text, rects (HUD, menus, ImGui backend)
+public:
+    void sprite(TextureId texture, const Rect& dst, const Rect& uv, Color color);
+    void rect(const Rect& dst, Color color);
+    void text(FontId font, Vec2 position, Color color, const char* fmt, ...) EMBER_PRINTF_FMT(5, 6);
+    void set_scissor(const Rect& rect);
+};
+
+struct DisplaySettings { /* resolution, interlace, frame/depth format, output */ };
+class Renderer {
+public:
+    bool init(const Config& config);
+    void begin_frame();
+    View& main_view();
+    Canvas& canvas();
+    void end_frame();                                        // cull → sort → plan textures → build → kick
+    void set_display_mode(const DisplaySettings& settings);  // applied at the next frame boundary
+    const FrameStats& stats() const;
+};
+}
+```
+
+### 2.2 Frame flow
+
+```
+View(s) ─▶ visibility (world sections/portals + VU0 frustum) ─▶ LOD ─▶ light assignment (N nearest)
+       ─▶ DrawItem list ─▶ radix sort by key ─▶ TextureCache plan ─▶ Backend::submit (DisplayList)
+sort key (u64): [view:3][layer:3][pipeline:4][material:14][texture:16][depth:24]
+```
+
+```cpp
+enum class PipelineId : u8 { Static, StaticLit, Skinned, EnvMap, Particles, Sprite, Sky, Debug, Count };
+struct DrawItem { u64 sort_key; u32 instance; u16 batch; PipelineId pipeline; };
+```
+
+Layers run in this order: sky, opaque world, opaque entities, environment-map passes,
+translucent back to front, particles, debug, 2D canvas.
+
+### 2.3 Pipelines
+
+A pipeline is a VU1 program, a cooked vertex layout and an EE-side instance function, in the
+style of Renderware Sky2's predefined pipelines:
+
+| Pipeline | Use | Lighting / notes |
+|---|---|---|
+| **Static** | world geometry | Cooked VIF packets are REF'd straight from EE copies, so there is no per-frame vertex work. Hybrid topology (unique vertices + u16 strip index stream). Lightmapped. |
+| **StaticLit** | props, graybox geometry | Per-vertex lighting: one directional light plus ambient, plus up to 4 point lights, on VU1 |
+| **Skinned** | animated characters | EE/VU0 composes joint matrices; a palette of ≤ 24 joints per batch goes in CNT payload; VU1 skins, then lights like StaticLit |
+| **EnvMap** | optional second pass on Static/StaticLit/Skinned materials | VU1 generates sphere-map UVs from the view-space normal; additive or masked blend |
+| **Particles** | effects | VU1 evaluates stateless emitters (`position = f(seed, t)`) and expands sprites; the EE sends only emitter parameters. Stateful simulation on VU0 micro mode is an M8 experiment |
+| **Sprite** | `Canvas` 2D, ImGui | GIF PACKED, per-command scissor |
+| **Sky** | sky dome/box | drawn first, depth write off |
+| **Debug** | `add_debug` lines, points, 3D labels | compiled out of Release |
+
+**Dynamic lightmaps** (quake2-ps2 style). Lightmap pages touched by dynamic lights or animated
+light styles are recomposited on the EE from their baked layers. Only dirty pages upload again,
+within a per-frame budget. The GS has no colour×colour blend (`(A−B)·C + D` with a scalar C),
+which is why lightmaps are intensity atlases with chroma per vertex. Slice v1 uses vertex
+lighting only; lightmaps arrive in milestone M8.
+
+**Materials** are compiled by the cooker into pass tables: base texture, blend mode, alpha
+test, fog, two-sided, environment map. Alpha 1.0 is `0x80` on the GS.
+
+### 2.4 Platform backends
+
+`renderer::Backend` has the same members on both platforms.
+- **PS2** (`engine/ps2/renderer/backend.*`): turns the sorted `FrameData` into a `DisplayList`.
+- **PC** (`engine/pc/renderer/backend.*`): records Vulkan command buffers from the same
+  `FrameData`. Cooked PS2 data is converted on load ([streaming.md §4](streaming.md#4-pc-load-time-conversion)).
+  Textures keep their palettized look (an R8 index texture plus a palette in the shader), so
+  both platforms show the same art.

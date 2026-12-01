@@ -1,0 +1,78 @@
+# Code Reuse and Provenance
+
+Ember is dual-licensed MIT OR Apache-2.0 (decision D-1 in [decisions.md](decisions.md)). It
+ports code from two earlier PS2 projects by the same author:
+
+- **quake2-ps2**: github.com/glampert/quake2-ps2
+- **doom3-bfg-ps2**: github.com/glampert/doom3-bfg-ps2
+
+Both projects are GPL, because they are ports of id Software engines. Only code that the author
+wrote for the PS2 backend can be relicensed and ported. Code derived from id's sources is never
+copied; where Ember needs the same functionality, it is rewritten.
+
+## Rules for porting a file
+
+1. **Check provenance.** Confirm the file is the author's original PS2 backend code (normally
+   under `src/ps2/` or `src/tools/`), not derived from id's code. If in doubt, rewrite it.
+2. **Record it** in the table below: source repo, repo-relative path, and the commit it was
+   taken from.
+3. **Modernize while porting:**
+   - Ember naming (snake_case functions, `m_` members, `k` constants);
+   - the `ember` namespaces;
+   - `mem::Tag` allocations;
+   - `EMBER_*` 0/1 macros;
+   - no raw kernel IDs (use the `sys` RAII wrappers).
+4. **Replace the license header** with Ember's, keeping a "Derived from <repo>/<path>" note.
+5. **Port its tests**, or write new ones; nothing lands untested.
+
+Sources are always named as `repo: repo-relative path`, never as a path on a particular machine.
+
+## Port map
+
+| Source | Ember destination | Notes |
+|---|---|---|
+| doom3-bfg-ps2: `docs/plans/HEAP_ALLOCATOR.md`, `src/ps2/system/heap.{h,cpp}`, `heap_allocator.{h,cpp}`, `heap_small.cpp`, `heap_large.cpp` | `engine/mem/` | small tier + TLSF + ledgers |
+| doom3-bfg-ps2: `src/ps2/deferred_object.h` | `engine/mem/deferred_object.h` | |
+| doom3-bfg-ps2: `src/ps2/renderer/dma.h`, `dma_list.{h,cpp}`, `pipeline_wait.h` | `engine/ps2/gfx/dma/` | scratchpad display list, hang dump |
+| doom3-bfg-ps2: `src/ps2/renderer/vif.h` | `engine/ps2/gfx/vif/` | host-safe encoders |
+| doom3-bfg-ps2: `src/ps2/renderer/vu.{h,cpp}` | `engine/ps2/gfx/vu/` | program manager |
+| doom3-bfg-ps2: `src/ps2/renderer/vu1progs/{vu_memory.vush, clipper.vusl, clipper.vush, passthrough.vusl, world_lm.vusl}` | `engine/ps2/gfx/vu/programs/` | starting point for the Static pipeline and the clipper |
+| doom3-bfg-ps2: `src/ps2/renderer/vram.{h,cpp}`, `world_textures.{h,cpp}` | `engine/ps2/gfx/vram/` | allocator + Belady texture cache |
+| doom3-bfg-ps2: `src/ps2/renderer/texture_format.{h,cpp}`, `src/tools/assets/gs_memory.cpp` | `engine/assets/`, `tools/crates/ember-gs` | GSTX v2 lineage → `.etex` |
+| doom3-bfg-ps2: `src/ps2/system/aio.{h,cpp}` | `engine/ps2/sys/fs/` | AsyncReader |
+| doom3-bfg-ps2: `src/ps2/system/iop_boot.cpp`, `iop_modules.S` | `engine/ps2/sys/iop/` | module manager, `.bootdata` |
+| doom3-bfg-ps2: `src/ps2/system/video_mode.h` | `engine/ps2/gfx/gs/` | display modes |
+| doom3-bfg-ps2: `src/ps2/system/frame_log.{h,cpp}` | `engine/profile/` | frame log, GPU sampler |
+| doom3-bfg-ps2: `src/ps2/debug/{crash_report, stack_trace, scr_print}.*` | `engine/ps2/sys/crash/` | fatal screen |
+| doom3-bfg-ps2: `src/ps2/math/vec_mat.{h,cpp}`, `math.h`, `src/ps2/qwords.h` | `engine/math/`, `engine/ps2/math/`, `engine/types.h` | VU0 macro-mode routines |
+| doom3-bfg-ps2: `src/tools/scripts/run_pcsx2_test.py` | `tools/crates/ember-run` | rewritten in Rust |
+| quake2-ps2: `src/ps2/renderer/hi_res.{h,cpp}` | `engine/ps2/gfx/hires/` | beam racing |
+| quake2-ps2: `src/ps2/renderer/splash_screen.cpp`, `gamma.h` | `engine/ps2/gfx/gs/` | |
+| quake2-ps2: `src/ps2/input/{pad, rumble, keyboard}.cpp` | `engine/ps2/sys/input/` | |
+| quake2-ps2: `src/ps2/fs/cdvd_device.cpp` | `engine/ps2/sys/fs/` | ISO9660 + `sceCdRead` |
+| quake2-ps2: `src/ps2/fs/pkz_pack.cpp` | `engine/assets/package.*` | restartable miniz inflate |
+| quake2-ps2: `src/ps2/save/{slot_archive, memcard, drive, mc_icon, save_device}.*`, `miniz_cfg` | `engine/sys/save/`, `engine/ps2/sys/save/` | save storage |
+| quake2-ps2: `src/ps2/audio/spu_adpcm.h`, `src/tools/host/musenc.cpp` | `engine/assets/decode/adpcm.*`, `tools/crates/ember-audio` | decoder + encoder |
+| quake2-ps2 and doom3-bfg-ps2: `.claude/rules/*.md`; PS2Docs: `LESSONS_LEARNED.md` | `.claude/rules/` | rewritten for Ember, with citations |
+
+**Not ported (id-derived or superseded):**
+- quake2-ps2's `snd_mix.c` mixer and `audsrv` device: replaced by `ember_audio.irx`.
+- Anything in the `src/{client,common,game,server}` trees of quake2-ps2.
+- doom3-bfg-ps2's `src/neo/` (id's engine).
+
+## Third-party code
+
+These are vendored as git submodules in `external/`. Each one is pinned to a commit, and its
+license is listed in `external/README.md`.
+
+| Library | License | Use |
+|---|---|---|
+| Dear ImGui | MIT | debug UI |
+| glfw | zlib | PC windowing and input |
+| miniaudio | MIT-0 / public domain | PC audio |
+| miniz | MIT | package and save compression |
+| volk, Vulkan-Headers | MIT / Apache-2.0 | PC Vulkan loader |
+| VulkanMemoryAllocator | MIT | PC GPU memory |
+| pl_mpeg | MIT | PC video |
+| oxide-vcl | MIT OR Apache-2.0 | VU program compiler (host tool) |
+| ps2sdk | AFL-2.0 (+ per-component) | PS2 platform SDK (external install, not vendored) |

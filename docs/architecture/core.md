@@ -1,0 +1,330 @@
+# Core Library
+
+The core library sits at the top level of `engine/` and is shared by every platform. It lives
+in `namespace ember`, with a few sub-namespaces: `log`, `mem`, `math`, `json`, `profile` and
+`test`. See [overview.md](overview.md) for the layering.
+
+## 1. Types and attributes (`engine/types.h`)
+
+```cpp
+namespace ember {
+using u8 = std::uint8_t;  using u16 = std::uint16_t;  using u32 = std::uint32_t;  using u64 = std::uint64_t;
+using s8 = std::int8_t;   using s16 = std::int16_t;   using s32 = std::int32_t;   using s64 = std::int64_t;
+using f32 = float;        using usize = std::size_t;  using isize = std::ptrdiff_t;
+#if EMBER_PLATFORM_PS2
+using u128 = ::u128;                                // tamtypes.h: unsigned int __attribute__((mode(TI)))
+using Qword = ::qword_t;                            // union { u128 qw; u8 b[16]; u16 hw[8]; u32 sw[4]; u64 dw[2]; }
+#else
+using u128 = unsigned __int128;
+union alignas(16) Qword { u128 qw; u8 b[16]; u16 hw[8]; u32 sw[4]; u64 dw[2]; };  // same layout as qword_t
+#endif
+static_assert(sizeof(Qword) == 16 && alignof(Qword) == 16);
+} // namespace ember
+
+#define EMBER_FORCEINLINE inline __attribute__((always_inline))
+#define EMBER_NOINLINE    __attribute__((noinline))
+#define EMBER_COLD        __attribute__((cold, noinline))      // + optimize("Os") on GCC
+#define EMBER_PRINTF_FMT(fmt_index, first_arg) __attribute__((format(printf, fmt_index, first_arg)))
+#define EMBER_RESTRICT    __restrict
+```
+
+`Qword` is the 128-bit DMA/VIF/GIF transfer unit. On PS2 it *is* ps2sdk's `qword_t`, so SDK
+interfaces need no casts. On PC it is a union with the same layout, so host tests can build
+and decode packets.
+
+Code-generation rules from the earlier PS2 ports:
+- **`double` is banned in engine code.** The EE does `double` in software, and in quake2-ps2 it
+  caused most of the dropped frames. `-Wdouble-promotion` and `ember-lint` enforce the ban.
+- GCC never emits `lq`/`sq` on its own. Use the `copy_qword`/`store_qword` helpers (ported from
+  doom3-bfg-ps2's `qwords.h`). Making `operator=` use `lq`/`sq` was measured at +56%
+  instructions and rejected.
+- `lq`/`sq` silently ignore the low 4 address bits, so a misaligned qword access corrupts data
+  instead of faulting. `ld`/`sd` fault on addresses that are not 8-aligned.
+- `__builtin_clz` and `__builtin_ctz` are libgcc calls on the EE. Use `count_leading_zeros()`,
+  which compiles to `plzcw`.
+- Count memory operations, not instructions, when optimizing EE code.
+
+## 2. Assert, log and fatal error (`engine/assert.h`, `engine/log.h`)
+
+```cpp
+namespace ember::log {
+enum class Level : u8 { Trace, Info, Warning, Error };
+enum class Channel : u8 { Core, Mem, Sys, Fs, Iop, Input, Gfx, Renderer, Assets, Audio, Video,
+                          World, Physics, Net, Test, Game };
+#if EMBER_ENABLE_LOG
+void write(Level level, Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(3, 4);
+void info(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
+void warning(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
+void error(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
+#else
+EMBER_FORCEINLINE void write(Level, Channel, const char*, ...) EMBER_PRINTF_FMT(3, 4) {}
+EMBER_FORCEINLINE void info(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3) {}
+EMBER_FORCEINLINE void warning(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3) {}
+EMBER_FORCEINLINE void error(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3) {}
+#endif
+class Sink { public: virtual ~Sink() = default; virtual void write(Level, Channel, const char* line) = 0; };
+void add_sink(Sink* sink);   // stdout, log file, debug link, ImGui console
+} // namespace ember::log
+
+namespace ember {
+[[noreturn]] EMBER_COLD void fatal_error(const char* fmt, ...) EMBER_PRINTF_FMT(1, 2);   // all builds
+}
+
+#if EMBER_ENABLE_ASSERTS
+  #define EMBER_ASSERT(cond) \
+      (__builtin_expect(!!(cond), 1) ? (void)0 : ::ember::detail::assert_failed(#cond, __FILE__, __LINE__, nullptr))
+  #define EMBER_ASSERT_MSG(cond, fmt, ...) \
+      (__builtin_expect(!!(cond), 1) ? (void)0 : ::ember::detail::assert_failed(#cond, __FILE__, __LINE__, fmt, ##__VA_ARGS__))
+#else
+  #define EMBER_ASSERT(cond)               ((void)sizeof(!(cond)))
+  #define EMBER_ASSERT_MSG(cond, fmt, ...) ((void)sizeof(!(cond)))
+#endif
+// Checked in every build; failure → fatal_error. For load/init-time validation.
+#define EMBER_VERIFY(cond) /* ... */
+```
+
+Policy (carried over from doom3-bfg-ps2):
+- Validate data at load and init time in **every** build, with `EMBER_VERIFY`.
+- Per-frame checks are asserts only. Asserts are on in Debug and off in Profile and Release.
+- Fatal paths are `EMBER_COLD`; failure branches are `[[unlikely]]`.
+- When logging is compiled out, log calls become empty inline functions. Their arguments must
+  be free of side effects, which `ember-lint` checks.
+
+Log sinks:
+- **stdout:** reaches PCSX2's `emulog.txt`, or the ps2client console.
+- **Log file:** opens, appends and closes on every line, because FatFs only persists data on
+  close. This costs about 23 ms per line on USB, so it is opt-in.
+- **Debug link** and the **ImGui console**.
+
+Fatal error screen (PS2): it resets the GS paths, then prints the message and a stack trace
+with a built-in font. Ported from doom3-bfg-ps2's `scr_print`, `crash_report` and
+`stack_trace` (libeedebug exception handlers). Addresses are symbolized on the host by
+`ember-run`.
+
+## 3. Memory (`ember::mem`)
+
+The general heap is a port of doom3-bfg-ps2's `docs/plans/HEAP_ALLOCATOR.md` design. That
+allocator replaced dlmalloc and recovered 3.1 MB of overhead. On top of it sits the
+defragmenting streaming heap that doom3-bfg-ps2 designed but never built.
+
+```
+EE RAM ─────────────────────────────────────────────────────────────────────────────
+│ ELF │ .bootdata (IRX, freed) │ large tier (TLSF) ──▶ ... ◀── small tier pages │ stack │
+│     │ streaming heap (fixed region carved at boot, relocatable blocks)          │
+```
+
+```cpp
+namespace ember::mem {
+enum class Tag : u8 { Untagged, Core, Containers, Fs, Assets, Streaming, Renderer, DisplayList,
+                      Textures, Models, Animation, Audio, Video, World, Physics, Net, Debug, ImGui,
+                      Tests, Game, Count };
+
+// Explicit type: no implicit integer conversions. Over-alignment must be requested.
+enum class Alignment : u8 { Align8 = 8, Align16 = 16, Align64 = 64, Align128 = 128 };
+constexpr Alignment kDefaultAlignment = Alignment::Align8;
+
+void* alloc(usize bytes, Tag tag, Alignment alignment = kDefaultAlignment);   // fatal on OOM
+void* try_alloc(usize bytes, Tag tag, Alignment alignment = kDefaultAlignment);
+void  free(void* ptr);
+template <typename T, typename... Args> T* create(Tag tag, Args&&... args);
+template <typename T> void destroy(T* object);
+template <typename T> using UniquePtr = std::unique_ptr<T, Deleter<T>>;
+template <typename T, typename... Args> UniquePtr<T> make_unique(Tag tag, Args&&... args);
+
+struct TagStats { usize bytes, peak_bytes, count; };
+const TagStats& stats(Tag tag);           // ledger; tests assert "back to baseline" after unload
+void enter_main();                        // a tagged allocation before this is fatal
+
+class LinearArena {                       // bump allocator; frame scratch, load-time scratch
+public:
+    bool init(usize capacity, Tag tag);
+    void* alloc(usize bytes, Alignment alignment = kDefaultAlignment);
+    void reset();
+};
+
+struct StreamHandle { u16 index; u16 generation; };
+struct CompactStats { u32 blocks_moved; usize bytes_moved; usize largest_free; };
+class StreamingHeap {                     // relocatable, defragmenting
+public:
+    bool init(void* base, usize bytes, u32 max_blocks);
+    StreamHandle alloc(usize bytes, Alignment alignment, Tag tag);   // invalid on OOM → caller evicts
+    void  free(StreamHandle handle);
+    void* address(StreamHandle handle) const;  // stable until the next compact() unless pinned
+    void* pin(StreamHandle handle);            // in-flight SIF DMA / IPU / long-lived refs
+    void  unpin(StreamHandle handle);
+    void  mark_used(StreamHandle handle, u32 frame);   // referenced by display-list chain 'frame'
+    void  set_relocate_callback(StreamHandle handle, RelocateFn fn, void* user);
+    CompactStats compact(u32 completed_frame, usize budget_bytes);  // at the frame fence
+};
+} // namespace ember::mem
+```
+
+### 3.1 General heap
+- **Boot.** The allocator takes all of sbrk's range in crt0's weak hook
+  `_ps2sdk_memory_init()`, before libcglue and any constructor runs. The `.bootdata` IRX blob
+  is the arena's first block until it is released. The main stack sits just above the arena.
+- **Alignment.** The default is 8, matching `__STDCPP_DEFAULT_NEW_ALIGNMENT__` on the EE.
+  Anything stronger must be asked for: `Vec4`/`Mat4` owners use `Align16`; DMA, SIF and IPU
+  buffers use `Align64`.
+- **Small tier** (≤ 256 B). Headerless slots in 48 size classes (4–128 B in 4-byte steps,
+  136–256 B in 8-byte steps) on 4 KiB pages carved down from the top of the arena. A free
+  list is threaded through the free slots as u16 offsets. `free` tells the tiers apart with one
+  bitmap test.
+- **Large tier.** TLSF carved up from the bottom of the arena, with a 16-byte granule and an
+  8-byte header (16 bytes with tracking on). Alignment of 32 and up is honoured by splitting
+  off the leading gap.
+- **Tracking builds** (`EMBER_ENABLE_MEM_TRACKING`). Per-tag ledgers live in the allocator's
+  own records. Freed memory is poisoned with `0xDEADBEEF` and fresh memory with `0xCDCDCDCD`,
+  and the poison is checked on reuse. Double free, foreign free and use from a thread other
+  than the heap's owner are all fatal. Stats: totals, per-tag, and arena stats (largest free
+  block, free pages).
+- Global `operator new` routes to `Tag::Untagged`, which logs a warning in tracking builds.
+  Engine code allocates with an explicit tag.
+- `DeferredObject<T>` holds globals that would otherwise allocate before `mem::enter_main()`.
+
+### 3.2 Streaming heap
+
+The streaming heap holds everything that streams: texture EE copies, models, animations,
+world sections, collision and SFX bank staging. It is a fixed region carved out at boot.
+
+**Allocation.** Blocks are addressed through handles. Owners resolve a handle to an address
+when they use it, or pin it.
+
+**Compaction.** `compact()` runs at the frame fence, within a byte budget per frame, and slides
+movable blocks toward the bottom of the region. A block moves only when both hold:
+- it is unpinned, and
+- `last_used_frame < completed_frame`, meaning no display-list chain still in flight REFs it.
+
+**After a move.** The heap calls `SyncDCache` on the destination range (DMA reads physical
+memory). Then it calls the owner's relocate callback, which patches any cached absolute
+addresses: REF tags inside cooked batches, texture image pointers, and the like.
+
+**Pinning.** Pins cover asynchronous readers: SIF DMA from the loader, IPU input and output,
+and IOP bank transfers.
+
+**Out of memory.** `alloc` returns an invalid handle and the asset manager evicts by priority.
+It is never fatal.
+
+## 4. Containers and hashing
+
+No container grows implicitly. Capacity is fixed at `init()`, so allocation happens at known
+points.
+
+```cpp
+namespace ember {
+template <typename T> class Array;                       // heap storage, capacity fixed at init()
+template <typename T, u32 N> class FixedArray;           // inline storage
+template <typename T, u32 N> class RingBuffer;
+template <u32 N> class BitArray;
+template <u32 N> class FixedString;
+template <typename T> class IntrusiveList;
+template <typename K, typename V, typename H = Hash<K>>
+class HashMap;            // open addressing, linear probing, pow2 capacity, backward-shift delete,
+                          // max load factor 0.75 asserted, storage from mem::alloc at init()
+template <typename T> struct Handle { u32 value; };      // index:20 | generation:12
+template <typename T> class Pool;   // fixed capacity, dynamically allocated storage, Handle<T> access
+
+constexpr u32 fnv1a32(std::string_view text);
+constexpr u64 fnv1a64(std::string_view text);
+constexpr u32 hash_u32(u32 value);                       // murmur3 fmix32
+constexpr u64 hash_u64(u64 value);                       // murmur3 fmix64
+struct StringId { u32 value; };                          // "Transform"_sid; debug-only name table
+} // namespace ember
+```
+
+Standard library policy:
+- **Allowed:** `<algorithm>`, `<span>`, `<string_view>`, `<array>`, `<type_traits>`,
+  `<utility>`, `<memory>` (`unique_ptr`), `<bit>`, `<new>`, `<cstdint>`, `<cstring>`,
+  `<cstdarg>`.
+- **Banned in engine code:** containers that allocate, iostreams, `<cmath>` (use `ember::math`),
+  `<functional>` (`std::function`), `<thread>`/`<mutex>`. The PC `sys` layer is the only place
+  that may use the threading headers, behind `ember::sys`.
+- `ember-lint` enforces this list.
+
+## 5. Math
+
+```cpp
+namespace ember {
+struct Vec2 { f32 x, y; };
+struct Vec3 { f32 x, y, z; };                     // 12 B storage type, unaligned
+struct alignas(16) Vec4 { f32 x, y, z, w; };
+struct alignas(16) Quat { f32 x, y, z, w; };
+struct alignas(16) Mat4 { Vec4 rows[4]; };       // row-major, row vectors: v' = v * M
+struct Aabb { Vec3 min, max; };
+struct Sphere { Vec3 center; f32 radius; };
+struct Plane { Vec3 normal; f32 d; };
+struct alignas(16) Frustum { Vec4 planes[6]; };
+struct Color { u8 r, g, b, a; };                 // GS alpha 1.0 = 0x80
+
+namespace math {
+constexpr f32 kPi = 3.14159265f;
+constexpr f32 kTwoPi = 6.28318531f;
+EMBER_FORCEINLINE f32 sqrt(f32 x);   // PS2: sqrt.s;  PC: __builtin_sqrtf
+EMBER_FORCEINLINE f32 rsqrt(f32 x);  // PS2: rsqrt.s
+EMBER_FORCEINLINE f32 abs(f32 x);    // PS2: abs.s
+EMBER_FORCEINLINE f32 min(f32 a, f32 b);  EMBER_FORCEINLINE f32 max(f32 a, f32 b);   // min.s / max.s
+EMBER_FORCEINLINE f32 clamp(f32 x, f32 lo, f32 hi);
+f32 floor(f32 x);  f32 ceil(f32 x);  f32 fmod(f32 x, f32 y);
+f32 sin(f32 x);  f32 cos(f32 x);  void sincos(f32 x, f32* s, f32* c);   // same polynomials on both platforms
+f32 tan(f32 x);  f32 atan(f32 x);  f32 atan2(f32 y, f32 x);  f32 asin(f32 x);  f32 acos(f32 x);
+f32 exp(f32 x);  f32 log(f32 x);  f32 pow(f32 x, f32 y);
+} // namespace math
+
+Mat4 operator*(const Mat4& a, const Mat4& b);    // PS2: VU0 macro mode (engine/ps2/math/vu0.h)
+Vec4 transform(const Vec4& v, const Mat4& m);
+Mat4 perspective(f32 fov_y, f32 aspect, f32 near_z, f32 far_z);   // PS2 variant scales NDC for the guard band
+bool frustum_cull(const Frustum& frustum, const Aabb& box);       // PS2: VU0, 8 corners + mask AND
+} // namespace ember
+```
+
+- **Conventions.** Matrices are row-major and vectors are rows: `v' = v * M`, so a transform
+  chain reads model × view × projection. This keeps the VU0 assembly ported from
+  doom3-bfg-ps2 and quake2-ps2 as it is (decision D-4). PC shaders declare `row_major`.
+- **VU0 macro mode.** Used for 4×4 matrix products, transforms, frustum and bounds tests,
+  joint matrix composition and back-face tests. GCC 15 syntax: `$vf` register prefixes, `"f"`
+  constraints for floats, and fused instruction blocks to hide FMAC latency. Each routine is
+  proven by an on-target test before it replaces scalar code.
+- **Same polynomials on both platforms.** `sin`, `cos`, `atan2` and friends use the same
+  approximations on PC and PS2, so host and target results stay close (decision D-5). Results
+  are still not bit-identical, because the EE rounds by truncation.
+- **EE FPU.** It has no NaN or Inf (`1/0` gives `FLT_MAX`), flushes denormals and truncates on
+  rounding. Engine code never relies on Inf or NaN. Host debug builds assert finiteness at API
+  boundaries, and tests compare with tolerances.
+- **Constant folding.** `constexpr` float values fold under the host compiler's rounding, not
+  the EE's. Golden values in tests come from target runs.
+
+## 6. JSON (`ember::json`)
+
+- `Reader`: SAX-style, no allocation, callbacks on events.
+- `Document`: a DOM built in a `LinearArena`, for small files.
+- `Writer`: writes into a caller-supplied buffer.
+- Floats are parsed and formatted by Ember's own code. `strtod` and `%f` both go through
+  `double`.
+- Used for configuration files, debug-link messages, smoketest manifests and tool interchange.
+
+## 7. Time and profiling
+
+```cpp
+namespace ember::sys {
+u64 ticks();                 // PS2: COP0 Count (EE cycles, 294.912 MHz); PC: steady clock
+f32 ticks_to_ms(u64 ticks);
+}
+
+namespace ember::profile {
+#define EMBER_PROFILE_SCOPE(name)   /* stripped when !EMBER_ENABLE_PROFILER */
+struct Marker { u32 begin; u32 end; StringId name; u8 depth; u8 thread; };
+class FrameProfiler {        // per-frame marker ring, double-buffered
+public:
+    void begin_frame(u32 frame);
+    void end_frame();
+    std::span<const Marker> last_frame() const;
+};
+class FrameLog;              // FLOG rows kept in RAM, written to a file once (port of doom3 frame_log)
+class GpuSampler;            // PS2: splits GS/VU wait time from VIF1_STAT / GIF_STAT / VPU-STAT
+}
+```
+
+- Markers are shown live in the ImGui profiler window.
+- Frame logs are analysed offline by `ember-prof` ([tools.md](tools.md)).
+- `TimerUSec2BusClock` from ps2sdk overflows for intervals of 30 s or more; use the engine's own
+  conversion.
