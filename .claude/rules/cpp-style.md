@@ -50,6 +50,10 @@ paths:
   parity; virtuals are for rare dispatch such as `world::System`.
 - Never name a variable, field or parameter `mips`: the EE compiler predefines it as `1`.
   (LESSONS_LEARNED ch. 4)
+- File-local global variables are always prefixed with `s_` and `static` qualified, regardless
+  of being already inside an anonymous namespace or not.
+- Give the code room to breathe, avoid large tightly packed blocks, break code down into
+  paragraphs with blank lines in between distinct blocks or sections withing a function.
 
 ## Macros and configuration
 
@@ -126,7 +130,7 @@ paths:
   keep a call whose result is only asserted outside the macro
   (`const bool ok = draw(...); EMBER_ASSERT(ok);`), and put assert-only variables under
   `#if EMBER_ENABLE_ASSERTS`.
-- Fatal paths are `EMBER_COLD` and failure branches `[[unlikely]]`. Never put `EMBER_COLD` on
+- Fatal paths are `EMBER_COLD_FN` and failure branches `[[unlikely]]`. Never put `EMBER_COLD_FN` on
   per-frame code (it optimizes for size and forbids inlining). `fatal_error` is `[[noreturn]]`,
   so GCC's `-Wnull-dereference` sees it; keep that contract on any new fatal helper.
   (doom3-bfg-ps2 ps2-backend-cpp)
@@ -179,7 +183,7 @@ Only implicit conversions warn; an explicit `static_cast` fixes most. (quake2-ps
 - Hot loops spill when two channels or many live values share one body: split per channel and
   spell taps out; `-O2` leaves loops over small constant arrays rolled and reloads each element.
   (quake2-ps2 audio)
-- `EMBER_COLD` plus per-object `-Os` is for load-time and debug-only code. Re-measure `-O2` vs
+- `EMBER_COLD_FN` plus per-object `-Os` is for load-time and debug-only code. Re-measure `-O2` vs
   `-O3` at M5 (decision D-9).
 - A direct `calloc`/`free` pair can be optimized away by GCC, including its `errno` effects. Call
   through a volatile function pointer when a test must observe allocation behaviour.

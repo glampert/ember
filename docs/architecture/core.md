@@ -26,7 +26,7 @@ static_assert(sizeof(Qword) == 16 && alignof(Qword) == 16);
 
 #define EMBER_FORCEINLINE inline __attribute__((always_inline))
 #define EMBER_NOINLINE    __attribute__((noinline))
-#define EMBER_COLD        __attribute__((cold, noinline))      // + optimize("Os") on GCC
+#define EMBER_COLD_FN     __attribute__((cold, noinline))      // + optimize("Os") on GCC
 #define EMBER_PRINTF_FMT(fmt_index, first_arg) __attribute__((format(printf, fmt_index, first_arg)))
 #define EMBER_RESTRICT    __restrict
 ```
@@ -72,7 +72,7 @@ void add_sink(Sink* sink);   // stdout, log file, debug link, ImGui console
 } // namespace ember::log
 
 namespace ember {
-[[noreturn]] EMBER_COLD void fatal_error(const char* fmt, ...) EMBER_PRINTF_FMT(1, 2);   // all builds
+[[noreturn]] EMBER_COLD_FN void fatal_error(const char* fmt, ...) EMBER_PRINTF_FMT(1, 2);   // all builds
 }
 
 #if EMBER_ENABLE_ASSERTS
@@ -91,7 +91,7 @@ namespace ember {
 Policy (carried over from doom3-bfg-ps2):
 - Validate data at load and init time in **every** build, with `EMBER_VERIFY`.
 - Per-frame checks are asserts only. Asserts are on in Debug and off in Profile and Release.
-- Fatal paths are `EMBER_COLD`; failure branches are `[[unlikely]]`.
+- Fatal paths are `EMBER_COLD_FN`; failure branches are `[[unlikely]]`.
 - When logging is compiled out, log calls become empty inline functions. Their arguments must
   be free of side effects, which `ember-lint` checks.
 

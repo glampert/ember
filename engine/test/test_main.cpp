@@ -5,20 +5,23 @@
 //        PS2: runs everything; ember-run reads the markers from PCSX2's log.
 // License: MIT OR Apache-2.0
 // ================================================================================================
+
 #include "ember/engine/test/test.h"
 
 #if EMBER_PLATFORM_PS2
     #include <kernel.h>
-#endif
+#endif // EMBER_PLATFORM_PS2
 
 int main(int argc, char** argv)
 {
     const char* filter = (argc > 1) ? argv[1] : nullptr;
+
 #if EMBER_PLATFORM_PS2
     // argv[1] on the EE is whatever the loader passed (PCSX2 gives the ELF path only).
     filter = nullptr;
-#endif
-    const ember::test::RunResult result = ember::test::run_all(filter);
+#endif // EMBER_PLATFORM_PS2
+
+    const auto result = ember::test::run_all(filter);
 
 #if EMBER_PLATFORM_PS2
     // Returning would hand the console back to the loader; stay put so the log is complete.
@@ -28,7 +31,7 @@ int main(int argc, char** argv)
     {
         SleepThread();
     }
-#else
+#else // EMBER_PLATFORM_PS2
     return result.ok() ? 0 : 1;
-#endif
+#endif // EMBER_PLATFORM_PS2
 }

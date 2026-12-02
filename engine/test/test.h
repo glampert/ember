@@ -35,7 +35,7 @@ struct TestCase
     TestCase* next;
 };
 
-class Registrar
+class Registrar final
 {
 public:
     Registrar(const char* suite, const char* name, TestFn fn);
@@ -52,7 +52,7 @@ void format_value(char* out, usize size, f32 value);
 void format_value(char* out, usize size, const void* value);
 void format_value(char* out, usize size, const char* value);
 
-template <typename T>
+template<typename T>
 void format_any(char* out, usize size, const T& value)
 {
     if constexpr (std::is_same_v<T, bool>)
@@ -89,7 +89,7 @@ void format_any(char* out, usize size, const T& value)
     }
 }
 
-class Context
+class Context final
 {
 public:
     bool check(bool ok, const char* expr, const char* file, int line);
@@ -98,8 +98,8 @@ public:
     bool check_eq(const A& a, const B& b, const char* a_text, const char* b_text, const char* file, int line)
     {
         bool equal;
-        if constexpr (std::is_integral_v<A> && std::is_integral_v<B> && !std::is_same_v<A, bool> &&
-                      !std::is_same_v<B, bool>)
+        if constexpr (std::is_integral_v<A> && std::is_integral_v<B> &&
+                      !std::is_same_v<A, bool> && !std::is_same_v<B, bool>)
         {
             equal = std::cmp_equal(a, b); // No signed/unsigned surprises.
         }
@@ -107,10 +107,12 @@ public:
         {
             equal = (a == b);
         }
+
         if (equal)
         {
             return pass();
         }
+
         char a_value[64];
         char b_value[64];
         format_any(a_value, sizeof(a_value), a);
@@ -127,8 +129,7 @@ public:
 private:
     bool pass();
     bool fail(const char* file, int line, const char* what);
-    bool fail_eq(const char* a_text, const char* b_text, const char* a_value, const char* b_value, const char* file,
-                 int line);
+    bool fail_eq(const char* a_text, const char* b_text, const char* a_value, const char* b_value, const char* file, int line);
 
     u32 m_checks = 0;
     u32 m_failures = 0;
@@ -147,15 +148,15 @@ RunResult run_all(const char* filter);
 
 } // namespace ember::test
 
-#define EMBER_TEST(suite, name)                                                                             \
-    static void ember_test_##suite##_##name(::ember::test::Context& ember_ctx);                             \
-    static const ::ember::test::Registrar ember_registrar_##suite##_##name{ #suite, #name,                  \
-                                                                            &ember_test_##suite##_##name }; \
+#define EMBER_TEST(suite, name)                                                                                            \
+    static void ember_test_##suite##_##name(::ember::test::Context& ember_ctx);                                            \
+    static const ::ember::test::Registrar ember_registrar_##suite##_##name{ #suite, #name, &ember_test_##suite##_##name }; \
     static void ember_test_##suite##_##name([[maybe_unused]] ::ember::test::Context& ember_ctx)
 
 #define EMBER_CHECK(cond) ember_ctx.check(static_cast<bool>(cond), #cond, __FILE__, __LINE__)
 #define EMBER_CHECK_EQ(a, b) ember_ctx.check_eq((a), (b), #a, #b, __FILE__, __LINE__)
 #define EMBER_CHECK_NEAR(a, b, epsilon) ember_ctx.check_near((a), (b), (epsilon), #a, #b, __FILE__, __LINE__)
+
 #define EMBER_REQUIRE(cond)     \
     do                          \
     {                           \

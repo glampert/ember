@@ -4,6 +4,7 @@
 //        and to every registered sink.
 // License: MIT OR Apache-2.0
 // ================================================================================================
+
 #include "ember/engine/log.h"
 
 #include <cstdarg>
@@ -14,12 +15,13 @@ namespace ember::log
 namespace
 {
 
-Sink* s_sinks[kMaxSinks] = {};
+static Sink* s_sinks[kMaxSinks] = {};
 
 void emit(Level level, Channel channel, const char* fmt, va_list args)
 {
     char line[kMaxLineLength];
     const int prefix = std::snprintf(line, sizeof(line), "[EMBER] %s %s: ", level_name(level), channel_name(channel));
+
     if (prefix > 0 && static_cast<usize>(prefix) < sizeof(line))
     {
         std::vsnprintf(line + prefix, sizeof(line) - static_cast<usize>(prefix), fmt, args);
@@ -27,6 +29,7 @@ void emit(Level level, Channel channel, const char* fmt, va_list args)
 
     std::fputs(line, stdout);
     std::fputc('\n', stdout);
+
     if (level >= Level::Warning)
     {
         std::fflush(stdout);
@@ -123,21 +126,19 @@ void write(Level level, Channel channel, const char* fmt, ...)
     va_end(args);
 }
 
-    #define EMBER_DEFINE_LOG_LEVEL(function, level)          \
-        void function(Channel channel, const char* fmt, ...) \
-        {                                                    \
-            va_list args;                                    \
-            va_start(args, fmt);                             \
-            emit(level, channel, fmt, args);                 \
-            va_end(args);                                    \
-        }
-
+#define EMBER_DEFINE_LOG_LEVEL(function, level)          \
+    void function(Channel channel, const char* fmt, ...) \
+    {                                                    \
+        va_list args;                                    \
+        va_start(args, fmt);                             \
+        emit(level, channel, fmt, args);                 \
+        va_end(args);                                    \
+    }
 EMBER_DEFINE_LOG_LEVEL(trace, Level::Trace)
 EMBER_DEFINE_LOG_LEVEL(info, Level::Info)
 EMBER_DEFINE_LOG_LEVEL(warning, Level::Warning)
 EMBER_DEFINE_LOG_LEVEL(error, Level::Error)
-
-    #undef EMBER_DEFINE_LOG_LEVEL
+#undef EMBER_DEFINE_LOG_LEVEL
 
 #endif // EMBER_ENABLE_LOG
 

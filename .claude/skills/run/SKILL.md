@@ -9,7 +9,7 @@ description: Launch an Ember sample (e.g. hello-triangle) in PCSX2 or natively o
 cmake --workflow --preset ps2-debug && cargo build -q --manifest-path tools/Cargo.toml
 tools/target/debug/ember-run run build/ps2-debug/bin/<sample>.elf --timeout 15   # PCSX2
 cmake --workflow --preset pc-debug
-tools/target/debug/ember-run run build/pc-debug/bin/<sample> -- --frames 120       # PC
+tools/target/debug/ember-run run build/pc-debug/bin/<sample> -- --frames 120     # PC
 ```
 
 - `.elf` files run in PCSX2 (`-batch -elf <staged elf> -logfile <run dir>/emulog.txt`); the

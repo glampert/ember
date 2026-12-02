@@ -3,6 +3,7 @@
 // Brief: Sanity checks for the build configuration and core types.
 // License: MIT OR Apache-2.0
 // ================================================================================================
+
 #include "ember/engine/assert.h"
 #include "ember/engine/config.h"
 #include "ember/engine/log.h"
@@ -30,19 +31,19 @@ EMBER_TEST(Config, AssertsFollowConfig)
 {
 #if EMBER_BUILD_DEBUG
     EMBER_CHECK_EQ(EMBER_ENABLE_ASSERTS, 1);
-#else
+#else // EMBER_BUILD_DEBUG
     EMBER_CHECK_EQ(EMBER_ENABLE_ASSERTS, 0);
-#endif
+#endif // EMBER_BUILD_DEBUG
 }
 
 EMBER_TEST(Types, Sizes)
 {
-    EMBER_CHECK_EQ(sizeof(u8), 1u);
-    EMBER_CHECK_EQ(sizeof(u16), 2u);
-    EMBER_CHECK_EQ(sizeof(u32), 4u);
-    EMBER_CHECK_EQ(sizeof(u64), 8u);
-    EMBER_CHECK_EQ(sizeof(s64), 8u);
-    EMBER_CHECK_EQ(sizeof(f32), 4u);
+    EMBER_CHECK_EQ(sizeof(u8),   1u);
+    EMBER_CHECK_EQ(sizeof(u16),  2u);
+    EMBER_CHECK_EQ(sizeof(u32),  4u);
+    EMBER_CHECK_EQ(sizeof(u64),  8u);
+    EMBER_CHECK_EQ(sizeof(s64),  8u);
+    EMBER_CHECK_EQ(sizeof(f32),  4u);
     EMBER_CHECK_EQ(sizeof(u128), 16u);
     EMBER_CHECK_EQ(sizeof(void*), sizeof(usize));
 }
@@ -52,10 +53,12 @@ EMBER_TEST(Types, QwordLayout)
     Qword q;
     q.dw[0] = 0x0706050403020100ull;
     q.dw[1] = 0x0F0E0D0C0B0A0908ull;
+
     for (u32 i = 0; i < 16; ++i)
     {
         EMBER_CHECK_EQ(q.b[i], i); // Little-endian on both platforms.
     }
+
     EMBER_CHECK_EQ(q.sw[1], 0x07060504u);
     EMBER_CHECK_EQ(q.hw[7], 0x0F0Eu);
     EMBER_CHECK_EQ(alignof(Qword), 16u);
@@ -72,11 +75,12 @@ EMBER_TEST(Assert, DisabledAssertDoesNotEvaluate)
 {
     int evaluated = 0;
     EMBER_ASSERT(++evaluated == 1);
+
 #if EMBER_ENABLE_ASSERTS
     EMBER_CHECK_EQ(evaluated, 1);
-#else
+#else // EMBER_ENABLE_ASSERTS
     EMBER_CHECK_EQ(evaluated, 0);
-#endif
+#endif // EMBER_ENABLE_ASSERTS
 }
 
 namespace
@@ -118,7 +122,7 @@ EMBER_TEST(Log, SinkReceivesFormattedLine)
 
 EMBER_TEST(Log, RemovedSinkReceivesNothing)
 {
-    CaptureSink sink;
+    CaptureSink sink{};
     EMBER_REQUIRE(log::add_sink(&sink));
     log::remove_sink(&sink);
     log::write_always(log::Level::Info, log::Channel::Test, "after removal");

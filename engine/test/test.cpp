@@ -3,6 +3,7 @@
 // Brief: Test registry, checks and runner.
 // License: MIT OR Apache-2.0
 // ================================================================================================
+
 #include "ember/engine/test/test.h"
 #include "ember/engine/log.h"
 
@@ -14,8 +15,8 @@ namespace ember::test
 namespace
 {
 
-TestCase* s_first = nullptr;
-TestCase* s_last = nullptr;
+static TestCase* s_first = nullptr;
+static TestCase* s_last  = nullptr;
 
 bool matches(const TestCase& test, const char* filter)
 {
@@ -23,6 +24,7 @@ bool matches(const TestCase& test, const char* filter)
     {
         return true;
     }
+
     char full_name[256];
     std::snprintf(full_name, sizeof(full_name), "%s.%s", test.suite, test.name);
     return std::strstr(full_name, filter) != nullptr;
@@ -65,6 +67,7 @@ void format_value(char* out, usize size, f32 value)
     u32 bits = 0;
     static_assert(sizeof(bits) == sizeof(value));
     std::memcpy(&bits, &value, sizeof(bits));
+
     const bool negative = value < 0.0f;
     const f32 magnitude = negative ? -value : value;
     if (magnitude >= 1.0e15f)
@@ -72,6 +75,7 @@ void format_value(char* out, usize size, f32 value)
         std::snprintf(out, size, "%s<large> (0x%08x)", negative ? "-" : "", bits);
         return;
     }
+
     const auto whole = static_cast<u64>(magnitude);
     const auto fraction = static_cast<u64>((magnitude - static_cast<f32>(whole)) * 1000000.0f);
     std::snprintf(out, size, "%s%llu.%06llu (0x%08x)", negative ? "-" : "", whole, fraction, bits);
@@ -97,8 +101,10 @@ bool Context::fail(const char* file, int line, const char* what)
 {
     ++m_checks;
     ++m_failures;
+
     char detail[sizeof(m_first_failure)];
     std::snprintf(detail, sizeof(detail), "%s:%d: %s", file, line, what);
+
     if (m_failures == 1)
     {
         std::memcpy(m_first_failure, detail, sizeof(m_first_failure));
@@ -107,6 +113,7 @@ bool Context::fail(const char* file, int line, const char* what)
     {
         std::printf("[EMBER-TEST]   also: %s\n", detail);
     }
+
     return false;
 }
 
@@ -130,14 +137,17 @@ bool Context::check_near(f32 a, f32 b, f32 epsilon, const char* a_text, const ch
     {
         return pass();
     }
+
     char a_value[48];
     char b_value[48];
     char epsilon_value[48];
     format_value(a_value, sizeof(a_value), a);
     format_value(b_value, sizeof(b_value), b);
     format_value(epsilon_value, sizeof(epsilon_value), epsilon);
+
     char what[192];
     std::snprintf(what, sizeof(what), "|%s - %s| <= %s (%s vs %s)", a_text, b_text, epsilon_value, a_value, b_value);
+
     return fail(file, line, what);
 }
 
@@ -154,8 +164,10 @@ RunResult run_all(const char* filter)
         {
             continue;
         }
-        Context context;
+
+        Context context{};
         test->fn(context);
+
         if (context.failures() == 0)
         {
             std::printf("[EMBER-TEST] PASS %s.%s\n", test->suite, test->name);
@@ -173,6 +185,7 @@ RunResult run_all(const char* filter)
         log::write_always(log::Level::Error, log::Channel::Test, "No tests ran%s%s", filtered ? " for filter " : "",
                           filtered ? filter : "");
     }
+
     std::printf("EMBER_TESTS_DONE passed=%u failed=%u\n", result.passed, result.failed);
     std::fflush(stdout);
     return result;

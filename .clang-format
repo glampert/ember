@@ -50,7 +50,7 @@ PointerAlignment:                               Left
 PPIndentWidth:                                  4
 SortIncludes:                                   CaseSensitive
 SpaceAfterCStyleCast:                           false
-SpaceAfterTemplateKeyword:                      true
+SpaceAfterTemplateKeyword:                      false
 SpaceBeforeParens:                              ControlStatements
 SpacesBeforeTrailingComments:                   1
 SpacesInAngles:                                 Never

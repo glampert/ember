@@ -58,27 +58,23 @@ constexpr u32 kMaxLineLength = 1024;
 bool add_sink(Sink* sink);
 void remove_sink(Sink* sink);
 
-#if EMBER_ENABLE_LOG
 void write(Level level, Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(3, 4);
 void trace(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
 void info(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
 void warning(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
 void error(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
-#else
-EMBER_FORCEINLINE void write(Level, Channel, const char*, ...) EMBER_PRINTF_FMT(3, 4);
-EMBER_FORCEINLINE void trace(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3);
-EMBER_FORCEINLINE void info(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3);
-EMBER_FORCEINLINE void warning(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3);
-EMBER_FORCEINLINE void error(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3);
+
+// Always compiled in: formats and emits one line to every sink, whatever EMBER_ENABLE_LOG says.
+// Used by fatal_error() and assertion failures.
+void write_always(Level level, Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(3, 4);
+
+// Empty stubs when logging is disabled.
+#if !EMBER_ENABLE_LOG
 EMBER_FORCEINLINE void write(Level, Channel, const char*, ...) {}
 EMBER_FORCEINLINE void trace(Channel, const char*, ...) {}
 EMBER_FORCEINLINE void info(Channel, const char*, ...) {}
 EMBER_FORCEINLINE void warning(Channel, const char*, ...) {}
 EMBER_FORCEINLINE void error(Channel, const char*, ...) {}
-#endif
-
-// Always compiled in: formats and emits one line to every sink, whatever EMBER_ENABLE_LOG says.
-// Used by fatal_error() and assertion failures.
-void write_always(Level level, Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(3, 4);
+#endif // EMBER_ENABLE_LOG
 
 } // namespace ember::log
