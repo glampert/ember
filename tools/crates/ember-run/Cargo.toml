@@ -1,0 +1,15 @@
+[package]
+name = "ember-run"
+description = "Runs Ember executables and unit tests natively or in PCSX2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+ctrlc.workspace = true
+
+[lints]
+workspace = true

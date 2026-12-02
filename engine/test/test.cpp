@@ -1,0 +1,181 @@
+// ================================================================================================
+// File: engine/test/test.cpp
+// Brief: Test registry, checks and runner.
+// License: MIT OR Apache-2.0
+// ================================================================================================
+#include "ember/engine/test/test.h"
+#include "ember/engine/log.h"
+
+#include <cstdio>
+#include <cstring>
+
+namespace ember::test
+{
+namespace
+{
+
+TestCase* s_first = nullptr;
+TestCase* s_last = nullptr;
+
+bool matches(const TestCase& test, const char* filter)
+{
+    if (filter == nullptr || filter[0] == '\0')
+    {
+        return true;
+    }
+    char full_name[256];
+    std::snprintf(full_name, sizeof(full_name), "%s.%s", test.suite, test.name);
+    return std::strstr(full_name, filter) != nullptr;
+}
+
+} // namespace
+
+Registrar::Registrar(const char* suite, const char* name, TestFn fn)
+    : m_case{ suite, name, fn, nullptr }
+{
+    if (s_last != nullptr)
+    {
+        s_last->next = &m_case;
+    }
+    else
+    {
+        s_first = &m_case;
+    }
+    s_last = &m_case;
+}
+
+void format_value(char* out, usize size, bool value)
+{
+    std::snprintf(out, size, "%s", value ? "true" : "false");
+}
+
+void format_value(char* out, usize size, s64 value)
+{
+    std::snprintf(out, size, "%lld", value);
+}
+
+void format_value(char* out, usize size, u64 value)
+{
+    std::snprintf(out, size, "%llu (0x%llx)", value, value);
+}
+
+void format_value(char* out, usize size, f32 value)
+{
+    // No %f: it goes through double. Integer and 6 fractional digits, plus the exact bits.
+    u32 bits = 0;
+    static_assert(sizeof(bits) == sizeof(value));
+    std::memcpy(&bits, &value, sizeof(bits));
+    const bool negative = value < 0.0f;
+    const f32 magnitude = negative ? -value : value;
+    if (magnitude >= 1.0e15f)
+    {
+        std::snprintf(out, size, "%s<large> (0x%08x)", negative ? "-" : "", bits);
+        return;
+    }
+    const auto whole = static_cast<u64>(magnitude);
+    const auto fraction = static_cast<u64>((magnitude - static_cast<f32>(whole)) * 1000000.0f);
+    std::snprintf(out, size, "%s%llu.%06llu (0x%08x)", negative ? "-" : "", whole, fraction, bits);
+}
+
+void format_value(char* out, usize size, const void* value)
+{
+    std::snprintf(out, size, "%p", value);
+}
+
+void format_value(char* out, usize size, const char* value)
+{
+    std::snprintf(out, size, "\"%s\"", value != nullptr ? value : "(null)");
+}
+
+bool Context::pass()
+{
+    ++m_checks;
+    return true;
+}
+
+bool Context::fail(const char* file, int line, const char* what)
+{
+    ++m_checks;
+    ++m_failures;
+    char detail[sizeof(m_first_failure)];
+    std::snprintf(detail, sizeof(detail), "%s:%d: %s", file, line, what);
+    if (m_failures == 1)
+    {
+        std::memcpy(m_first_failure, detail, sizeof(m_first_failure));
+    }
+    else
+    {
+        std::printf("[EMBER-TEST]   also: %s\n", detail);
+    }
+    return false;
+}
+
+bool Context::check(bool ok, const char* expr, const char* file, int line)
+{
+    return ok ? pass() : fail(file, line, expr);
+}
+
+bool Context::fail_eq(const char* a_text, const char* b_text, const char* a_value, const char* b_value,
+                      const char* file, int line)
+{
+    char what[192];
+    std::snprintf(what, sizeof(what), "%s == %s (%s vs %s)", a_text, b_text, a_value, b_value);
+    return fail(file, line, what);
+}
+
+bool Context::check_near(f32 a, f32 b, f32 epsilon, const char* a_text, const char* b_text, const char* file, int line)
+{
+    const f32 difference = a > b ? a - b : b - a;
+    if (difference <= epsilon)
+    {
+        return pass();
+    }
+    char a_value[48];
+    char b_value[48];
+    char epsilon_value[48];
+    format_value(a_value, sizeof(a_value), a);
+    format_value(b_value, sizeof(b_value), b);
+    format_value(epsilon_value, sizeof(epsilon_value), epsilon);
+    char what[192];
+    std::snprintf(what, sizeof(what), "|%s - %s| <= %s (%s vs %s)", a_text, b_text, epsilon_value, a_value, b_value);
+    return fail(file, line, what);
+}
+
+RunResult run_all(const char* filter)
+{
+    const bool filtered = filter != nullptr && filter[0] != '\0';
+    log::info(log::Channel::Test, "Running unit tests (%s, %s)%s%s", kPlatformName, kBuildConfigName,
+              filtered ? ", filter: " : "", filtered ? filter : "");
+
+    RunResult result = { 0, 0 };
+    for (const TestCase* test = s_first; test != nullptr; test = test->next)
+    {
+        if (!matches(*test, filter))
+        {
+            continue;
+        }
+        Context context;
+        test->fn(context);
+        if (context.failures() == 0)
+        {
+            std::printf("[EMBER-TEST] PASS %s.%s\n", test->suite, test->name);
+            ++result.passed;
+        }
+        else
+        {
+            std::printf("[EMBER-TEST] FAIL %s.%s (%s)\n", test->suite, test->name, context.first_failure());
+            ++result.failed;
+        }
+    }
+
+    if (result.passed + result.failed == 0)
+    {
+        log::write_always(log::Level::Error, log::Channel::Test, "No tests ran%s%s", filtered ? " for filter " : "",
+                          filtered ? filter : "");
+    }
+    std::printf("EMBER_TESTS_DONE passed=%u failed=%u\n", result.passed, result.failed);
+    std::fflush(stdout);
+    return result;
+}
+
+} // namespace ember::test

@@ -1,0 +1,127 @@
+# Ember Engine: guide for coding agents and contributors
+
+Ember is a PlayStation 2 game engine in modern C++ (gnu++20, no exceptions, no RTTI, single
+precision only). The PC build (macOS/Windows/Linux, Vulkan, glfw, miniaudio) is the development
+host and test platform. Tools are Rust. Read these before working:
+
+- [docs/design.md](docs/design.md): the vision and conventions.
+- [docs/architecture/overview.md](docs/architecture/overview.md): the architecture, with links to
+  each discipline's document.
+- [docs/roadmap.md](docs/roadmap.md): the milestones; tick checklist items as they land.
+- [docs/decisions.md](docs/decisions.md): decisions already taken. Don't re-litigate them; add a
+  new entry if one must change.
+- `.claude/rules/*.md`: hard-won hardware, toolchain and process rules. They load automatically
+  for matching paths. Read the relevant one before touching that area.
+
+## Environment
+
+| Need | Notes |
+|---|---|
+| ps2dev toolchain | `PS2DEV` exported (e.g. in `~/.zshenv`); `PS2SDK` defaults to `$PS2DEV/ps2sdk`. Provides `mips64r5900el-ps2-elf-*` (GCC 15) and `dvp-as`. |
+| CMake ≥ 3.25, Ninja, Clang | PC builds use Clang; PS2 builds use `cmake/toolchains/ps2-ee.cmake`. |
+| Rust (latest stable) | `tools/` workspace; also builds oxide-vusl from `external/oxide-vcl`. |
+| PCSX2 | `[EmuCore] HostFs`, `[Logging] EnableIOPConsole` and `EnableFileLogging` must be `true` in the user's PCSX2.ini. Never change the user's emulator settings: ask. |
+| Submodules | `git submodule update --init --recursive` (all pinned in `external/`). |
+
+The checkout directory must be named `ember`: headers are included as `"ember/engine/..."` with
+the parent directory as the include root (decision D-7).
+
+## Build, run, test
+
+```sh
+cmake --workflow --preset ps2-debug          # configure + build: engine, tests, samples (PS2)
+cmake --workflow --preset pc-debug           # same for PC
+cmake --workflow --preset pc-asan            # PC + ASan/UBSan at -O1, and runs the unit tests
+cargo build --manifest-path tools/Cargo.toml # ember-run, ember-lint
+
+tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf       # PCSX2 (Ctrl+C stops)
+tools/target/debug/ember-run run  build/pc-debug/bin/hello-triangle -- --frames 120
+tools/target/debug/ember-run test build/ps2-debug/bin/ember-unit-tests.elf    # PCSX2, stops at summary
+tools/target/debug/ember-run test build/pc-asan/bin/ember-unit-tests [-- Filter]
+tools/target/debug/ember-lint                                                 # banned APIs in engine/, samples/
+```
+
+- Presets: `ps2-{debug,profile,profile-lto,release,release-lto}` and
+  `pc-{debug,asan,profile,profile-lto,release,release-lto}`. Output goes to
+  `build/<preset>/bin/`; PCSX2 run artefacts go to `build/<preset>/runs/<name>-<time>/`.
+- VS Code: Shift+Cmd+B builds everything (tools, PS2 debug, PC debug). F5 runs the chosen sample in
+  PCSX2, or under lldb on PC.
+- Debug is `-O2` on PS2 (`-O0` on PC) with asserts. Profile is `-O3` with profiler/log and **no
+  asserts**. Release is `-O3` with nothing.
+
+## Definition of done for a change
+
+1. It builds warning-free (`-Werror`) for **both** `ps2-debug` and `pc-debug`. Engine code must
+   compile for the EE even when you only tested on PC.
+2. Unit tests pass in `pc-asan` and, for anything touching PS2 code, in PCSX2 via
+   `ember-run test`. New behaviour comes with `EMBER_TEST`s in `engine/tests/unit/`, mirroring the
+   module path.
+3. `ember-lint` is clean. For tools, `cargo fmt --check` and
+   `cargo clippy --all-targets -- -D warnings` are clean.
+4. Docs follow the code: architecture docs when an interface changes, a `decisions.md` entry for a
+   new decision, roadmap checkboxes.
+5. Claims match evidence. A PCSX2 pass is not a hardware pass; say which you ran (see
+   `.claude/rules/testing.md`).
+
+## Conventions (summary; details in `.claude/rules/cpp-style.md`)
+
+- **File header:** every source file (C++, VUSL, CMake, Rust, linker script) opens with the
+  standard banner: a `====` rule, then `File:` (repo-relative path), `Brief:`, `License:`, any
+  longer notes, and a closing rule. Ember's own code is `License: MIT OR Apache-2.0`; a file derived
+  from third-party code keeps that code's license and notice (e.g. `engine/ps2/linkfile.ld`).
+- **Formatting:** C++ follows the root `.clang-format` (`clang-format -i`); Rust follows rustfmt.
+- **Naming:** `snake_case` functions, variables and namespaces; `PascalCase` types and scoped
+  enum values; `kConstants`; `m_` private members; `UPPER_CASE` macros. `Type* var`.
+- **Namespaces:** one engine namespace `ember`, with module sub-namespaces matching folders
+  (`ember::gfx::dma` ↔ `engine/ps2/gfx/dma/`).
+- **Macros:** `EMBER_*` configuration macros are always 0/1. Use `#if`, never `#ifdef`.
+- **Types:** `ember::u32` etc. are the SDK's own types. No `<cstdint>` types, no `double`, no
+  `<cmath>`, no allocating std containers.
+- **Asserts:** `EMBER_VERIFY` for load/init validation (every build); `EMBER_ASSERT` for per-frame
+  checks (Debug only).
+- **Platform code:** `engine/ps2/` and `engine/pc/`, reached through dispatch headers
+  (`engine/gfx.h`, ...). Same class and member names on both platforms; no virtuals or concepts
+  for parity.
+- **Tests:** `EMBER_TEST(Suite, Name)` with `EMBER_CHECK`, `EMBER_CHECK_EQ`, `EMBER_CHECK_NEAR`,
+  `EMBER_REQUIRE`.
+
+## Working with PCSX2 and hardware
+
+- One emulator at a time. Never kill, signal or reuse a PCSX2 session you did not start
+  (`ember-run` refuses to start while one is running). Stop your own with SIGINT.
+- The agent cannot see the PCSX2 window. Rely on the engine's log, and later on VRAM captures
+  (milestone M3). Ask the user to look when only eyes can verify.
+- Hardware is the judge for timing, DMA coherency, VU memory, display modes and standalone boot.
+  PCSX2 is a regression gate.
+
+## Repository layout
+
+```
+cmake/          toolchains, EmberOptions/Warnings/Vu/Irx/Game/Tests helpers
+engine/         ember::engine: core at top level, ps2/ and pc/ platform code, tests/
+samples/        games built through ember_add_game_executable (hello-triangle, ...)
+tools/          Rust workspace: ember-run, ember-lint (more per docs/architecture/tools.md)
+external/       pinned submodules (oxide-vcl, glfw, imgui, miniaudio, miniz, volk, Vulkan-Headers, VMA, pl_mpeg)
+docs/           design, architecture, roadmap, decisions, reuse
+```
+
+## Commits
+
+Before every commit:
+
+1. **Format** every added or modified C/C++ file with clang-format (never files in `external/`):
+
+   ```sh
+   { git diff --name-only --diff-filter=d HEAD; git ls-files --others --exclude-standard; } \
+       | grep -E '\.(h|hpp|c|cpp)$' | grep -v '^external/' | xargs -r clang-format -i
+   ```
+
+   Then rebuild: formatting can re-wrap a line, which must still pass the definition of done.
+2. **Regenerate the compile commands database** when the change adds, removes or renames source
+   files: `cmake --preset ps2-debug && cmake --preset pc-debug`. IntelliSense reads
+   `build/<preset>/compile_commands.json` (`.vscode/c_cpp_properties.json`), which is not
+   committed. `cmake --workflow` also refreshes it.
+
+Use a short imperative subject with an area prefix, e.g. `Build: add the IOP toolchain` or
+`Renderer: pipeline the display list`, followed by a body that explains why. Don't commit `build/`
+or `tools/target/`. Ported code needs a provenance entry in `docs/reuse.md`.

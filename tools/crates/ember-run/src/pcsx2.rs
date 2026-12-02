@@ -1,0 +1,348 @@
+// ================================================================================================
+// File: tools/crates/ember-run/src/pcsx2.rs
+// Brief: PCSX2 runs: launch, log tailing, verdict and a clean stop.
+// License: MIT OR Apache-2.0
+// ================================================================================================
+
+//! PCSX2 runs.
+//!
+//! Rules (.claude/rules/testing.md): never modify the user's emulator settings (they are only
+//! read, to check HostFs and console logging are on); never touch a PCSX2 session this tool did
+//! not start; stop our own session with SIGINT; one emulator run at a time.
+
+use crate::markers;
+use anyhow::{Context, Result, bail};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub struct Options {
+    pub emulator: Option<PathBuf>,
+    pub config: Option<PathBuf>,
+    pub runs_dir: Option<PathBuf>,
+    pub full_log: bool,
+    pub timeout: Option<Duration>,
+    /// Test mode: stop at the summary line (or the first FATAL) and judge the run.
+    pub test: bool,
+}
+
+/// What a finished session saw.
+pub struct Outcome {
+    pub summary: Option<markers::TestSummary>,
+    pub fatal: bool,
+    pub emulator_fault: bool,
+    pub timed_out: bool,
+    pub run_dir: PathBuf,
+}
+
+pub fn run(elf: &Path, options: &Options, interrupted: Arc<AtomicBool>) -> Result<Outcome> {
+    let emulator = match &options.emulator {
+        Some(path) => path.clone(),
+        None => default_emulator().context(
+            "PCSX2 not found: pass --emulator <path> or set the EMBER_PCSX2 environment variable",
+        )?,
+    };
+    if !emulator.exists() {
+        bail!("PCSX2 not found at {}", emulator.display());
+    }
+    if let Some(name) = running_emulator()? {
+        bail!(
+            "another PCSX2 session is already running ({name}); close it first (ember-run never touches a session it did not start)"
+        );
+    }
+    match options.config.clone().or_else(default_config) {
+        Some(config) if config.exists() => check_config(&config)?,
+        Some(config) => eprintln!(
+            "ember-run: warning: PCSX2 settings not found at {}; cannot verify HostFs/logging",
+            config.display()
+        ),
+        None => eprintln!(
+            "ember-run: warning: unknown PCSX2 settings location; cannot verify HostFs/logging"
+        ),
+    }
+
+    let run_dir = stage(elf, options.runs_dir.as_deref())?;
+    let staged_elf = run_dir.join(elf.file_name().context("ELF path has no file name")?);
+    let log_path = run_dir.join("emulog.txt");
+    let stdout_log = File::create(run_dir.join("stdout.txt"))?;
+
+    println!(
+        "ember-run: {} in PCSX2 (run directory: {})",
+        elf.display(),
+        run_dir.display()
+    );
+    let mut child = Command::new(&emulator)
+        .arg("-batch")
+        .arg("-elf")
+        .arg(&staged_elf)
+        .arg("-logfile")
+        .arg(&log_path)
+        .current_dir(&run_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout_log.try_clone()?))
+        .stderr(Stdio::from(stdout_log))
+        .spawn()
+        .with_context(|| format!("failed to start {}", emulator.display()))?;
+
+    let mut outcome = Outcome {
+        summary: None,
+        fatal: false,
+        emulator_fault: false,
+        timed_out: false,
+        run_dir: run_dir.clone(),
+    };
+    let mut tail = LogTail::new(log_path);
+    let started = Instant::now();
+    let mut stop_requested_at: Option<Instant> = None;
+
+    loop {
+        for line in tail.read_lines() {
+            observe(&line, options.full_log, &mut outcome);
+        }
+        if child.try_wait()?.is_some() {
+            break;
+        }
+        let done = options.test && (outcome.summary.is_some() || outcome.fatal);
+        let timed_out = options
+            .timeout
+            .is_some_and(|limit| started.elapsed() >= limit);
+        if timed_out && stop_requested_at.is_none() {
+            outcome.timed_out = true;
+        }
+        if (done || timed_out || interrupted.load(Ordering::SeqCst)) && stop_requested_at.is_none()
+        {
+            // Give PCSX2 a moment to flush the last log lines, then ask it to shut down.
+            thread::sleep(Duration::from_millis(300));
+            request_stop(&child);
+            stop_requested_at = Some(Instant::now());
+        }
+        if let Some(asked) = stop_requested_at
+            && asked.elapsed() > Duration::from_secs(8)
+        {
+            eprintln!("ember-run: PCSX2 did not shut down after SIGINT; killing our session");
+            child.kill().ok();
+            child.wait().ok();
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    for line in tail.read_lines() {
+        observe(&line, options.full_log, &mut outcome);
+    }
+    Ok(outcome)
+}
+
+fn observe(line: &str, full_log: bool, outcome: &mut Outcome) {
+    if full_log || markers::is_engine_line(line) || markers::is_emulator_fault(line) {
+        println!("{line}");
+    }
+    outcome.fatal |= markers::is_fatal(line);
+    outcome.emulator_fault |= markers::is_emulator_fault(line);
+    if let Some(summary) = markers::parse_summary(line) {
+        outcome.summary = Some(summary);
+    }
+}
+
+/// Copies the ELF into a fresh run directory: `host:` maps to the ELF's directory, and the
+/// emulator log for this run lives next to it.
+fn stage(elf: &Path, runs_dir: Option<&Path>) -> Result<PathBuf> {
+    let elf = elf
+        .canonicalize()
+        .with_context(|| format!("ELF not found: {}", elf.display()))?;
+    let runs_dir = match runs_dir {
+        Some(dir) => dir.to_path_buf(),
+        // build/<preset>/bin/x.elf -> build/<preset>/runs/
+        None => elf
+            .parent()
+            .and_then(Path::parent)
+            .context("cannot derive a runs directory; pass --runs-dir")?
+            .join("runs"),
+    };
+    let stem = elf.file_stem().and_then(|s| s.to_str()).unwrap_or("run");
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+    let run_dir = runs_dir.join(format!("{stem}-{stamp}"));
+    fs::create_dir_all(&run_dir)?;
+    fs::copy(&elf, run_dir.join(elf.file_name().context("no file name")?))?;
+    Ok(run_dir)
+}
+
+#[cfg(unix)]
+fn request_stop(child: &Child) {
+    // PCSX2 handles SIGINT by shutting the VM down normally. Only our own child is signalled.
+    let _ = Command::new("kill")
+        .arg("-INT")
+        .arg(child.id().to_string())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn request_stop(child: &Child) {
+    let _ = Command::new("taskkill")
+        .args(["/PID", &child.id().to_string()])
+        .status();
+}
+
+/// Reads complete lines appended to a growing file.
+struct LogTail {
+    path: PathBuf,
+    offset: u64,
+    partial: String,
+}
+
+impl LogTail {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            offset: 0,
+            partial: String::new(),
+        }
+    }
+
+    fn read_lines(&mut self) -> Vec<String> {
+        let Ok(mut file) = File::open(&self.path) else {
+            return Vec::new();
+        };
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            return Vec::new();
+        }
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() {
+            return Vec::new();
+        }
+        self.offset += bytes.len() as u64;
+        self.partial.push_str(&String::from_utf8_lossy(&bytes));
+        let mut lines = Vec::new();
+        while let Some(end) = self.partial.find('\n') {
+            let line: String = self.partial.drain(..=end).collect();
+            lines.push(line.trim_end_matches(['\r', '\n']).to_string());
+        }
+        lines
+    }
+}
+
+fn default_emulator() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("EMBER_PCSX2") {
+        return Some(PathBuf::from(path));
+    }
+    if cfg!(target_os = "macos") {
+        return Some(PathBuf::from(
+            "/Applications/PCSX2.app/Contents/MacOS/PCSX2",
+        ));
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for name in ["pcsx2-qt", "pcsx2", "pcsx2-qt.exe"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn default_config() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let home = PathBuf::from(home);
+    Some(if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/PCSX2/inis/PCSX2.ini")
+    } else if cfg!(windows) {
+        home.join("Documents/PCSX2/inis/PCSX2.ini")
+    } else {
+        home.join(".config/PCSX2/inis/PCSX2.ini")
+    })
+}
+
+/// Read-only check of the settings Ember runs need. Never edits the file.
+fn check_config(path: &Path) -> Result<()> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let required = [
+        ("EmuCore", "HostFs"),
+        ("Logging", "EnableIOPConsole"),
+        ("Logging", "EnableFileLogging"),
+    ];
+    let mut missing = Vec::new();
+    for (section, key) in required {
+        if ini_value(&text, section, key).as_deref() != Some("true") {
+            missing.push(format!("[{section}] {key}"));
+        }
+    }
+    if !missing.is_empty() {
+        bail!(
+            "PCSX2 settings in {} need {} = true. Enable them in PCSX2's settings (ember-run does not change emulator settings).",
+            path.display(),
+            missing.join(", ")
+        );
+    }
+    Ok(())
+}
+
+fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
+    let mut in_section = false;
+    for line in text.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            in_section = name == section;
+        } else if in_section
+            && let Some((k, v)) = line.split_once('=')
+            && k.trim() == key
+        {
+            return Some(v.trim().to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// Name of a running PCSX2 process, if any.
+fn running_emulator() -> Result<Option<String>> {
+    if cfg!(windows) {
+        let output = Command::new("tasklist").output()?;
+        let listing = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+        return Ok(listing
+            .lines()
+            .find(|line| line.starts_with("pcsx2"))
+            .map(|line| {
+                line.split_whitespace()
+                    .next()
+                    .unwrap_or("pcsx2")
+                    .to_string()
+            }));
+    }
+    let output = Command::new("ps").args(["-axo", "comm="]).output()?;
+    let listing = String::from_utf8_lossy(&output.stdout);
+    Ok(listing.lines().find_map(|line| {
+        let name = Path::new(line.trim())
+            .file_name()?
+            .to_str()?
+            .to_ascii_lowercase();
+        (name == "pcsx2" || name == "pcsx2-qt").then_some(name)
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_ini_values_by_section() {
+        let text = "[EmuCore]\nHostFs = true\n[Logging]\nEnableIOPConsole = false\nEnableFileLogging=True\n";
+        assert_eq!(
+            ini_value(text, "EmuCore", "HostFs").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            ini_value(text, "Logging", "EnableIOPConsole").as_deref(),
+            Some("false")
+        );
+        assert_eq!(
+            ini_value(text, "Logging", "EnableFileLogging").as_deref(),
+            Some("true")
+        );
+        assert_eq!(ini_value(text, "Logging", "HostFs"), None);
+    }
+}

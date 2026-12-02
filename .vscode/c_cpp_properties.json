@@ -1,0 +1,60 @@
+{
+  "configurations": [
+    {
+      // IntelliSense for the PS2 build. Exact flags come from the ps2-debug compile database
+      // (written by `cmake --preset ps2-debug`, i.e. the first Shift+Cmd+B); the include paths and
+      // defines below are the fallback for headers and files not in it.
+      "name": "PS2 (EE)",
+      "compileCommands": "${workspaceFolder}/build/ps2-debug/compile_commands.json",
+      "includePath": [
+        "${workspaceFolder}/..",
+        "${workspaceFolder}/build/ps2-debug/samples/hello-triangle",
+        "${PS2SDK}/ee/include",
+        "${PS2SDK}/common/include",
+        "${PS2DEV}/ee/mips64r5900el-ps2-elf/include",
+        "${PS2DEV}/ee/lib/gcc/mips64r5900el-ps2-elf/15.2.0/include"
+      ],
+      "defines": [
+        "_EE",
+        "EMBER_PLATFORM_PS2=1", "EMBER_PLATFORM_PC=0",
+        "EMBER_PLATFORM_WINDOWS=0", "EMBER_PLATFORM_MACOS=0", "EMBER_PLATFORM_LINUX=0",
+        "EMBER_BUILD_DEBUG=1", "EMBER_BUILD_PROFILE=0", "EMBER_BUILD_RELEASE=0", "EMBER_BUILD_LTO=0",
+        "EMBER_ENABLE_ASSERTS=1", "EMBER_ENABLE_LOG=1", "EMBER_ENABLE_PROFILER=1", "EMBER_ENABLE_IMGUI=1",
+        "EMBER_ENABLE_MEM_TRACKING=1", "EMBER_ENABLE_DEBUG_LINK=1", "EMBER_ENABLE_TESTS=1"
+      ],
+      "compilerPath": "${PS2DEV}/ee/bin/mips64r5900el-ps2-elf-g++",
+      "cStandard": "gnu11",
+      "cppStandard": "gnu++20",
+      "intelliSenseMode": "gcc-x64"
+    },
+    {
+      // IntelliSense for the PC build (pc-debug compile database).
+      "name": "PC (macOS)",
+      "compileCommands": "${workspaceFolder}/build/pc-debug/compile_commands.json",
+      "includePath": [
+        "${workspaceFolder}/..",
+        "${workspaceFolder}/external/glfw/include"
+      ],
+      "defines": [
+        "EMBER_PLATFORM_PS2=0", "EMBER_PLATFORM_PC=1",
+        "EMBER_PLATFORM_WINDOWS=0", "EMBER_PLATFORM_MACOS=1", "EMBER_PLATFORM_LINUX=0",
+        "EMBER_BUILD_DEBUG=1", "EMBER_BUILD_PROFILE=0", "EMBER_BUILD_RELEASE=0", "EMBER_BUILD_LTO=0",
+        "EMBER_ENABLE_ASSERTS=1", "EMBER_ENABLE_LOG=1", "EMBER_ENABLE_PROFILER=1", "EMBER_ENABLE_IMGUI=1",
+        "EMBER_ENABLE_MEM_TRACKING=1", "EMBER_ENABLE_DEBUG_LINK=1", "EMBER_ENABLE_TESTS=1"
+      ],
+      "compilerPath": "/usr/bin/clang++",
+      "cStandard": "c11",
+      "cppStandard": "gnu++20",
+      "intelliSenseMode": "macos-clang-arm64"
+    }
+  ],
+  // IntelliSense is served by the C/C++ extension, not a shell, so it can't read ~/.zshenv; this
+  // env block is the one place the SDK path is declared for editor tooling (the default ps2dev
+  // install location; change it here if yours differs). Builds, tasks and launches get
+  // PS2DEV/PS2SDK from the shell environment (~/.zshenv) instead.
+  "env": {
+    "PS2DEV": "${env:HOME}/ps2dev",
+    "PS2SDK": "${PS2DEV}/ps2sdk"
+  },
+  "version": 4
+}

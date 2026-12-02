@@ -1,0 +1,46 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      // F5 -> pick a sample, build PS2 debug + tools, launch it in PCSX2 via ember-run. The engine's
+      // log streams into the terminal; close the PCSX2 window or Ctrl+C to stop.
+      // Uses the built-in JS debugger's "node-terminal" type only as a way to run a shell command
+      // (no Node involved, no extension to install). Toolchain env comes from ~/.zshenv.
+      "name": "Run sample in PCSX2",
+      "type": "node-terminal",
+      "request": "launch",
+      "preLaunchTask": "Build: PS2 debug + tools",
+      "command": "tools/target/debug/ember-run run build/ps2-debug/bin/${input:sample}.elf",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      // Native PC build under the debugger (CodeLLDB extension, vadimcn.vscode-lldb).
+      "name": "Debug sample on PC (lldb)",
+      "type": "lldb",
+      "request": "launch",
+      "preLaunchTask": "Build: PC debug",
+      "program": "${workspaceFolder}/build/pc-debug/bin/${input:sample}",
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Debug unit tests on PC (lldb)",
+      "type": "lldb",
+      "request": "launch",
+      "preLaunchTask": "Build: PC debug",
+      "program": "${workspaceFolder}/build/pc-debug/bin/ember-unit-tests",
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    }
+  ],
+  "inputs": [
+    {
+      // Add new samples here as they appear under samples/.
+      "id": "sample",
+      "type": "pickString",
+      "description": "Sample to run",
+      "options": ["hello-triangle"],
+      "default": "hello-triangle"
+    }
+  ]
+}

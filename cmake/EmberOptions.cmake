@@ -1,0 +1,168 @@
+# ================================================================================================
+# File: cmake/EmberOptions.cmake
+# Brief: Platform and build-configuration selection, and the ember::build_settings interface
+#        target that carries Ember's language flags and EMBER_* defines to every consumer.
+# License: MIT OR Apache-2.0
+#
+# Every EMBER_* define is always 0 or 1 (code tests them with #if; -Wundef catches typos).
+# Build configurations: CMAKE_BUILD_TYPE = Debug | Profile | Release, plus EMBER_LTO.
+# See docs/architecture/build.md for the meaning of each configuration.
+# ================================================================================================
+
+include_guard(GLOBAL)
+
+# ---- Platform --------------------------------------------------------------------------------
+
+if(EMBER_TARGET_PS2)
+    set(EMBER_PLATFORM_PS2 1)
+    set(EMBER_PLATFORM_PC 0)
+else()
+    set(EMBER_PLATFORM_PS2 0)
+    set(EMBER_PLATFORM_PC 1)
+endif()
+
+set(EMBER_PLATFORM_WINDOWS 0)
+set(EMBER_PLATFORM_MACOS 0)
+set(EMBER_PLATFORM_LINUX 0)
+if(EMBER_PLATFORM_PC)
+    if(WIN32)
+        set(EMBER_PLATFORM_WINDOWS 1)
+    elseif(APPLE)
+        set(EMBER_PLATFORM_MACOS 1)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(EMBER_PLATFORM_LINUX 1)
+    else()
+        message(FATAL_ERROR "Unsupported PC platform: ${CMAKE_SYSTEM_NAME}")
+    endif()
+endif()
+
+# ---- Build configuration ---------------------------------------------------------------------
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Debug, Profile or Release" FORCE)
+endif()
+set(_ember_configs Debug Profile Release)
+if(NOT CMAKE_BUILD_TYPE IN_LIST _ember_configs)
+    message(FATAL_ERROR "CMAKE_BUILD_TYPE must be one of: ${_ember_configs} (got '${CMAKE_BUILD_TYPE}')")
+endif()
+
+option(EMBER_LTO "Link-time optimization (Profile/Release)" OFF)
+option(EMBER_SANITIZE "PC only: AddressSanitizer + UndefinedBehaviorSanitizer at -O1" OFF)
+option(EMBER_BUILD_TESTS "Build the engine unit tests" ${PROJECT_IS_TOP_LEVEL})
+option(EMBER_BUILD_SAMPLES "Build the samples" ${PROJECT_IS_TOP_LEVEL})
+set(EMBER_MAIN_STACK_SIZE 262144 CACHE STRING "Default PS2 main thread stack size in bytes")
+
+if(EMBER_LTO AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    message(FATAL_ERROR "EMBER_LTO is only valid for Profile and Release builds")
+endif()
+if(EMBER_SANITIZE AND EMBER_PLATFORM_PS2)
+    message(FATAL_ERROR "EMBER_SANITIZE is PC only")
+endif()
+
+set(EMBER_BUILD_DEBUG 0)
+set(EMBER_BUILD_PROFILE 0)
+set(EMBER_BUILD_RELEASE 0)
+string(TOUPPER "${CMAKE_BUILD_TYPE}" _ember_config_upper)
+set(EMBER_BUILD_${_ember_config_upper} 1)
+set(EMBER_BUILD_LTO 0)
+if(EMBER_LTO)
+    set(EMBER_BUILD_LTO 1)
+endif()
+
+# Feature switches per configuration (docs/architecture/build.md §2.1). Profile has no asserts.
+if(EMBER_BUILD_DEBUG)
+    set(_ember_features ASSERTS=1 LOG=1 PROFILER=1 IMGUI=1 MEM_TRACKING=1 DEBUG_LINK=1)
+elseif(EMBER_BUILD_PROFILE)
+    set(_ember_features ASSERTS=0 LOG=1 PROFILER=1 IMGUI=1 MEM_TRACKING=0 DEBUG_LINK=1)
+else()
+    set(_ember_features ASSERTS=0 LOG=0 PROFILER=0 IMGUI=0 MEM_TRACKING=0 DEBUG_LINK=0)
+endif()
+if(EMBER_BUILD_TESTS AND NOT EMBER_BUILD_RELEASE)
+    list(APPEND _ember_features TESTS=1)
+else()
+    list(APPEND _ember_features TESTS=0)
+endif()
+
+# ---- PS2 SDK paths and tools -----------------------------------------------------------------
+
+if(EMBER_PLATFORM_PS2)
+    if(NOT PS2DEV OR NOT PS2SDK)
+        message(FATAL_ERROR "PS2 builds must use cmake/toolchains/ps2-ee.cmake")
+    endif()
+    find_program(EMBER_DVP_AS dvp-as HINTS "${PS2DEV}/dvp/bin" REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+    set(EMBER_PS2_LINKFILE "${EMBER_ROOT}/engine/ps2/linkfile.ld")
+endif()
+
+# ---- ember::build_settings -------------------------------------------------------------------
+
+add_library(ember_build_settings INTERFACE)
+add_library(ember::build_settings ALIAS ember_build_settings)
+
+target_compile_features(ember_build_settings INTERFACE cxx_std_20)
+
+set(_ember_defines
+    EMBER_PLATFORM_PS2=${EMBER_PLATFORM_PS2}
+    EMBER_PLATFORM_PC=${EMBER_PLATFORM_PC}
+    EMBER_PLATFORM_WINDOWS=${EMBER_PLATFORM_WINDOWS}
+    EMBER_PLATFORM_MACOS=${EMBER_PLATFORM_MACOS}
+    EMBER_PLATFORM_LINUX=${EMBER_PLATFORM_LINUX}
+    EMBER_BUILD_DEBUG=${EMBER_BUILD_DEBUG}
+    EMBER_BUILD_PROFILE=${EMBER_BUILD_PROFILE}
+    EMBER_BUILD_RELEASE=${EMBER_BUILD_RELEASE}
+    EMBER_BUILD_LTO=${EMBER_BUILD_LTO})
+foreach(_feature IN LISTS _ember_features)
+    list(APPEND _ember_defines EMBER_ENABLE_${_feature})
+endforeach()
+target_compile_definitions(ember_build_settings INTERFACE ${_ember_defines})
+
+set(_ember_cxx_only -fno-exceptions -fno-rtti -fno-threadsafe-statics)
+target_compile_options(ember_build_settings INTERFACE
+    "$<$<COMPILE_LANGUAGE:CXX>:${_ember_cxx_only}>"
+    -fno-strict-aliasing
+    -fno-math-errno -fno-trapping-math -fno-signed-zeros
+    -ffunction-sections -fdata-sections
+    # __FILE__ in asserts and test failures reads "ember/engine/..." instead of an absolute path.
+    "-fmacro-prefix-map=${EMBER_INCLUDE_ROOT}/=")
+
+if(EMBER_PLATFORM_PS2)
+    target_compile_definitions(ember_build_settings INTERFACE _EE)
+    target_compile_options(ember_build_settings INTERFACE -G0)
+    target_include_directories(ember_build_settings SYSTEM INTERFACE
+        "${PS2SDK}/ee/include" "${PS2SDK}/common/include")
+    target_link_directories(ember_build_settings INTERFACE "${PS2SDK}/ee/lib")
+    target_link_options(ember_build_settings INTERFACE
+        "-T${EMBER_PS2_LINKFILE}" -Wl,-zmax-page-size=128 -Wl,--gc-sections)
+    # Debug stays at -O2 on the EE: -O0 is too slow to be useful.
+    if(EMBER_BUILD_DEBUG)
+        target_compile_options(ember_build_settings INTERFACE -O2 -g)
+    elseif(EMBER_BUILD_PROFILE)
+        target_compile_options(ember_build_settings INTERFACE -O3 -g)
+    else()
+        target_compile_options(ember_build_settings INTERFACE -O3)
+    endif()
+else()
+    if(EMBER_SANITIZE)
+        target_compile_options(ember_build_settings INTERFACE
+            -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+        target_link_options(ember_build_settings INTERFACE -fsanitize=address,undefined)
+    elseif(EMBER_BUILD_DEBUG)
+        target_compile_options(ember_build_settings INTERFACE -O0 -g)
+    elseif(EMBER_BUILD_PROFILE)
+        target_compile_options(ember_build_settings INTERFACE -O3 -g)
+    else()
+        target_compile_options(ember_build_settings INTERFACE -O3)
+    endif()
+    if(EMBER_PLATFORM_MACOS)
+        target_link_options(ember_build_settings INTERFACE -Wl,-dead_strip)
+    elseif(EMBER_PLATFORM_LINUX)
+        target_link_options(ember_build_settings INTERFACE -Wl,--gc-sections)
+    endif()
+endif()
+
+if(EMBER_LTO)
+    target_compile_options(ember_build_settings INTERFACE -flto)
+    target_link_options(ember_build_settings INTERFACE -flto)
+endif()
+
+message(STATUS "Ember: platform ${EMBER_PLATFORM_PS2}=PS2/${EMBER_PLATFORM_PC}=PC, "
+               "config ${CMAKE_BUILD_TYPE}, LTO ${EMBER_BUILD_LTO}, sanitize ${EMBER_SANITIZE}")

@@ -54,6 +54,8 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | quake2-ps2: `src/ps2/save/{slot_archive, memcard, drive, mc_icon, save_device}.*`, `miniz_cfg` | `engine/sys/save/`, `engine/ps2/sys/save/` | save storage |
 | quake2-ps2: `src/ps2/audio/spu_adpcm.h`, `src/tools/host/musenc.cpp` | `engine/assets/decode/adpcm.*`, `tools/crates/ember-audio` | decoder + encoder |
 | quake2-ps2 and doom3-bfg-ps2: `.claude/rules/*.md`; PS2Docs: `LESSONS_LEARNED.md` | `.claude/rules/` | rewritten for Ember, with citations |
+| oxide-vcl: `samples/hello_triangle/{main.cpp, hello_triangle.vusl}` | `samples/hello-triangle/ps2/` | ported in M0; MIT OR Apache-2.0, as the source |
+| ps2sdk: `ee/startup/linkfile` | `engine/ps2/linkfile.ld` | ported in M0; stays AFL-2.0 and keeps the ps2sdk notice |
 
 **Not ported (id-derived or superseded):**
 - quake2-ps2's `snd_mix.c` mixer and `audsrv` device: replaced by `ember_audio.irx`.

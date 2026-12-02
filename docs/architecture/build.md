@@ -8,10 +8,10 @@ See [overview.md](overview.md) for how this fits the rest of the engine.
 ember/
 ├── CMakeLists.txt  CMakePresets.json  LICENSE-MIT  LICENSE-APACHE  README.md  AGENTS.md  CLAUDE.md(→AGENTS.md)
 ├── .claude/rules/{cpp-style,ps2-platform,gs-renderer,vu-microprograms,memory,iop,testing,rust-tools}.md
-├── .claude/skills/{build,test,run-pcsx2,cook,vu-program,new-module,capture}/SKILL.md
+├── .claude/skills/{build,test,run,vu-program,new-module}/SKILL.md   # + capture (M3), cook (M4)
 ├── .github/workflows/{engine.yml,tools.yml}
 ├── cmake/
-│   ├── toolchains/{ps2-ee.cmake, ps2-iop.cmake}      # modern; no CMakeForceCompiler
+│   ├── toolchains/ps2-ee.cmake (+ ps2-iop.cmake in M7)  # modern; no CMakeForceCompiler
 │   ├── EmberOptions.cmake    # configurations → EMBER_* 0/1 defines
 │   ├── EmberWarnings.cmake   # strict -Werror set for engine code, relaxed for external/
 │   ├── EmberVu.cmake         # ember_add_vu_programs(): oxide-vusl → .vsm/.vusl.h → dvp-as
@@ -63,7 +63,8 @@ embedding, so Ember writes its own:
 - `cmake/toolchains/ps2-ee.cmake`: `mips64r5900el-ps2-elf-gcc/g++`, requires the `PS2SDK` and
   `PS2DEV` environment variables, sets `-D_EE -G0`, the link script, and
   `-Wl,-zmax-page-size=128`.
-- `cmake/toolchains/ps2-iop.cmake`: `mipsel-none-elf-gcc` for IRX modules, with helpers for IOP
+- `cmake/toolchains/ps2-iop.cmake` (arrives with the first IRX, milestone M7):
+  `mipsel-none-elf-gcc` for IRX modules, with helpers for IOP
   imports and exports.
 
 If CMake hits a blocker in milestone M0, the fallback is plain Makefiles for the PS2 target

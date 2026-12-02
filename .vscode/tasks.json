@@ -1,0 +1,80 @@
+{
+  "version": "2.0.0",
+  // Toolchain env (PS2DEV/PS2SDK/PATH) is defined once in ~/.zshenv, which every zsh invocation
+  // sources, including the non-interactive shell VS Code uses to run these tasks.
+  // Each build task runs a CMake workflow preset (configure + build; both are no-ops when nothing
+  // changed). Build output: build/<preset>/bin/.
+  "tasks": [
+    {
+      "label": "Build: all (debug)",
+      "detail": "Engine, tests and all samples for PS2 and PC, plus the Rust tools (Shift+Cmd+B)",
+      "dependsOn": ["Build: tools", "Build: PS2 debug", "Build: PC debug"],
+      "dependsOrder": "sequence",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Build: PS2 debug",
+      "type": "shell",
+      "command": "cmake --workflow --preset ps2-debug",
+      "group": "build",
+      "problemMatcher": { "base": "$gcc", "fileLocation": ["autoDetect", "${workspaceFolder}"] },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": false }
+    },
+    {
+      "label": "Build: PC debug",
+      "type": "shell",
+      "command": "cmake --workflow --preset pc-debug",
+      "group": "build",
+      "problemMatcher": { "base": "$gcc", "fileLocation": ["autoDetect", "${workspaceFolder}"] },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": false }
+    },
+    {
+      "label": "Build: tools",
+      "type": "shell",
+      "command": "cargo build --quiet --manifest-path tools/Cargo.toml",
+      "group": "build",
+      "problemMatcher": "$rustc",
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Build: PS2 debug + tools",
+      "detail": "Used before launching in PCSX2 (F5)",
+      "dependsOn": ["Build: tools", "Build: PS2 debug"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: PS2 (PCSX2)",
+      "detail": "Unit tests on the PS2 build, in PCSX2 via ember-run",
+      "type": "shell",
+      "command": "tools/target/debug/ember-run test build/ps2-debug/bin/ember-unit-tests.elf",
+      "dependsOn": ["Build: PS2 debug + tools"],
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared" }
+    },
+    {
+      "label": "Test: PC (ASan/UBSan)",
+      "detail": "Configure, build and run the unit tests under ASan/UBSan (pc-asan)",
+      "type": "shell",
+      "command": "cmake --workflow --preset pc-asan",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": { "base": "$gcc", "fileLocation": ["autoDetect", "${workspaceFolder}"] },
+      "presentation": { "reveal": "always", "panel": "shared" }
+    },
+    {
+      "label": "Lint: engine C++",
+      "type": "shell",
+      "command": "cargo run --quiet --manifest-path tools/Cargo.toml -p ember-lint",
+      "problemMatcher": { "base": "$gcc", "fileLocation": ["autoDetect", "${workspaceFolder}"] },
+      "presentation": { "reveal": "always", "panel": "shared" }
+    },
+    {
+      "label": "Clean: build directory",
+      "type": "shell",
+      "command": "rm -rf build",
+      "problemMatcher": []
+    }
+  ]
+}

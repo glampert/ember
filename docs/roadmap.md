@@ -24,29 +24,38 @@ M0 Foundations ─▶ M1 Core ─▶ M2 System ─▶ M3 Low-level gfx ─▶ M4
 
 The git repo and these documents already exist.
 
-- [ ] `LICENSE-MIT` + `LICENSE-APACHE`, `README.md`.
-- [ ] Submodules in `external/`: imgui, glfw, miniaudio, miniz, volk, Vulkan-Headers,
+- [x] `LICENSE-MIT` + `LICENSE-APACHE`, `README.md`.
+- [x] Submodules in `external/`: imgui, glfw, miniaudio, miniz, volk, Vulkan-Headers,
       VulkanMemoryAllocator, pl_mpeg, oxide-vcl (pinned commits).
-- [ ] CMake: `cmake/toolchains/ps2-ee.cmake` and `ps2-iop.cmake`; `EmberOptions`,
-      `EmberWarnings`, `EmberVu`, `EmberIrx`, `EmberGame`, `EmberTests`; `CMakePresets.json`
-      with every preset in [build.md](architecture/build.md).
-- [ ] Submodule-ready layout: the `ember/` include prefix, a check of the checkout directory
+- [x] CMake: `cmake/toolchains/ps2-ee.cmake`; `EmberOptions`, `EmberWarnings`, `EmberVu`,
+      `EmberIrx`, `EmberGame`, `EmberTests`; `CMakePresets.json` with every preset in
+      [build.md](architecture/build.md), plus workflow presets (configure + build in one command).
+      `ps2-iop.cmake` moved to M7, where the first IRX needs it.
+- [x] Submodule-ready layout: the `ember/` include prefix, a check of the checkout directory
       name, target-scoped flags, `PROJECT_IS_TOP_LEVEL` gating.
-- [ ] `engine/config.h`, `engine/types.h`, a minimal `assert.h`/`log.h`.
-- [ ] Minimal test framework and runner (`EMBER_TEST`, `EMBER_TESTS_DONE` marker).
-- [ ] Hello programs: an ELF that clears the screen and logs in PCSX2; a PC window.
-- [ ] oxide-vusl custom command builds a trivial VU program; IRX embedding works with one module.
-- [ ] `AGENTS.md`, `CLAUDE.md` (→ AGENTS.md).
-- [ ] `.claude/rules/*.md`, seeded from both ports' rules and LESSONS_LEARNED and rewritten for
+- [x] `engine/config.h`, `engine/types.h`, a minimal `assert.h`/`log.h`.
+- [x] Minimal test framework and runner (`EMBER_TEST`, `EMBER_TESTS_DONE` marker).
+- [x] Hello programs: `samples/hello-triangle`. On PS2 it clears the screen, draws a VU1 triangle
+      and logs in PCSX2; on PC it opens a window.
+- [x] oxide-vusl custom command builds a VU program (hello-triangle's triangle); IRX embedding works
+      with one module (`libsd.irx`, started from `.bootdata` in PCSX2).
+- [x] `AGENTS.md`, `CLAUDE.md` (→ AGENTS.md).
+- [x] `.claude/rules/*.md`, seeded from both ports' rules and LESSONS_LEARNED and rewritten for
       Ember.
-- [ ] Skills: build, test, run-pcsx2, cook, vu-program, new-module, capture.
-- [ ] Cargo workspace skeleton; `ember-run` v0 (PC + PCSX2 launch, marker parsing); `ember-lint`.
-- [ ] CI: `engine.yml` (ps2 container pinned by digest; Linux/macOS/Windows clang) and
+- [x] Skills: build, test, run, vu-program, new-module. (capture arrives with VRAM capture in M3,
+      cook with the cooker in M4.)
+- [x] Cargo workspace skeleton; `ember-run` v0 (PC + PCSX2 launch, marker parsing); `ember-lint`
+      (banned headers, `double`, `#ifdef` on `EMBER_*`).
+- [x] CI: `engine.yml` (ps2 container pinned by digest; Linux/macOS/Windows clang) and
       `tools.yml`; docs-only changes skip CI.
+- [x] VS Code: IntelliSense configurations (PS2, PC), Shift+Cmd+B builds everything, F5 runs a
+      sample in PCSX2 or under lldb on PC.
 
 **Gate**
 - All 5 PS2 presets and the PC presets build in CI.
+  *Locally on macOS: all 11 presets build. The CI workflows haven't run yet (no remote).*
 - A test ELF reports `EMBER_TESTS_DONE passed=N failed=0` in PCSX2, and on PC under `pc-asan`.
+  *Done: 13/13 in PCSX2 via `ember-run test`, and 13/13 under `pc-asan`.*
 
 ## M1: Core
 
@@ -167,6 +176,7 @@ The git repo and these documents already exist.
 
 Can start in parallel after M4; must finish before slice v1.
 
+- [ ] `cmake/toolchains/ps2-iop.cmake` and the `iop` sub-build (moved from M0).
 - [ ] `engine/ps2/iop_modules/ember_audio`:
   - RPC server and command ring;
   - voices, SPU2 RAM bank heap, streams with file reads on the IOP;

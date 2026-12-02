@@ -1,0 +1,80 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": { "CMAKE_EXPORT_COMPILE_COMMANDS": "ON" }
+    },
+    {
+      "name": "ps2-base",
+      "hidden": true,
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/ps2-ee.cmake"
+    },
+    {
+      "name": "pc-base",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" }
+    },
+
+    { "name": "ps2-debug", "displayName": "PS2 Debug (-O2, asserts)", "inherits": "ps2-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+    { "name": "ps2-profile", "displayName": "PS2 Profile (-O3, profiler, no asserts)", "inherits": "ps2-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Profile" } },
+    { "name": "ps2-profile-lto", "displayName": "PS2 Profile + LTO", "inherits": "ps2-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Profile", "EMBER_LTO": "ON" } },
+    { "name": "ps2-release", "displayName": "PS2 Release (-O3)", "inherits": "ps2-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
+    { "name": "ps2-release-lto", "displayName": "PS2 Release + LTO", "inherits": "ps2-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "EMBER_LTO": "ON" } },
+
+    { "name": "pc-debug", "displayName": "PC Debug (-O0, asserts)", "inherits": "pc-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+    { "name": "pc-asan", "displayName": "PC Debug + ASan/UBSan (-O1)", "inherits": "pc-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "EMBER_SANITIZE": "ON" } },
+    { "name": "pc-profile", "displayName": "PC Profile (-O3)", "inherits": "pc-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Profile" } },
+    { "name": "pc-profile-lto", "displayName": "PC Profile + LTO", "inherits": "pc-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Profile", "EMBER_LTO": "ON" } },
+    { "name": "pc-release", "displayName": "PC Release (-O3)", "inherits": "pc-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
+    { "name": "pc-release-lto", "displayName": "PC Release + LTO", "inherits": "pc-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "EMBER_LTO": "ON" } }
+  ],
+  "buildPresets": [
+    { "name": "ps2-debug", "configurePreset": "ps2-debug" },
+    { "name": "ps2-profile", "configurePreset": "ps2-profile" },
+    { "name": "ps2-profile-lto", "configurePreset": "ps2-profile-lto" },
+    { "name": "ps2-release", "configurePreset": "ps2-release" },
+    { "name": "ps2-release-lto", "configurePreset": "ps2-release-lto" },
+    { "name": "pc-debug", "configurePreset": "pc-debug" },
+    { "name": "pc-asan", "configurePreset": "pc-asan" },
+    { "name": "pc-profile", "configurePreset": "pc-profile" },
+    { "name": "pc-profile-lto", "configurePreset": "pc-profile-lto" },
+    { "name": "pc-release", "configurePreset": "pc-release" },
+    { "name": "pc-release-lto", "configurePreset": "pc-release-lto" }
+  ],
+  "testPresets": [
+    { "name": "pc-debug", "configurePreset": "pc-debug", "output": { "outputOnFailure": true } },
+    { "name": "pc-asan", "configurePreset": "pc-asan", "output": { "outputOnFailure": true } },
+    { "name": "pc-release", "configurePreset": "pc-release", "output": { "outputOnFailure": true } }
+  ],
+  "workflowPresets": [
+    { "name": "ps2-debug", "steps": [ { "type": "configure", "name": "ps2-debug" }, { "type": "build", "name": "ps2-debug" } ] },
+    { "name": "ps2-profile", "steps": [ { "type": "configure", "name": "ps2-profile" }, { "type": "build", "name": "ps2-profile" } ] },
+    { "name": "ps2-profile-lto", "steps": [ { "type": "configure", "name": "ps2-profile-lto" }, { "type": "build", "name": "ps2-profile-lto" } ] },
+    { "name": "ps2-release", "steps": [ { "type": "configure", "name": "ps2-release" }, { "type": "build", "name": "ps2-release" } ] },
+    { "name": "ps2-release-lto", "steps": [ { "type": "configure", "name": "ps2-release-lto" }, { "type": "build", "name": "ps2-release-lto" } ] },
+    { "name": "pc-debug", "steps": [ { "type": "configure", "name": "pc-debug" }, { "type": "build", "name": "pc-debug" } ] },
+    { "name": "pc-asan", "steps": [ { "type": "configure", "name": "pc-asan" }, { "type": "build", "name": "pc-asan" }, { "type": "test", "name": "pc-asan" } ] },
+    { "name": "pc-profile", "steps": [ { "type": "configure", "name": "pc-profile" }, { "type": "build", "name": "pc-profile" } ] },
+    { "name": "pc-profile-lto", "steps": [ { "type": "configure", "name": "pc-profile-lto" }, { "type": "build", "name": "pc-profile-lto" } ] },
+    { "name": "pc-release", "steps": [ { "type": "configure", "name": "pc-release" }, { "type": "build", "name": "pc-release" } ] },
+    { "name": "pc-release-lto", "steps": [ { "type": "configure", "name": "pc-release-lto" }, { "type": "build", "name": "pc-release-lto" } ] }
+  ]
+}

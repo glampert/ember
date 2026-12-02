@@ -25,6 +25,11 @@ decision that is revised gets a new entry that references the old one.
 | D-17 | EE-side IOP code lives in `engine/ps2/sys/iop/`; IRX module sources live in `engine/ps2/iop_modules/`. | Keeps the EE-side manager apart from the code that runs on the IOP. |
 | D-18 | A local git repo from the first phase. The vertical slice comes in two stages: v1 with a resident level and sound effects, v2 with a multi-section streamed level. | Gets a playable slice early, then proves streaming on the same game. |
 | D-19 | Systems (`world::System`) are a virtual interface and may hold state. | One virtual call per system per frame is negligible, and stateful systems are simpler. |
+| D-20 | `ember::u8..u64`/`s8..s64` are the fundamental types `tamtypes.h` uses (`u32` = `unsigned int`, `u64` = `unsigned long long`) on every platform. Engine code does not use `<cstdint>` types. | Found in M0: on the EE ABI `std::uint32_t` is `unsigned long`, so its pointers don't convert to the SDK's `u32*` and `%u` rejects it. Matching the SDK also gives the same printf specifiers on every platform. |
+| D-21 | `ember::Qword` is an `alignas(16)` union with `qword_t`'s members and layout, not an alias of it; `to_sdk()` converts at SDK calls. | Found in M0: `qword_t` (and `u128`) is only 8-byte aligned on the EE ABI, and `lq`/`sq` silently ignore the low address bits. |
+| D-22 | Until M1's heap exists, `.bootdata` (embedded IRX modules) sits with the read-only data below `_end`. M1 moves it past `_end`, into the heap arena, as in doom3-bfg-ps2. | Without Ember's heap, newlib's heap starts at `_end` and would overwrite boot data placed after it. |
+| D-23 | The PS2 toolchain file uses `gcc-ar`/`gcc-ranlib`. | Plain `ar` writes no symbol index for `-flto` objects, so LTO links of `libember_engine.a` failed. |
+| D-24 | The IOP toolchain file (`ps2-iop.cmake`) is written with the first IRX in M7, not in M0. | Nothing builds for the IOP before `ember_audio`; an untested toolchain file would rot. |
 
 ## Risks
 

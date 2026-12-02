@@ -1,0 +1,28 @@
+# The Rust tools workspace (tools/): formatting, clippy with warnings as errors, and tests.
+
+name: Tools
+
+on:
+  push:
+    paths: ['tools/**', '.github/workflows/tools.yml']
+  pull_request:
+    paths: ['tools/**', '.github/workflows/tools.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: fmt, clippy, test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain
+        run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test

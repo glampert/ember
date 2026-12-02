@@ -1,0 +1,13 @@
+# ================================================================================================
+# File: engine/tests/CMakeLists.txt
+# Brief: Engine unit tests: one runner per platform.
+# License: MIT OR Apache-2.0
+#
+#   PC:  ctest --preset pc-debug   (or run build/<preset>/bin/ember-unit-tests [filter])
+#   PS2: ember-run test build/ps2-debug/bin/ember-unit-tests.elf   (PCSX2)
+# ================================================================================================
+
+ember_add_test_executable(ember-unit-tests
+    SOURCES
+        unit/core_tests.cpp
+        unit/test_framework_tests.cpp)

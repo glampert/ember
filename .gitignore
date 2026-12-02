@@ -1,12 +1,15 @@
-# Build outputs
+# Build outputs (CMake presets write build/<preset>/; ember-run writes build/<preset>/runs/)
 /build/
 /tools/target/
 
-# IDE / editor
-/.vscode/
+# Editors: the shared VS Code setup (.vscode/*.json) is tracked; personal files are not.
+/.vscode/*
+!/.vscode/c_cpp_properties.json
+!/.vscode/launch.json
+!/.vscode/settings.json
+!/.vscode/tasks.json
 /.idea/
 *.swp
-compile_commands.json
 
 # OS
 .DS_Store

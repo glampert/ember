@@ -1,0 +1,212 @@
+// ================================================================================================
+// File: tools/crates/ember-run/src/main.rs
+// Brief: ember-run command line: runs Ember executables and unit tests.
+// License: MIT OR Apache-2.0
+// ================================================================================================
+
+//! ember-run: runs Ember executables and unit tests, natively or in PCSX2.
+//!
+//!   ember-run run  build/ps2-debug/bin/hello-triangle.elf   # PCSX2 until you close it (Ctrl+C stops)
+//!   ember-run run  build/pc-debug/bin/hello-triangle -- --frames 120
+//!   ember-run test build/ps2-debug/bin/ember-unit-tests.elf # stops at EMBER_TESTS_DONE
+//!   ember-run test build/pc-asan/bin/ember-unit-tests
+//!
+//! `.elf` files run in PCSX2, anything else natively. Exit status: 0 success, 1 test failure or
+//! engine fatal error, 2 tool or environment error.
+
+mod markers;
+mod native;
+mod pcsx2;
+
+use anyhow::Result;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+#[derive(Parser)]
+#[command(
+    name = "ember-run",
+    version,
+    about = "Run Ember executables and unit tests natively or in PCSX2"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Mode,
+}
+
+#[derive(Subcommand)]
+enum Mode {
+    /// Run a program until it exits (PCSX2: until the window is closed or Ctrl+C).
+    Run(RunArgs),
+    /// Run a unit-test executable and check its `EMBER_TESTS_DONE` summary.
+    Test(TestArgs),
+}
+
+#[derive(Args)]
+struct Common {
+    /// The executable. An `.elf` runs in PCSX2 unless --platform says otherwise.
+    executable: PathBuf,
+    /// Where to run it.
+    #[arg(long, value_enum, default_value_t = Platform::Auto)]
+    platform: Platform,
+    /// PCSX2 executable. Default: $EMBER_PCSX2, else the platform's usual install location.
+    #[arg(long)]
+    emulator: Option<PathBuf>,
+    /// PCSX2 settings file to verify (read-only). Default: the user's PCSX2.ini.
+    #[arg(long)]
+    pcsx2_config: Option<PathBuf>,
+    /// Directory for PCSX2 run directories. Default: <build>/<preset>/runs.
+    #[arg(long)]
+    runs_dir: Option<PathBuf>,
+    /// Print the whole emulator log instead of only the engine's lines.
+    #[arg(long)]
+    full_log: bool,
+    /// Arguments for a native executable (after `--`).
+    #[arg(last = true)]
+    args: Vec<String>,
+}
+
+#[derive(Args)]
+struct RunArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Stop after this many seconds (default: no limit).
+    #[arg(long)]
+    timeout: Option<f64>,
+}
+
+#[derive(Args)]
+struct TestArgs {
+    #[command(flatten)]
+    common: Common,
+    /// Fail if the summary has not appeared after this many seconds.
+    #[arg(long, default_value_t = 120.0)]
+    timeout: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Platform {
+    Auto,
+    Pc,
+    Pcsx2,
+}
+
+impl Platform {
+    fn resolve(self, executable: &Path) -> Platform {
+        match self {
+            Platform::Auto
+                if executable
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("elf")) =>
+            {
+                Platform::Pcsx2
+            }
+            Platform::Auto => Platform::Pc,
+            other => other,
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match execute(cli) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("ember-run: error: {error:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn execute(cli: Cli) -> Result<bool> {
+    let interrupted = Arc::new(AtomicBool::new(false));
+    {
+        let flag = Arc::clone(&interrupted);
+        // Ctrl+C also reaches the child (same process group); we just stop waiting politely.
+        ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))?;
+    }
+
+    let (common, test, timeout) = match cli.command {
+        Mode::Run(args) => (args.common, false, args.timeout),
+        Mode::Test(args) => (args.common, true, Some(args.timeout)),
+    };
+
+    match common.platform.resolve(&common.executable) {
+        Platform::Pcsx2 => {
+            let options = pcsx2::Options {
+                emulator: common.emulator,
+                config: common.pcsx2_config,
+                runs_dir: common.runs_dir,
+                full_log: common.full_log,
+                timeout: timeout.map(Duration::from_secs_f64),
+                test,
+            };
+            let outcome = pcsx2::run(&common.executable, &options, interrupted)?;
+            println!("ember-run: artefacts in {}", outcome.run_dir.display());
+            if test {
+                Ok(report_verdict(
+                    outcome.summary,
+                    outcome.fatal,
+                    outcome.emulator_fault,
+                    !outcome.timed_out,
+                    outcome
+                        .timed_out
+                        .then_some(options.timeout.unwrap_or_default()),
+                ))
+            } else {
+                Ok(!outcome.fatal)
+            }
+        }
+        _ if test => native::test(&common.executable, &common.args),
+        _ => Ok(native::run(&common.executable, &common.args)? == 0),
+    }
+}
+
+/// Prints the verdict of a test run and returns whether it passed. A run passes only with a
+/// summary showing at least one test and no failures, no FATAL line, no emulator fault, and a
+/// clean process exit; PASS markers alone never make a pass.
+pub(crate) fn report_verdict(
+    summary: Option<markers::TestSummary>,
+    fatal: bool,
+    emulator_fault: bool,
+    clean_exit: bool,
+    timed_out_after: Option<Duration>,
+) -> bool {
+    let mut problems = Vec::new();
+    match summary {
+        None => problems.push("no EMBER_TESTS_DONE summary".to_string()),
+        Some(s) if s.ok() => {}
+        Some(s) if s.failed > 0 => problems.push(format!("{} test(s) failed", s.failed)),
+        Some(_) => problems.push("no tests ran".to_string()),
+    }
+    if fatal {
+        problems.push("the engine logged a FATAL error".to_string());
+    }
+    if emulator_fault {
+        problems.push(
+            "PCSX2 logged a TLB miss (if it is in _request_end during host: IO it is a known emulator flake: re-run)"
+                .to_string(),
+        );
+    }
+    if let Some(limit) = timed_out_after {
+        problems.push(format!("timed out after {:.0} s", limit.as_secs_f64()));
+    } else if !clean_exit {
+        problems.push("the process did not exit cleanly".to_string());
+    }
+
+    if problems.is_empty() {
+        let s = summary.unwrap_or(markers::TestSummary {
+            passed: 0,
+            failed: 0,
+        });
+        println!("ember-run: PASSED ({} tests)", s.passed);
+        true
+    } else {
+        println!("ember-run: FAILED: {}", problems.join("; "));
+        false
+    }
+}

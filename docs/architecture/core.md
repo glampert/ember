@@ -8,16 +8,19 @@ in `namespace ember`, with a few sub-namespaces: `log`, `mem`, `math`, `json`, `
 
 ```cpp
 namespace ember {
-using u8 = std::uint8_t;  using u16 = std::uint16_t;  using u32 = std::uint32_t;  using u64 = std::uint64_t;
-using s8 = std::int8_t;   using s16 = std::int16_t;   using s32 = std::int32_t;   using s64 = std::int64_t;
-using f32 = float;        using usize = std::size_t;  using isize = std::ptrdiff_t;
+// The fundamental types tamtypes.h uses, on every platform (not <cstdint>: on the EE,
+// std::uint32_t is `unsigned long`, which doesn't convert to the SDK's u32*).
+using u8 = unsigned char;   using u16 = unsigned short;  using u32 = unsigned int;  using u64 = unsigned long long;
+using s8 = signed char;     using s16 = short;           using s32 = int;           using s64 = long long;
+using f32 = float;          using usize = std::size_t;   using isize = std::ptrdiff_t;
 #if EMBER_PLATFORM_PS2
 using u128 = ::u128;                                // tamtypes.h: unsigned int __attribute__((mode(TI)))
-using Qword = ::qword_t;                            // union { u128 qw; u8 b[16]; u16 hw[8]; u32 sw[4]; u64 dw[2]; }
 #else
 using u128 = unsigned __int128;
-union alignas(16) Qword { u128 qw; u8 b[16]; u16 hw[8]; u32 sw[4]; u64 dw[2]; };  // same layout as qword_t
 #endif
+// qword_t's members and layout, but 16-byte aligned: qword_t itself is only 8-byte aligned on
+// the EE ABI. to_sdk() converts at ps2sdk calls.
+union alignas(16) Qword { u128 qw; u8 b[16]; u16 hw[8]; u32 sw[4]; u64 dw[2]; };
 static_assert(sizeof(Qword) == 16 && alignof(Qword) == 16);
 } // namespace ember
 
@@ -28,9 +31,11 @@ static_assert(sizeof(Qword) == 16 && alignof(Qword) == 16);
 #define EMBER_RESTRICT    __restrict
 ```
 
-`Qword` is the 128-bit DMA/VIF/GIF transfer unit. On PS2 it *is* ps2sdk's `qword_t`, so SDK
-interfaces need no casts. On PC it is a union with the same layout, so host tests can build
-and decode packets.
+`Qword` is the 128-bit DMA/VIF/GIF transfer unit. It mirrors ps2sdk's `qword_t` member for
+member, and host tests use the same definition to build and decode packets. It is not an alias
+of `qword_t` because, on the EE ABI, `qword_t` and `u128` are only 8-byte aligned; M0's build
+caught this with a `static_assert`. `ember::u32` and `u64` are the SDK's own types, so printf
+specifiers are the same on every platform: `%u` for 32 bits, `%llu` for 64 bits.
 
 Code-generation rules from the earlier PS2 ports:
 - **`double` is banned in engine code.** The EE does `double` in software, and in quake2-ps2 it

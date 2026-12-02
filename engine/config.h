@@ -1,0 +1,47 @@
+// ================================================================================================
+// File: engine/config.h
+// Brief: Build configuration checks. The EMBER_* macros are defined by CMake
+//        (cmake/EmberOptions.cmake), always to 0 or 1. Test them with #if, never #ifdef:
+//        -Wundef turns a misspelled or missing macro into a compile error.
+// License: MIT OR Apache-2.0
+//
+//   EMBER_PLATFORM_PS2  EMBER_PLATFORM_PC  EMBER_PLATFORM_WINDOWS  EMBER_PLATFORM_MACOS  EMBER_PLATFORM_LINUX
+//   EMBER_BUILD_DEBUG   EMBER_BUILD_PROFILE  EMBER_BUILD_RELEASE   EMBER_BUILD_LTO
+//   EMBER_ENABLE_ASSERTS  EMBER_ENABLE_LOG  EMBER_ENABLE_PROFILER  EMBER_ENABLE_IMGUI
+//   EMBER_ENABLE_MEM_TRACKING  EMBER_ENABLE_DEBUG_LINK  EMBER_ENABLE_TESTS
+// ================================================================================================
+#pragma once
+
+static_assert(EMBER_PLATFORM_PS2 + EMBER_PLATFORM_PC == 1, "exactly one target platform");
+static_assert(EMBER_PLATFORM_PS2 + EMBER_PLATFORM_WINDOWS + EMBER_PLATFORM_MACOS + EMBER_PLATFORM_LINUX == 1,
+              "exactly one OS");
+static_assert(EMBER_BUILD_DEBUG + EMBER_BUILD_PROFILE + EMBER_BUILD_RELEASE == 1, "exactly one build configuration");
+static_assert(!(EMBER_BUILD_DEBUG && EMBER_BUILD_LTO), "LTO is for Profile/Release only");
+static_assert(!(EMBER_BUILD_PROFILE && EMBER_ENABLE_ASSERTS), "Profile builds have no asserts");
+static_assert(EMBER_ENABLE_ASSERTS + EMBER_ENABLE_LOG + EMBER_ENABLE_PROFILER + EMBER_ENABLE_IMGUI +
+                      EMBER_ENABLE_MEM_TRACKING + EMBER_ENABLE_DEBUG_LINK + EMBER_ENABLE_TESTS >=
+                  0,
+              "every feature macro is defined");
+
+namespace ember
+{
+
+#if EMBER_BUILD_DEBUG
+constexpr const char* kBuildConfigName = "Debug";
+#elif EMBER_BUILD_PROFILE
+constexpr const char* kBuildConfigName = "Profile";
+#else
+constexpr const char* kBuildConfigName = "Release";
+#endif
+
+#if EMBER_PLATFORM_PS2
+constexpr const char* kPlatformName = "PS2";
+#elif EMBER_PLATFORM_WINDOWS
+constexpr const char* kPlatformName = "Windows";
+#elif EMBER_PLATFORM_MACOS
+constexpr const char* kPlatformName = "macOS";
+#else
+constexpr const char* kPlatformName = "Linux";
+#endif
+
+} // namespace ember

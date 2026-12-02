@@ -23,7 +23,7 @@ stream data on the IOP, straight from the device, so music never passes through 
 EE (audio::AudioSystem)                       IOP (ember_audio.irx, C)                 SPU2
  play/stop/set → command ring (64-B aligned)   RPC thread: apply commands             2×24 voices
  update(): 1 SifCallRpc NOWAIT per frame ────▶ voice allocator (priority, generation) ──▶ KEY ON/OFF, VOL, PITCH
- status block ◀─── SifSetDma each tick ─────── stream thread: reads files ON THE IOP ──▶ stream rings (IRQ refill)
+ status block ◀─── SifSetDma each tick ─────── stream thread: reads files ON THE IOP ──▶ stream rings (IRQ signals refill)
                                                bank loader: file → SPU2 RAM (sceSdVoiceTrans)
 ```
 
@@ -95,7 +95,7 @@ ember_audio/
 ├── rpc.c           command decode, status DMA back to the EE
 ├── voices.c        voice allocation (priority + steal oldest), key on/off, envelopes
 ├── banks.c         SPU2 RAM allocator (first fit), sceSdVoiceTrans uploads
-├── streams.c       stream thread: file reads on the IOP, double-buffered SPU2 rings, IRQ refill
+├── streams.c       stream thread: file reads on the IOP, double-buffered SPU2 rings; the SPU2 IRQ handler only signals this thread (no file IO in the handler)
 ├── io.c            device abstraction on the IOP (iomanX for host/USB/HDD; cdvd streaming for disc)
 └── irx_imports.lst
 ```

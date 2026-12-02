@@ -1,0 +1,61 @@
+# Ember C++ formatting. Lineage: quake2-ps2's and doom3-bfg-ps2's _clang-format (LLVM base, Allman
+# braces, 4-space indent), with design.md's `Type* var` pointers and a 120-column limit.
+#
+#   clang-format -i <files>       (see AGENTS.md, "Commits": run it on changed files before committing)
+---
+Language:                                       Cpp
+Standard:                                       c++20
+BasedOnStyle:                                   LLVM
+AccessModifierOffset:                           -4
+AlignAfterOpenBracket:                          Align
+AlignEscapedNewlines:                           Left
+AlignOperands:                                  Align
+AlignTrailingComments:                          true
+AllowAllArgumentsOnNextLine:                    false
+AllowAllParametersOfDeclarationOnNextLine:      false
+AllowShortBlocksOnASingleLine:                  Never
+AllowShortCaseLabelsOnASingleLine:              true
+AllowShortEnumsOnASingleLine:                   false
+AllowShortFunctionsOnASingleLine:               Inline
+AllowShortIfStatementsOnASingleLine:            Never
+AllowShortLambdasOnASingleLine:                 Inline
+AllowShortLoopsOnASingleLine:                   false
+BinPackArguments:                               true
+BinPackParameters:                              BinPack
+BreakAfterReturnType:                           None
+BreakBeforeBinaryOperators:                     None
+BreakBeforeBraces:                              Allman
+BreakBeforeTernaryOperators:                    true
+BreakConstructorInitializers:                   BeforeComma
+BreakInheritanceList:                           BeforeColon
+BreakTemplateDeclarations:                      Yes
+ColumnLimit:                                    120
+ConstructorInitializerIndentWidth:              4
+ContinuationIndentWidth:                        4
+Cpp11BracedListStyle:                           false
+DerivePointerAlignment:                         false
+FixNamespaceComments:                           true
+IncludeBlocks:                                  Preserve
+IndentCaseLabels:                               false
+IndentPPDirectives:                             BeforeHash
+IndentWidth:                                    4
+IndentWrappedFunctionNames:                     false
+KeepEmptyLines:
+  AtStartOfBlock:                               false
+  AtStartOfFile:                                false
+MaxEmptyLinesToKeep:                            1
+NamespaceIndentation:                           None
+PenaltyReturnTypeOnItsOwnLine:                  200
+PointerAlignment:                               Left
+PPIndentWidth:                                  4
+SortIncludes:                                   CaseSensitive
+SpaceAfterCStyleCast:                           false
+SpaceAfterTemplateKeyword:                      true
+SpaceBeforeParens:                              ControlStatements
+SpacesBeforeTrailingComments:                   1
+SpacesInAngles:                                 Never
+SpacesInParens:                                 Never
+SpacesInSquareBrackets:                         false
+TabWidth:                                       4
+UseTab:                                         Never
+...

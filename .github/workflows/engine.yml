@@ -1,0 +1,108 @@
+# Builds the engine, tests and samples for every PS2 and PC preset, and runs the PC unit tests
+# (debug, and ASan/UBSan at -O1). PS2 builds run inside ghcr.io/ps2dev/ps2sdk, pinned by digest so a
+# new upstream toolchain or SDK can't change the result unannounced (the same pin as quake2-ps2).
+# PS2 unit tests run in PCSX2 locally through ember-run; CI only compiles and links them.
+
+name: Engine
+
+on:
+  push:
+    paths-ignore: ['**.md', 'docs/**', '.claude/**', '.vscode/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', '.claude/**', '.vscode/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ps2:
+    name: PS2 (${{ matrix.preset }})
+    # x64: JavaScript actions (checkout) only run inside an Alpine container on x64 runners.
+    runs-on: ubuntu-latest
+    container: ghcr.io/ps2dev/ps2sdk@sha256:af7fa0f35aec087c89d033c8063cbc0e68c084e534a8f512827e77df274984d9
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [ps2-debug, ps2-profile, ps2-profile-lto, ps2-release, ps2-release-lto]
+    steps:
+      # git before checkout (otherwise it downloads a tarball without submodules); samurai is
+      # Alpine's ninja; rustup for oxide-vusl (edition 2024 needs a recent stable).
+      - name: Install host tools
+        run: apk add --no-cache build-base cmake samurai git rustup
+      - name: Install Rust
+        run: |
+          rustup-init -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          path: ember   # the checkout directory must be named "ember" (decision D-7)
+      - name: Build
+        working-directory: ember
+        run: cmake --workflow --preset ${{ matrix.preset }}
+
+  pc-linux:
+    name: Linux (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [pc-debug, pc-asan, pc-release]
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          path: ember
+      - name: Build
+        working-directory: ember
+        run: cmake --workflow --preset ${{ matrix.preset }}
+      - name: Unit tests
+        if: matrix.preset != 'pc-asan'   # the pc-asan workflow preset already ran them
+        working-directory: ember
+        run: ./build/${{ matrix.preset }}/bin/ember-unit-tests
+
+  pc-macos:
+    name: macOS (pc-debug)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          path: ember
+      - name: Install Ninja
+        run: brew install ninja
+      - name: Build and test
+        working-directory: ember
+        run: |
+          cmake --workflow --preset pc-debug
+          ./build/pc-debug/bin/ember-unit-tests
+
+  pc-windows:
+    name: Windows (pc-debug)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          path: ember
+      - name: Install Ninja
+        run: choco install ninja -y
+      - name: Build and test
+        working-directory: ember
+        shell: bash
+        run: |
+          cmake --workflow --preset pc-debug
+          ./build/pc-debug/bin/ember-unit-tests.exe
+
+  lint:
+    name: ember-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Lint engine C++
+        run: cargo run --quiet --manifest-path tools/Cargo.toml -p ember-lint
