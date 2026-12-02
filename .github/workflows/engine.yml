@@ -53,7 +53,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang ninja-build xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+          sudo apt-get install -y clang ninja-build glslc xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
       - uses: actions/checkout@v5
         with:
           submodules: recursive
@@ -74,8 +74,8 @@ jobs:
         with:
           submodules: recursive
           path: ember
-      - name: Install Ninja
-        run: brew install ninja
+      - name: Install Ninja and glslc
+        run: brew install ninja shaderc
       - name: Build and test
         working-directory: ember
         run: |
@@ -90,8 +90,11 @@ jobs:
         with:
           submodules: recursive
           path: ember
-      - name: Install Ninja
-        run: choco install ninja -y
+      - name: Install Ninja and the Vulkan SDK (glslc)
+        shell: bash
+        run: |
+          choco install ninja vulkan-sdk -y
+          echo "VULKAN_SDK=$(ls -d /c/VulkanSDK/* | head -1)" >> "$GITHUB_ENV"
       - name: Build and test
         working-directory: ember
         shell: bash

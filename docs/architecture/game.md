@@ -1,0 +1,63 @@
+# Game Framework (`ember::game`)
+
+A game (or an Ember sample) is one class and one macro. The engine owns `main()`, the platform
+setup, the frame loop and frame pacing, so game code contains no platform code and builds
+unchanged for PS2 and PC. [samples/hello-triangle](../../samples/hello-triangle/main.cpp) is
+the reference.
+
+```cpp
+#include "ember/engine/game/game.hpp"
+
+class HelloTriangle final : public ember::game::Game
+{
+public:
+    ember::game::Config config() const override;                 // title, size (defaults: "Ember", 640x448)
+    bool init() override;                                        // optional; false exits with code 1
+    void update(const ember::game::FrameInfo& frame) override;   // frame.index, frame.dt
+    void render(ember::renderer::Renderer& renderer) override;   // clear colour, canvas triangles
+    void shutdown() override;                                    // optional
+};
+
+EMBER_IMPL_GAME_MAIN(HelloTriangle)
+```
+
+```cmake
+ember_add_game_executable(hello-triangle SOURCES main.cpp)
+```
+
+## 1. The loop
+
+`EMBER_IMPL_GAME_MAIN(Type)` defines `main()`, which keeps the game object in a function-local
+static (off the 256 KiB main stack) and calls `ember::game::run(game, argc, argv)`:
+
+```
+config() ─▶ sys::Window::init ─▶ renderer::Renderer::init ─▶ Game::init
+    loop:  window.poll_events ─▶ Game::update ─▶ begin_frame ─▶ Game::render ─▶ end_frame
+           until request_quit(), the window closes (PC: close button or Esc) or --frames N
+Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown
+```
+
+- **Pacing.** `end_frame()` waits for vsync on PS2 and presents through a FIFO swapchain on PC,
+  so both run at the display rate. `FrameInfo::dt` is a fixed 1/60 s until the time module
+  (milestone M1) and the fixed-tick design in [overview.md §3](overview.md#3-frame-timeline).
+- **Hooks are virtual** (one call per hook per frame), as `world::System` is (D-19, D-26).
+- **`--frames N`** ends the run after N frames (smoketests, CI); 0 or absent runs until quit.
+- The log keeps the lines tools rely on: the start-up banner, `Ran N frames` and
+  `Goodbye (exit code N)`.
+
+## 2. Platform pieces
+
+| Piece | PS2 | PC |
+|---|---|---|
+| `sys::Window` (`engine/sys/window.hpp`) | No-op: the GS is the display; never asks to close | glfw window, no client API; Esc or close requests quit |
+| `renderer::Backend` (`engine/renderer/backend.hpp`) | libgraph/libdraw/packet2/libdma + a VU1 program | Vulkan ([rendering.md §2.5](rendering.md#25-minimal-renderer-pre-m3)) |
+
+Both are one declaration with a definition per platform (D-31).
+
+## 3. What comes later
+
+- Display mode, frame-buffer and depth formats in `game::Config` (M3; `TODO(M3)` in the code).
+- Input (`sys::input`, M2) reaches the game through `update()`; until then the PC window's Esc
+  key is the only input.
+- The IOP boot (`sys::iop::ModuleManager`, M2) runs before `Game::init`.
+- `world::World` and its systems (M6) are driven from `update()`.

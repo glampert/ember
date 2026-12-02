@@ -8,7 +8,7 @@
       "compileCommands": "${workspaceFolder}/build/ps2-debug/compile_commands.json",
       "includePath": [
         "${workspaceFolder}/..",
-        "${workspaceFolder}/build/ps2-debug/samples/hello-triangle",
+        "${workspaceFolder}/build/ps2-debug/engine",
         "${PS2SDK}/ee/include",
         "${PS2SDK}/common/include",
         "${PS2DEV}/ee/mips64r5900el-ps2-elf/include",
@@ -33,7 +33,10 @@
       "compileCommands": "${workspaceFolder}/build/pc-debug/compile_commands.json",
       "includePath": [
         "${workspaceFolder}/..",
-        "${workspaceFolder}/external/glfw/include"
+        "${workspaceFolder}/external/glfw/include",
+        "${workspaceFolder}/external/volk",
+        "${workspaceFolder}/external/Vulkan-Headers/include",
+        "${workspaceFolder}/build/pc-debug/engine"
       ],
       "defines": [
         "EMBER_PLATFORM_PS2=0", "EMBER_PLATFORM_PC=1",

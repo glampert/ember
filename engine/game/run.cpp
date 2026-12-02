@@ -1,0 +1,115 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: run.cpp
+// Brief: The game loop: window and renderer setup, then update/render once per frame until the
+//        game quits, then shutdown in reverse order.
+// ================================================================================================
+
+#include "ember/engine/game/game.hpp"
+
+#include "ember/engine/config.hpp"
+#include "ember/engine/log.hpp"
+#include "ember/engine/sys/window.hpp"
+
+#include <cstdlib>
+#include <cstring>
+
+namespace ember::game
+{
+namespace
+{
+
+constexpr f32 kFixedFrameSeconds = 1.0f / 60.0f;
+
+static sys::Window s_window;
+static renderer::Renderer s_renderer;
+
+} // namespace
+
+namespace detail
+{
+
+u32 parse_max_frames(int argc, const char* const* argv)
+{
+    u32 max_frames = 0;
+
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--frames") == 0)
+        {
+            max_frames = static_cast<u32>(std::strtoul(argv[i + 1], nullptr, 10));
+        }
+    }
+
+    return max_frames;
+}
+
+} // namespace detail
+
+int run(Game& game, int argc, char** argv)
+{
+    log::info(log::Channel::Game, "Hello from Ember! (%s, %s)", kPlatformName, kBuildConfigName);
+
+    const Config config = game.config();
+    const u32 max_frames = detail::parse_max_frames(argc, argv);
+
+    sys::WindowConfig window_config;
+    window_config.title = config.title;
+    window_config.width = config.width;
+    window_config.height = config.height;
+    if (!s_window.init(window_config))
+    {
+        log::error(log::Channel::Game, "Window failed to open");
+        return 1;
+    }
+
+    renderer::Config renderer_config;
+    renderer_config.width = config.width;
+    renderer_config.height = config.height;
+    if (!s_renderer.init(renderer_config, s_window))
+    {
+        log::error(log::Channel::Game, "Renderer failed to initialize");
+        s_window.shutdown();
+        return 1;
+    }
+
+    int exit_code = 0;
+    u32 frame_index = 0;
+
+    if (game.init())
+    {
+        while (!game.quit_requested() && !s_window.close_requested() && (max_frames == 0 || frame_index < max_frames))
+        {
+            s_window.poll_events();
+
+            FrameInfo frame;
+            frame.index = frame_index;
+            frame.dt = kFixedFrameSeconds;
+            game.update(frame);
+
+            s_renderer.begin_frame();
+            game.render(s_renderer);
+            s_renderer.end_frame();
+
+            ++frame_index;
+        }
+
+        game.shutdown();
+    }
+    else
+    {
+        log::error(log::Channel::Game, "Game init failed");
+        exit_code = 1;
+    }
+
+    log::info(log::Channel::Game, "Ran %u frames", frame_index);
+
+    s_renderer.shutdown();
+    s_window.shutdown();
+
+    log::info(log::Channel::Game, "Goodbye (exit code %d)", exit_code);
+    return exit_code;
+}
+
+} // namespace ember::game

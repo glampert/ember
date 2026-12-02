@@ -2,40 +2,58 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: main.cpp
-// Brief: Ember's first sample: logs, then hands over to the platform code.
-//        PC:  hello-triangle [--frames N]   (N = 0 runs until the window closes)
+// Brief: hello-triangle: a Gouraud-shaded triangle over a slowly pulsing background, written once
+//        against the game framework and built unchanged for PS2 and PC.
+//        PC:  hello-triangle [--frames N]   (N = 0 runs until the window closes or Esc)
 // ================================================================================================
 
-#include "hello.hpp"
-
-#include "ember/engine/config.hpp"
+#include "ember/engine/game/game.hpp"
 #include "ember/engine/log.hpp"
 
-#include <cstdlib>
-#include <cstring>
+using namespace ember;
 
-int main(int argc, char** argv)
+class HelloTriangle final : public game::Game
 {
-    using namespace ember;
-
-    log::info(log::Channel::Game, "Hello from Ember! (%s, %s)", kPlatformName, kBuildConfigName);
-
-    u32 max_frames = 0;
-
-#if EMBER_PLATFORM_PC
-    for (int i = 1; i + 1 < argc; ++i)
+public:
+    game::Config config() const override
     {
-        if (std::strcmp(argv[i], "--frames") == 0)
+        game::Config config;
+        config.title = "Ember: hello-triangle";
+        config.width = 640;
+        config.height = 448;
+        return config;
+    }
+
+    void update(const game::FrameInfo& frame) override
+    {
+        m_frame = frame.index;
+
+        if (m_frame % 600 == 0)
         {
-            max_frames = static_cast<u32>(std::strtoul(argv[i + 1], nullptr, 10));
+            log::info(log::Channel::Game, "frame %u", m_frame);
         }
     }
-#else
-    (void)argc;
-    (void)argv;
-#endif
 
-    const int exit_code = hello_triangle::run(max_frames);
-    log::info(log::Channel::Game, "Goodbye (exit code %d)", exit_code);
-    return exit_code;
-}
+    void render(renderer::Renderer& renderer) override
+    {
+        // A slow blue pulse, so a frozen picture is obvious.
+        const u32 phase = m_frame % 120;
+        const u32 blue = 0x30 + (phase < 60 ? phase : 120 - phase);
+        renderer.set_clear_color(Color::opaque(0x20, 0x20, static_cast<u8>(blue)));
+
+        const f32 width = static_cast<f32>(renderer.width());
+        const f32 height = static_cast<f32>(renderer.height());
+
+        const renderer::CanvasVertex triangle[] = {
+            { { width * 0.50f, height * 0.10f }, Color::opaque(255, 0, 0) },
+            { { width * 0.85f, height * 0.80f }, Color::opaque(0, 255, 0) },
+            { { width * 0.15f, height * 0.80f }, Color::opaque(0, 0, 255) },
+        };
+        renderer.canvas().triangles(triangle);
+    }
+
+private:
+    u32 m_frame = 0;
+};
+
+EMBER_IMPL_GAME_MAIN(HelloTriangle);

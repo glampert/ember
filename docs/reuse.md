@@ -36,7 +36,7 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | doom3-bfg-ps2: `src/ps2/renderer/dma.h`, `dma_list.{h,cpp}`, `pipeline_wait.h` | `engine/ps2/gfx/dma/` | scratchpad display list, hang dump |
 | doom3-bfg-ps2: `src/ps2/renderer/vif.h` | `engine/ps2/gfx/vif/` | host-safe encoders |
 | doom3-bfg-ps2: `src/ps2/renderer/vu.{h,cpp}` | `engine/ps2/gfx/vu/` | program manager |
-| doom3-bfg-ps2: `src/ps2/renderer/vu1progs/{vu_memory.vush, clipper.vusl, clipper.vush, passthrough.vusl, world_lm.vusl}` | `engine/ps2/gfx/vu/programs/` | starting point for the Static pipeline and the clipper |
+| doom3-bfg-ps2: `src/ps2/renderer/vu1progs/{vu_memory.vush, clipper.vusl, clipper.vush, passthrough.vusl, world_lm.vusl}` | `engine/ps2/gfx/vu1progs/` | starting point for the Static pipeline and the clipper |
 | doom3-bfg-ps2: `src/ps2/renderer/vram.{h,cpp}`, `world_textures.{h,cpp}` | `engine/ps2/gfx/vram/` | allocator + Belady texture cache |
 | doom3-bfg-ps2: `src/ps2/renderer/texture_format.{h,cpp}`, `src/tools/assets/gs_memory.cpp` | `engine/assets/`, `tools/crates/ember-gs` | GSTX v2 lineage → `.etex` |
 | doom3-bfg-ps2: `src/ps2/system/aio.{h,cpp}` | `engine/ps2/sys/fs/` | AsyncReader |
@@ -54,7 +54,7 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | quake2-ps2: `src/ps2/save/{slot_archive, memcard, drive, mc_icon, save_device}.*`, `miniz_cfg` | `engine/sys/save/`, `engine/ps2/sys/save/` | save storage |
 | quake2-ps2: `src/ps2/audio/spu_adpcm.h`, `src/tools/host/musenc.cpp` | `engine/assets/decode/adpcm.*`, `tools/crates/ember-audio` | decoder + encoder |
 | quake2-ps2 and doom3-bfg-ps2: `.claude/rules/*.md`; PS2Docs: `LESSONS_LEARNED.md` | `.claude/rules/` | rewritten for Ember, with citations |
-| oxide-vcl: `samples/hello_triangle/{main.cpp, hello_triangle.vusl}` | `samples/hello-triangle/ps2/` | ported in M0; MIT OR Apache-2.0, as the source |
+| oxide-vcl: `samples/hello_triangle/{main.cpp, hello_triangle.vusl}` | `engine/ps2/renderer/backend.cpp`, `engine/ps2/renderer/vu1progs/canvas_triangles.vusl` | ported in M0 (sample), moved into the engine by the game framework; MIT OR Apache-2.0, as the source |
 | ps2sdk: `ee/startup/linkfile` | `engine/ps2/linkfile.ld` | ported in M0; stays AFL-2.0 and keeps the ps2sdk notice |
 
 **Not ported (id-derived or superseded):**

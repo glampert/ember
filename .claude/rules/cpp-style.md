@@ -35,6 +35,8 @@ paths:
   (decision D-25)
 - Source files are case-sensitive on Linux CI and not on default macOS APFS: spell include paths
   exactly as on disk.
+- Classes that are never derived from or that end an inheritance chain are always marked `final`.
+- Consider deleting the copy ctor and assignment operator of classes that are not trivially copyable.
 
 ## Naming
 
@@ -69,6 +71,9 @@ paths:
 - Platform dispatch headers (`engine/gfx.hpp`, `engine/sys.hpp`, ...) do `#if EMBER_PLATFORM_PS2` /
   `#elif EMBER_PLATFORM_PC` and include the platform header. Shared code includes the dispatch
   header, never `engine/ps2/...` or `engine/pc/...` directly.
+- A platform class whose state can stay private may instead have one shared declaration
+  (`engine/sys/window.hpp`, `engine/renderer/backend.hpp`) and a definition per platform `.cpp`
+  that keeps its state there, so SDK/Vulkan headers never reach game code (decision D-31).
 - Prefer `constexpr` and templates to function-like macros. If a macro takes arguments,
   parenthesize every use of every parameter (ps2sdk's own macros bite on this; see
   ps2-platform.md).

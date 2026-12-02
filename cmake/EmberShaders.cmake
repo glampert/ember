@@ -1,0 +1,44 @@
+# ================================================================================================
+# Ember Engine: A PlayStation 2 Game Engine
+# License: MIT OR Apache-2.0
+# File: EmberShaders.cmake
+# Brief: ember_add_shaders(): compiles GLSL shaders to SPIR-V for the PC Vulkan backend.
+#
+#   ember_add_shaders(<target> SOURCES shaders/a.vert shaders/a.frag)
+#
+# Per shader:  glslc --target-env=vulkan1.2 -O -Werror -mfmt=num -o <bin>/shaders/a.vert.spv.inc a.vert
+# The output is the SPIR-V words as a comma-separated list; embed it in C++ with
+#   constexpr u32 kShader[] = {
+#   #include "shaders/a.vert.spv.inc"
+#   };
+# glslc comes from shaderc (Homebrew: brew install shaderc) or the Vulkan SDK.
+# ================================================================================================
+
+include_guard(GLOBAL)
+
+function(ember_add_shaders target)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES")
+    if(NOT EMBER_PLATFORM_PC)
+        return()
+    endif()
+
+    find_program(EMBER_GLSLC glslc HINTS "$ENV{VULKAN_SDK}/bin" REQUIRED)
+
+    set(out_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+    foreach(src IN LISTS ARG_SOURCES)
+        get_filename_component(src_abs "${src}" ABSOLUTE)
+        get_filename_component(name "${src}" NAME)
+        set(output "${out_dir}/${name}.spv.inc")
+
+        add_custom_command(
+            OUTPUT "${output}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${out_dir}"
+            COMMAND "${EMBER_GLSLC}" --target-env=vulkan1.2 -O -Werror -mfmt=num -o "${output}" "${src_abs}"
+            DEPENDS "${src_abs}"
+            COMMENT "glslc ${name}"
+            VERBATIM)
+        target_sources(${target} PRIVATE "${output}")
+    endforeach()
+
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+endfunction()

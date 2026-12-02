@@ -57,6 +57,27 @@ The git repo and these documents already exist.
 - A test ELF reports `EMBER_TESTS_DONE passed=N failed=0` in PCSX2, and on PC under `pc-asan`.
   *Done: 13/13 in PCSX2 via `ember-run test`, and 13/13 under `pc-asan`.*
 
+## M0.5: Game framework (tangent before M1)
+
+Samples and games carry no platform code ([architecture/game.md](architecture/game.md), D-26 to
+D-31). The renderer slice it needs is pulled forward from M3.
+
+- [x] `ember::game`: `Game` interface, `EMBER_IMPL_GAME_MAIN`, the frame loop, `--frames N`.
+- [x] `sys::Window` (glfw on PC, no-op on PS2).
+- [x] `renderer::Renderer` + `Canvas::triangles` + clear colour; `Vec2` and `Color` (native-scale
+      alpha).
+- [x] PS2 backend on libgraph/libdraw/packet2/libdma; `vu1progs/canvas_triangles.vusl`.
+- [x] PC backend: minimal Vulkan (volk, swapchain, one pipeline), `ember_add_shaders` (`glslc`).
+- [x] hello-triangle rewritten as one `main.cpp`; `libsd` dropped from it.
+- [x] Unit tests: canvas, batching, colour, game.
+
+**Gate**
+- hello-triangle runs from the same source on PS2 (PCSX2) and PC, showing the same picture.
+  *PCSX2: 600 frames in 10.0 s (60 Hz). PC (macOS, MoltenVK): 120 frames, 0 validation messages,
+  clean under ASan. Picture to be confirmed by eye.*
+- Unit tests pass under `pc-asan` and in PCSX2; every preset builds.
+  *Done: 23/23 in PCSX2 and under `pc-asan`; all 11 presets build locally.*
+
 ## M1: Core
 
 - [ ] Types, attributes, `Qword`, `copy_qword`/`store_qword`, `count_leading_zeros`.
@@ -118,7 +139,8 @@ The git repo and these documents already exist.
 - [ ] `vu::ProgramManager` with passthrough, clipper and a test Static program.
 - [ ] `vram::Allocator`; image upload path.
 - [ ] Minimal 2D (sprites, rects, debug font).
-- [ ] PC: Vulkan device, swapchain, frame contexts, pipelines, uploads.
+- [ ] PC: Vulkan device, swapchain, frame contexts, pipelines, uploads. (A minimal context,
+      swapchain and canvas pipeline exist since M0.5; M3 splits them up and adds VMA.)
 
 **Gate**
 - A spinning lit cube with a 2D overlay runs at 60 fps NTSC / 50 PAL on hardware.

@@ -15,6 +15,7 @@ ember/
 │   ├── EmberOptions.cmake    # configurations → EMBER_* 0/1 defines
 │   ├── EmberWarnings.cmake   # strict -Werror set for engine code, relaxed for external/
 │   ├── EmberVu.cmake         # ember_add_vu_programs(): oxide-vusl → .vsm/.vusl.hpp → dvp-as
+│   ├── EmberShaders.cmake    # ember_add_shaders(): glslc → SPIR-V word lists (PC only)
 │   ├── EmberIrx.cmake        # ember_embed_irx(): .incbin into .bootdata
 │   ├── EmberGame.cmake       # ember_add_game_executable(), ember_cook_assets()
 │   └── EmberTests.cmake      # ember_add_test_executable() (whole-archive registration)
@@ -33,7 +34,7 @@ ember/
     ├── world/  physics/  debug/  net/
     ├── ps2/
     │   ├── sys.hpp sys/{thread,iop,fs,save,input,crash}/   # sys/iop = EE-side module manager
-    │   ├── gfx.hpp gfx/{gs,dma,vif,vu,vram,hires}/  gfx/vu/programs/*.vusl *.vush
+    │   ├── gfx.hpp gfx/{gs,dma,vif,vu,vram,hires}/  gfx/vu1progs/*.vusl *.vush
     │   ├── math/ (VU0 macro-mode specializations)
     │   ├── renderer/ audio/ video/ net/
     │   ├── iop_modules/ember_audio/   # custom IRX sources (C, IOP toolchain)
@@ -139,7 +140,7 @@ between EE and VU code: EE-side structs `static_assert` against it.
 
 ```cmake
 ember_add_vu_programs(TARGET ember_engine
-                      SOURCES engine/ps2/gfx/vu/programs/static.vusl ...)
+                      SOURCES engine/ps2/gfx/vu1progs/static.vusl ...)
 # per file:
 #   oxide-vusl --warnings-as-errors --header=<bin>/vu/static.vusl.hpp -o<bin>/vu/static.vsm static.vusl
 #   dvp-as <bin>/vu/static.vsm -o <bin>/vu/static.o
@@ -160,7 +161,12 @@ starting; LOADFILE must never read an IRX straight from `mass:`.
 `-Wl,--defsym=_stack_size=...`. Builds with memory tracking paint the stack and check its high
 water mark every frame.
 
-**PC shaders.** GLSL is compiled to SPIR-V with `glslc` and embedded as `u32` arrays.
+**PC shaders.** GLSL is compiled to SPIR-V with `glslc` and embedded as `u32` arrays:
+`ember_add_shaders(<target> SOURCES a.vert a.frag)` writes `<bin>/shaders/a.vert.spv.inc` (the
+words as a comma-separated list, `glslc -mfmt=num`), included inside a `constexpr u32` array
+initializer. `glslc` comes from shaderc (Homebrew) or the Vulkan SDK (`$VULKAN_SDK/bin`). Vulkan
+itself is loaded at runtime by volk (`ember_volk`, built from `external/volk` with the
+Vulkan-Headers submodule), so nothing links against a Vulkan SDK.
 
 **Asset cooking.** `ember_cook_assets(TARGET game SOURCE assets/ OUTPUT build/cooked/)` runs
 `ember-cook` incrementally ([tools.md](tools.md)).

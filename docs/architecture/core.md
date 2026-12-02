@@ -259,7 +259,7 @@ struct Aabb { Vec3 min, max; };
 struct Sphere { Vec3 center; f32 radius; };
 struct Plane { Vec3 normal; f32 d; };
 struct alignas(16) Frustum { Vec4 planes[6]; };
-struct Color { u8 r, g, b, a; };                 // GS alpha 1.0 = 0x80
+struct Color { u8 r, g, b, a; };                 // alpha in the native scale: kColorAlphaOpaque is 0x80 (GS) / 0xFF (PC) (D-27)
 
 namespace math {
 constexpr f32 kPi = 3.14159265f;

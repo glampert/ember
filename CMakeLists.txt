@@ -30,6 +30,7 @@ list(APPEND CMAKE_MODULE_PATH "${EMBER_ROOT}/cmake")
 include(EmberOptions)
 include(EmberWarnings)
 include(EmberVu)
+include(EmberShaders)
 include(EmberIrx)
 include(EmberGame)
 include(EmberTests)
@@ -47,6 +48,17 @@ if(EMBER_PLATFORM_PC AND NOT TARGET glfw)
     set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
     add_subdirectory("${EMBER_ROOT}/external/glfw" "${CMAKE_BINARY_DIR}/external/glfw" EXCLUDE_FROM_ALL SYSTEM)
+endif()
+
+# volk loads Vulkan at runtime (no link against a Vulkan SDK); the headers come from the
+# Vulkan-Headers submodule. Built without Ember's warning set.
+if(EMBER_PLATFORM_PC AND NOT TARGET ember_volk)
+    add_library(ember_volk STATIC "${EMBER_ROOT}/external/volk/volk.c")
+    target_include_directories(ember_volk SYSTEM PUBLIC
+        "${EMBER_ROOT}/external/volk"
+        "${EMBER_ROOT}/external/Vulkan-Headers/include")
+    target_compile_definitions(ember_volk PUBLIC VK_NO_PROTOTYPES)
+    target_link_libraries(ember_volk PUBLIC ${CMAKE_DL_LIBS})
 endif()
 
 # ---- Engine, tests, samples ----------------------------------------------------------------------

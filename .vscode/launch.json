@@ -21,7 +21,10 @@
       "preLaunchTask": "Build: PC debug",
       "program": "${workspaceFolder}/build/pc-debug/bin/${input:sample}",
       "args": [],
-      "cwd": "${workspaceFolder}"
+      "cwd": "${workspaceFolder}",
+      // Homebrew's Vulkan validation layer manifest names its library without a path; this lets
+      // macOS find it in /opt/homebrew/lib (harmless elsewhere).
+      "env": { "DYLD_FALLBACK_LIBRARY_PATH": "/opt/homebrew/lib" }
     },
     {
       "name": "Debug unit tests on PC (lldb)",

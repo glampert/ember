@@ -348,7 +348,11 @@ falls back to 480p after repeated late strips. This is milestone M10.
 - volk loads the API, VulkanMemoryAllocator manages memory, and glfw provides the surface.
 - Types: `vk::Device`, `vk::Swapchain`, `vk::FrameContext` (2 frames in flight),
   `vk::Pipeline`, `vk::Buffer`, `vk::Image`, `vk::UploadQueue`.
-- Validation layers are on in `pc-debug`.
+- Validation layers are on in `pc-debug` when installed (see §2.5 for macOS/Homebrew).
+- **Already in place** (pulled forward by the game framework, D-28): `engine/pc/gfx/vk/context.*`
+  holds the instance, surface, device, FIFO swapchain and two frames in flight, and
+  `engine/pc/gfx/vk/vulkan_loader.*` finds the loader (also used by `sys::Window` to hand it to
+  glfw). M3 splits the context into the types above and adds VMA.
 
 ## 2. Renderer (`ember::renderer`)
 
@@ -453,3 +457,37 @@ test, fog, two-sided, environment map. Alpha 1.0 is `0x80` on the GS.
   `FrameData`. Cooked PS2 data is converted on load ([streaming.md §4](streaming.md#4-pc-load-time-conversion)).
   Textures keep their palettized look (an R8 index texture plus a palette in the shader), so
   both platforms show the same art.
+
+### 2.5 Minimal renderer (pre-M3)
+
+The game framework ([game.md](game.md)) needed something to draw with before M3, so the first
+slice of this API exists already, under the same names:
+
+```cpp
+namespace ember::renderer {
+struct Config { u16 width, height; };                  // TODO(M3): frame/depth formats, display mode
+struct CanvasVertex { Vec2 position; Color color; };   // pixels, origin top-left, y down
+class Canvas   { public: void triangles(std::span<const CanvasVertex> vertices); };
+class Renderer { public: bool init(const Config&, sys::Window&); void begin_frame();
+                 void set_clear_color(Color); Canvas& canvas(); void end_frame(); };
+}
+```
+
+- `Renderer` and `Canvas` are common code (`engine/renderer/`). Canvas vertices go into fixed
+  storage (`kMaxCanvasVertices`, 768); past that, triangles are dropped with one warning per frame.
+- `renderer::Backend` has **one declaration** (`engine/renderer/backend.hpp`) and one definition
+  per platform. Each backend keeps its state in its `.cpp`, so neither ps2sdk nor Vulkan headers
+  reach game code (D-31). `sys::Window` follows the same pattern.
+- **PS2** (`engine/ps2/renderer/backend.cpp`) uses ps2sdk's libgraph, libdraw, packet2 and libdma:
+  one PSMCT32 frame buffer, a GIF clear, then the canvas triangles in batches of up to 252
+  vertices through `vu1progs/canvas_triangles.vusl` (FLUSH, unpack, MSCAL, each transfer waited
+  for), then a vsync wait. Alpha-blended with `(Cs - Cd) * As + Cd`. No pipelining or double
+  buffering: that, and Ember's own `gs`/`dma`/`vif`/`vu` layer, are M3.
+- **PC** (`engine/pc/renderer/backend.cpp`): dynamic-rendering clear plus one pipeline
+  (`pc/shaders/canvas.{vert,frag}`, compiled by `ember_add_shaders` with `glslc`), a host-visible
+  vertex buffer per frame in flight, the same blend equation.
+- `Color` alpha is stored in the platform's native scale (`kColorAlphaOpaque`: 0x80 on the GS,
+  0xFF on PC), built with `Color::opaque`/`Color::translucent`, so no backend converts it (D-27).
+- On macOS, Homebrew's validation layer manifest names its library without a path; run with
+  `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` to load it. Without it the backend logs a
+  warning and runs unvalidated.

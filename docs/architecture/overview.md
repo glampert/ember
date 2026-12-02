@@ -18,6 +18,7 @@ It builds on two PS2 ports whose tech Ember carries forward:
 
 | Document | Scope |
 |---|---|
+| [game.md](game.md) | The game framework: `Game`, the engine-owned main loop, platform setup |
 | [build.md](build.md) | Repository layout, CMake build, configurations, using Ember as a submodule, CI |
 | [core.md](core.md) | Types, assert/log, memory allocators, containers, hashing, math, JSON, profiling |
 | [system.md](system.md) | Threads and kernel primitives, IOP modules, file IO, save storage, input |
@@ -37,6 +38,8 @@ It builds on two PS2 ports whose tech Ember carries forward:
 ```
 ┌──────────────────── samples/third-person-game (game code) ───────────────────────┐
 ├──────────────────────────────────────────────────────────────────────────────────┤
+│  game  Game interface · EMBER_IMPL_GAME_MAIN · frame loop · platform setup        │
+├──────────────────────────────────────────────────────────────────────────────────┤
 │  world (ECS)      physics       debug (ImGui, debug draw, overlays)              │
 ├──────────────────────────────────────────────────────────────────────────────────┤
 │  renderer         audio         video         assets (streaming)     net (link)  │
@@ -55,8 +58,9 @@ Dependency rules:
 - `gfx` has **no common public API** and only `renderer` calls it. The ImGui backend draws
   through `renderer`'s 2D path, not through `gfx`.
 - The custom IOP module `ember_audio.irx` is reached only through `audio`.
-- Game code uses `world`, `renderer`, `audio`, `assets`, `sys::input` and `sys::save`. It never
-  uses `gfx` or the IOP directly.
+- Game code implements `game::Game` and uses `world`, `renderer`, `audio`, `assets`,
+  `sys::input` and `sys::save`. It never uses `gfx` or the IOP directly, and has no `main()` or
+  platform code of its own ([game.md](game.md)).
 
 ### Namespaces
 

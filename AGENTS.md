@@ -20,6 +20,7 @@ host and test platform. Tools are Rust. Read these before working:
 | ps2dev toolchain | `PS2DEV` exported (e.g. in `~/.zshenv`); `PS2SDK` defaults to `$PS2DEV/ps2sdk`. Provides `mips64r5900el-ps2-elf-*` (GCC 15) and `dvp-as`. |
 | CMake ≥ 3.25, Ninja, Clang | PC builds use Clang; PS2 builds use `cmake/toolchains/ps2-ee.cmake`. |
 | Rust (latest stable) | `tools/` workspace; also builds oxide-vusl from `external/oxide-vcl`. |
+| Vulkan (PC) | No SDK link: volk finds the loader at runtime (macOS: `brew install vulkan-loader molten-vk`). `glslc` compiles the PC shaders (`brew install shaderc`, or the Vulkan SDK). Optional validation in pc-debug: `brew install vulkan-validationlayers`, and on macOS run with `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` (the VS Code PC launch sets it) because Homebrew's layer manifest names its library without a path. |
 | PCSX2 | `[EmuCore] HostFs`, `[Logging] EnableIOPConsole` and `EnableFileLogging` must be `true` in the user's PCSX2.ini. Never change the user's emulator settings: ask. |
 | Submodules | `git submodule update --init --recursive` (all pinned in `external/`). |
 
@@ -65,9 +66,9 @@ tools/target/debug/ember-lint                                                 # 
 
 ## Conventions (summary; details in `.claude/rules/cpp-style.md`)
 
-- **File header:** every source file (C++, VUSL, CMake, Rust, linker script) opens with the
-  standard banner: a `====` rule, then `File:` (repo-relative path), `Brief:`, `License:`, any
-  longer notes, and a closing rule. Ember's own code is `License: MIT OR Apache-2.0`; a file derived
+- **File header:** every source file (C++, VUSL, GLSL, CMake, Rust, linker script) opens with the
+  standard banner: a `====` rule, `Ember Engine: A PlayStation 2 Game Engine`, `License:`,
+  `File:` (the file name), `Brief:`, any longer notes, and a closing rule. Ember's own code is `License: MIT OR Apache-2.0`; a file derived
   from third-party code keeps that code's license and notice (e.g. `engine/ps2/linkfile.ld`).
 - **Formatting:** C++ follows the root `.clang-format` (`clang-format -i`); Rust follows rustfmt.
 - **File extensions:** C++ headers are `.hpp`, C++ sources `.cpp`. `.h` is reserved for
@@ -84,6 +85,8 @@ tools/target/debug/ember-lint                                                 # 
 - **Platform code:** `engine/ps2/` and `engine/pc/`, reached through dispatch headers
   (`engine/gfx.hpp`, ...). Same class and member names on both platforms; no virtuals or concepts
   for parity.
+- **Games and samples** implement `ember::game::Game` and end with `EMBER_IMPL_GAME_MAIN(Type)`
+  (`engine/game/game.hpp`): no `main()`, no platform code. They draw through `ember::renderer`.
 - **Tests:** `EMBER_TEST(Suite, Name)` with `EMBER_CHECK`, `EMBER_CHECK_EQ`, `EMBER_CHECK_NEAR`,
   `EMBER_REQUIRE`.
 

@@ -1,28 +1,28 @@
 // ================================================================================================
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
-// File: hello_triangle.vusl
-// Brief: The smallest useful VU1 program. The host sends one batch of vertices, each a colour and
-//        a position in [-1, 1]; the program maps them to the GS window, converts them to the GS's
-//        fixed-point formats and sends them to the GS with one XGKICK.
+// File: canvas_triangles.vusl
+// Brief: Canvas triangles (renderer::Canvas::triangles): the host sends a batch of vertices, each
+//        a colour and a position in pixels; the program maps them to the GS window, converts them
+//        to the GS's fixed-point formats and sends them to the GS with one XGKICK.
 //
 // Derived from oxide-vcl: samples/hello_triangle/hello_triangle.vusl (MIT OR Apache-2.0).
 // ================================================================================================
 
-#pragma program(HelloTriangle)
+#pragma program(CanvasTriangles)
 
-// Where [-1, 1] lands on the GS window: written by the host at address 0.
+// Where canvas pixels land on the GS window: written by the host at address 0.
 struct Screen
 {
-    vec4 scale;  // xy: half the screen's size in pixels, y negative (the GS's y grows down)
-    vec4 offset; // xy: the window position of the screen's centre
+    vec4 scale;  // xy: pixels to window units (1, 1: canvas and GS y both grow down)
+    vec4 offset; // xy: the window position of the canvas's top-left corner
 };
 
 // A vertex as the host sends it.
 struct Vertex
 {
     vec4 color; // RGBA, 0 to 255 (alpha 128 is opaque)
-    vec4 pos;   // xy in [-1, 1]
+    vec4 pos;   // xy in canvas pixels
 };
 
 // A vertex as the GS takes it, in PACKED mode with RGBAQ then XYZ2.

@@ -36,6 +36,22 @@ add_subdirectory(external/ember)
 ember_add_game_executable(my_game SOURCES src/main.cpp)
 ```
 
+The game implements `ember::game::Game`; the engine owns `main()`, the platform setup and the
+frame loop, so the same source builds for PS2 and PC
+([samples/hello-triangle](samples/hello-triangle/main.cpp)):
+
+```cpp
+#include "ember/engine/game/game.hpp"
+
+class MyGame final : public ember::game::Game
+{
+    void update(const ember::game::FrameInfo& frame) override { /* ... */ }
+    void render(ember::renderer::Renderer& renderer) override { /* renderer.canvas().triangles(...) */ }
+};
+
+EMBER_IMPL_GAME_MAIN(MyGame)
+```
+
 See [docs/architecture/build.md §4](docs/architecture/build.md#4-consuming-ember-as-a-git-submodule).
 
 ## License
