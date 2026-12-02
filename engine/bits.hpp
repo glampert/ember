@@ -1,0 +1,57 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: bits.hpp
+// Brief: Bit counting that compiles to one instruction on the EE.
+//
+// __builtin_clz/__builtin_ctz (and so std::countl_zero/countr_zero) are libgcc calls on the EE.
+// count_leading_zeros() uses the R5900's plzcw instead. On PC these are the <bit> functions.
+//
+// Derived from doom3-bfg-ps2: src/ps2/common.h (CountLeadingZeros, CountTrailingZeros).
+// ================================================================================================
+#pragma once
+
+#include "ember/engine/assert.hpp"
+#include "ember/engine/types.hpp"
+
+#include <bit>
+
+namespace ember
+{
+
+// Leading zero bits of `value`: 32 for zero, 0 when bit 31 is set.
+//
+// plzcw counts the bits after bit 31 that equal it, so a value below 2^31 has plzcw + 1 leading
+// zeros (zero included: 31 + 1). plzcw also writes the upper word's count into bits 32..63; the
+// `sll 0` sign-extends the low word back into a proper 32-bit result.
+EMBER_FORCEINLINE u32 count_leading_zeros(u32 value)
+{
+#if EMBER_PLATFORM_PS2
+    if (static_cast<s32>(value) < 0)
+    {
+        return 0;
+    }
+
+    u32 count;
+    asm("plzcw %0, %1\n\tsll %0, %0, 0" : "=r"(count) : "r"(value));
+    return count + 1;
+#else  // EMBER_PLATFORM_PS2
+    return static_cast<u32>(std::countl_zero(value));
+#endif // EMBER_PLATFORM_PS2
+}
+
+// The index of the lowest set bit. `value` must be nonzero.
+EMBER_FORCEINLINE u32 count_trailing_zeros(u32 value)
+{
+    EMBER_ASSERT(value != 0);
+    return 31 - count_leading_zeros(value & (0u - value));
+}
+
+// The index of the highest set bit (floor of log2). `value` must be nonzero.
+EMBER_FORCEINLINE u32 highest_bit_index(u32 value)
+{
+    EMBER_ASSERT(value != 0);
+    return 31 - count_leading_zeros(value);
+}
+
+} // namespace ember

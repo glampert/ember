@@ -175,14 +175,16 @@ Only implicit conversions warn; an explicit `static_cast` fixes most. (quake2-ps
   instructions but fewer loads/stores was faster. (doom3-bfg-ps2 performance)
 - GCC **never emits `lq`/`sq`** on its own: struct copies of `alignas(16)` types, `__int128`,
   `vector_size(16)` and aligned `memcpy` lower to `ld`/`sd` pairs. Use `copy_qword`/`store_qword`
-  at memory-to-memory sites. A transparent `lq`/`sq` `operator=` on `Vec4`/`Mat4` was measured and
-  rejected (+56% instructions: asm memory operands push promoted locals back to memory).
+  (`engine/qword.hpp`) at memory-to-memory sites. A transparent `lq`/`sq` `operator=` on
+  `Vec4`/`Mat4` was measured and rejected (+56% instructions: asm memory operands push promoted
+  locals back to memory).
 - `lq`/`sq` silently drop the low 4 address bits, so a misaligned qword access corrupts data
   instead of faulting; `ld`/`sd` fault if not 8-aligned. Check alignment of anything that reaches
   them (embedded blobs need `.balign 16` before **each** blob, not once per file).
   (LESSONS_LEARNED ch. 10, ch. 34)
 - `__builtin_clz`/`__builtin_ctz` are libgcc calls (no count-zeros instruction beyond `plzcw`).
-  Use `count_leading_zeros()` (compiles to `plzcw`) or plain compares in hot code.
+  Use `count_leading_zeros()` (`engine/bits.hpp`, compiles to `plzcw`) or plain compares in hot
+  code.
 - `-fno-strict-aliasing` makes GCC spill and reload pointers around stores. Fix it with a local
   `__restrict` copy at the use site (`T* const EMBER_RESTRICT p = tri.pos;`). `__restrict` on
   struct members changes nothing. Check the disassembly per site; it pays only under register

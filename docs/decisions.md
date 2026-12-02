@@ -55,3 +55,4 @@ decision that is revised gets a new entry that references the old one.
 - Exact hi-res VRAM layout for 1080i (field-height buffer vs. alternatives). Decided in M10.
 - Whether VU0 micro-mode particles beat VU1-only particles. An experiment in M8.
 - Default PAL profile (32/32 leaves only 917,504 B for textures). Decided with captures at M5.
+| D-32 | `StringId` keeps names only in Debug, in a fixed static table filled by `register_string_id()`; two names with the same hash are a `fatal_error`. Profile and Release store hashes only. | Names are a debugging aid; checking collisions where names exist catches them before they ship, at no cost to the other builds. Fixed storage because the name table predates the heap. |

@@ -8,6 +8,7 @@
 add_library(ember_engine STATIC
     assert.cpp
     log.cpp
+    string_id.cpp
     game/run.cpp
     renderer/renderer.cpp
     test/test.cpp)

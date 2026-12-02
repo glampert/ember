@@ -74,21 +74,23 @@ D-31). The renderer slice it needs is pulled forward from M3.
 **Gate**
 - hello-triangle runs from the same source on PS2 (PCSX2) and PC, showing the same picture.
   *PCSX2: 600 frames in 10.0 s (60 Hz). PC (macOS, MoltenVK): 120 frames, 0 validation messages,
-  clean under ASan. Picture to be confirmed by eye.*
+  clean under ASan. Picture confirmed by eye on both.*
 - Unit tests pass under `pc-asan` and in PCSX2; every preset builds.
   *Done: 23/23 in PCSX2 and under `pc-asan`; all 11 presets build locally.*
 
 ## M1: Core
 
-- [ ] Types, attributes, `Qword`, `copy_qword`/`store_qword`, `count_leading_zeros`.
-- [ ] Assert, log (sinks, channels, compile-out), `fatal_error`.
+- [x] Types, attributes, `Qword`, `copy_qword`/`store_qword`, `count_leading_zeros`
+      (`engine/qword.hpp`, `engine/bits.hpp`).
+- [x] Assert, log (sinks, channels, runtime level/channel filters, compile-out), `fatal_error`.
+      The log-file sink needs `fs` and the fatal screen is the M2 crash handler.
 - [ ] `mem`:
   - small tier + TLSF, tags and ledgers, poison checks (port from doom3-bfg-ps2);
   - `Alignment`, `LinearArena`, `DeferredObject`, `enter_main`;
   - the `_ps2sdk_memory_init` hook.
 - [ ] Containers: `Array`, `FixedArray`, `RingBuffer`, `BitArray`, `FixedString`,
       `IntrusiveList`, `HashMap`, `Pool`/`Handle`.
-- [ ] Hashing: FNV-1a 32/64, murmur fmix, `StringId`.
+- [x] Hashing: FNV-1a 32/64, murmur fmix, `StringId` (Debug name table, collisions fatal).
 - [ ] Math: types, scalar replacements (same polynomials on both platforms), VU0 macro-mode
       routines with on-target tests.
 - [ ] JSON reader/writer with its own float parsing.

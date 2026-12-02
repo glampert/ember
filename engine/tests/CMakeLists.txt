@@ -10,8 +10,13 @@
 
 ember_add_test_executable(ember-unit-tests
     SOURCES
+        unit/bits_tests.cpp
         unit/core_tests.cpp
         unit/game/game_tests.cpp
+        unit/hash_tests.cpp
+        unit/log_tests.cpp
         unit/math/color_tests.cpp
+        unit/qword_tests.cpp
         unit/renderer/canvas_tests.cpp
+        unit/string_id_tests.cpp
         unit/test_framework_tests.cpp)

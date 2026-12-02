@@ -2,11 +2,12 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: log.cpp
-// Brief: Log formatting and sinks. Lines go to stdout (PCSX2's emulog, a terminal, ps2client)
-//        and to every registered sink.
+// Brief: Log formatting, filters and sinks. Lines go to stdout (PCSX2's emulog, a terminal,
+//        ps2client) and to every registered sink.
 // ================================================================================================
 
 #include "ember/engine/log.hpp"
+#include "ember/engine/assert.hpp"
 
 #include <cstdarg>
 #include <cstdio>
@@ -16,7 +17,22 @@ namespace ember::log
 namespace
 {
 
+constexpr u32 kAllChannels = (kChannelCount == 32) ? ~0u : ((1u << kChannelCount) - 1);
+
+#if EMBER_BUILD_DEBUG
+constexpr Level kDefaultMinLevel = Level::Trace;
+#else  // EMBER_BUILD_DEBUG
+constexpr Level kDefaultMinLevel = Level::Info;
+#endif // EMBER_BUILD_DEBUG
+
 static Sink* s_sinks[kMaxSinks] = {};
+static Level s_min_level = kDefaultMinLevel;
+static u32 s_channel_mask = kAllChannels;
+
+u32 channel_bit(Channel channel)
+{
+    return 1u << static_cast<u32>(channel);
+}
 
 void emit(Level level, Channel channel, const char* fmt, va_list args)
 {
@@ -80,6 +96,7 @@ const char* channel_name(Channel channel)
     case Channel::Net: return "net";
     case Channel::Test: return "test";
     case Channel::Game: return "game";
+    case Channel::Count: break;
     }
     return "?";
 }
@@ -108,6 +125,35 @@ void remove_sink(Sink* sink)
     }
 }
 
+void set_min_level(Level level)
+{
+    s_min_level = level;
+}
+
+Level min_level()
+{
+    return s_min_level;
+}
+
+void set_channel_enabled(Channel channel, bool enabled)
+{
+    EMBER_ASSERT(channel < Channel::Count);
+
+    if (enabled)
+    {
+        s_channel_mask |= channel_bit(channel);
+    }
+    else
+    {
+        s_channel_mask &= ~channel_bit(channel);
+    }
+}
+
+bool channel_enabled(Channel channel)
+{
+    return (s_channel_mask & channel_bit(channel)) != 0;
+}
+
 void write_always(Level level, Channel channel, const char* fmt, ...)
 {
     va_list args;
@@ -119,27 +165,41 @@ void write_always(Level level, Channel channel, const char* fmt, ...)
 
 #if EMBER_ENABLE_LOG
 
+bool is_enabled(Level level, Channel channel)
+{
+    return level >= s_min_level && channel_enabled(channel);
+}
+
 void write(Level level, Channel channel, const char* fmt, ...)
 {
+    if (!is_enabled(level, channel))
+    {
+        return;
+    }
+
     va_list args;
     va_start(args, fmt);
     emit(level, channel, fmt, args);
     va_end(args);
 }
 
-#define EMBER_DEFINE_LOG_LEVEL(function, level)          \
-    void function(Channel channel, const char* fmt, ...) \
-    {                                                    \
-        va_list args;                                    \
-        va_start(args, fmt);                             \
-        emit(level, channel, fmt, args);                 \
-        va_end(args);                                    \
-    }
+    #define EMBER_DEFINE_LOG_LEVEL(function, level)          \
+        void function(Channel channel, const char* fmt, ...) \
+        {                                                    \
+            if (!is_enabled(level, channel))                 \
+            {                                                \
+                return;                                      \
+            }                                                \
+            va_list args;                                    \
+            va_start(args, fmt);                             \
+            emit(level, channel, fmt, args);                 \
+            va_end(args);                                    \
+        }
 EMBER_DEFINE_LOG_LEVEL(trace, Level::Trace)
 EMBER_DEFINE_LOG_LEVEL(info, Level::Info)
 EMBER_DEFINE_LOG_LEVEL(warning, Level::Warning)
 EMBER_DEFINE_LOG_LEVEL(error, Level::Error)
-#undef EMBER_DEFINE_LOG_LEVEL
+    #undef EMBER_DEFINE_LOG_LEVEL
 
 #endif // EMBER_ENABLE_LOG
 

@@ -2,8 +2,9 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: log.hpp
-// Brief: Logging with C-style format strings, checked by the compiler. When EMBER_ENABLE_LOG is 0
-//        the functions are empty inline functions: arguments must be free of side effects.
+// Brief: Logging with C-style format strings, checked by the compiler, to stdout and up to
+//        kMaxSinks extra sinks, filtered at run time by level and channel. When EMBER_ENABLE_LOG
+//        is 0 the functions are empty inline functions: arguments must be free of side effects.
 // ================================================================================================
 #pragma once
 
@@ -39,7 +40,12 @@ enum class Channel : u8
     Net,
     Test,
     Game,
+
+    Count, // Not a channel.
 };
+
+constexpr u32 kChannelCount = static_cast<u32>(Channel::Count);
+static_assert(kChannelCount <= 32, "channels are a u32 mask");
 
 const char* level_name(Level level);
 const char* channel_name(Channel channel);
@@ -65,6 +71,17 @@ void info(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
 void warning(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
 void error(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
 
+// Runtime filters. A line is emitted when its level is at least the minimum and its channel is
+// enabled. Defaults: every channel on; minimum level Trace in Debug builds, Info otherwise.
+// write_always() ignores the filters. When logging is compiled out, is_enabled() is always false.
+void set_min_level(Level level);
+Level min_level();
+void set_channel_enabled(Channel channel, bool enabled);
+bool channel_enabled(Channel channel);
+
+// Lets a caller skip expensive argument preparation for a line that would be filtered out.
+bool is_enabled(Level level, Channel channel);
+
 // Always compiled in: formats and emits one line to every sink, whatever EMBER_ENABLE_LOG says.
 // Used by fatal_error() and assertion failures.
 void write_always(Level level, Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(3, 4);
@@ -76,6 +93,10 @@ EMBER_FORCEINLINE void trace(Channel, const char*, ...) {}
 EMBER_FORCEINLINE void info(Channel, const char*, ...) {}
 EMBER_FORCEINLINE void warning(Channel, const char*, ...) {}
 EMBER_FORCEINLINE void error(Channel, const char*, ...) {}
+EMBER_FORCEINLINE bool is_enabled(Level, Channel)
+{
+    return false;
+}
 #endif // EMBER_ENABLE_LOG
 
 } // namespace ember::log

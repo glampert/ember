@@ -40,52 +40,49 @@ specifiers are the same on every platform: `%u` for 32 bits, `%llu` for 64 bits.
 Code-generation rules from the earlier PS2 ports:
 - **`double` is banned in engine code.** The EE does `double` in software, and in quake2-ps2 it
   caused most of the dropped frames. `-Wdouble-promotion` and `ember-lint` enforce the ban.
-- GCC never emits `lq`/`sq` on its own. Use the `copy_qword`/`store_qword` helpers (ported from
-  doom3-bfg-ps2's `qwords.h`). Making `operator=` use `lq`/`sq` was measured at +56%
+- GCC never emits `lq`/`sq` on its own. Use the `copy_qword`/`copy_qwords<N>`/`store_qword`
+  helpers in `engine/qword.hpp` (ported from doom3-bfg-ps2's `qwords.h`; 16-byte memcpys on PC). Making `operator=` use `lq`/`sq` was measured at +56%
   instructions and rejected.
 - `lq`/`sq` silently ignore the low 4 address bits, so a misaligned qword access corrupts data
   instead of faulting. `ld`/`sd` fault on addresses that are not 8-aligned.
 - `__builtin_clz` and `__builtin_ctz` are libgcc calls on the EE. Use `count_leading_zeros()`,
-  which compiles to `plzcw`.
+  `count_trailing_zeros()` and `highest_bit_index()` from `engine/bits.hpp`, which compile to
+  `plzcw` (`<bit>` on PC).
 - Count memory operations, not instructions, when optimizing EE code.
 
 ## 2. Assert, log and fatal error (`engine/assert.hpp`, `engine/log.hpp`)
 
 ```cpp
 namespace ember::log {
-enum class Level : u8 { Trace, Info, Warning, Error };
+enum class Level : u8 { Trace, Info, Warning, Error, Fatal };   // Fatal: fatal_error() only
 enum class Channel : u8 { Core, Mem, Sys, Fs, Iop, Input, Gfx, Renderer, Assets, Audio, Video,
-                          World, Physics, Net, Test, Game };
-#if EMBER_ENABLE_LOG
+                          World, Physics, Net, Test, Game, Count };
 void write(Level level, Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(3, 4);
-void info(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
-void warning(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
-void error(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
-#else
-EMBER_FORCEINLINE void write(Level, Channel, const char*, ...) EMBER_PRINTF_FMT(3, 4) {}
-EMBER_FORCEINLINE void info(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3) {}
-EMBER_FORCEINLINE void warning(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3) {}
-EMBER_FORCEINLINE void error(Channel, const char*, ...) EMBER_PRINTF_FMT(2, 3) {}
-#endif
+void trace/info/warning/error(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);
+// Always compiled in and unfiltered: fatal_error() and assertion failures.
+void write_always(Level level, Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(3, 4);
+
+// Runtime filters: minimum level (Trace in Debug, Info otherwise) and a per-channel switch.
+void set_min_level(Level level);                 Level min_level();
+void set_channel_enabled(Channel c, bool on);    bool channel_enabled(Channel c);
+bool is_enabled(Level level, Channel channel);   // skip expensive argument preparation
+
+// Extra destinations besides stdout; at most kMaxSinks, not owned. Lines are fully formatted
+// ("[EMBER] <level> <channel>: <text>", at most kMaxLineLength - 1 chars), no newline.
 class Sink { public: virtual ~Sink() = default; virtual void write(Level, Channel, const char* line) = 0; };
-void add_sink(Sink* sink);   // stdout, log file, debug link, ImGui console
+bool add_sink(Sink* sink);   void remove_sink(Sink* sink);
+// !EMBER_ENABLE_LOG: write/trace/info/warning/error are empty inline functions and
+// is_enabled() is false.
 } // namespace ember::log
 
 namespace ember {
 [[noreturn]] EMBER_COLD_FN void fatal_error(const char* fmt, ...) EMBER_PRINTF_FMT(1, 2);   // all builds
 }
 
-#if EMBER_ENABLE_ASSERTS
-  #define EMBER_ASSERT(cond) \
-      (__builtin_expect(!!(cond), 1) ? (void)0 : ::ember::detail::assert_failed(#cond, __FILE__, __LINE__, nullptr))
-  #define EMBER_ASSERT_MSG(cond, fmt, ...) \
-      (__builtin_expect(!!(cond), 1) ? (void)0 : ::ember::detail::assert_failed(#cond, __FILE__, __LINE__, fmt, ##__VA_ARGS__))
-#else
-  #define EMBER_ASSERT(cond)               ((void)sizeof(!(cond)))
-  #define EMBER_ASSERT_MSG(cond, fmt, ...) ((void)sizeof(!(cond)))
-#endif
-// Checked in every build; failure → fatal_error. For load/init-time validation.
-#define EMBER_VERIFY(cond) /* ... */
+#define EMBER_ASSERT(cond)          // Debug only; off in Profile and Release
+#define EMBER_ASSERT_MSG(cond, ...)
+#define EMBER_VERIFY(cond)          // every build; failure → fatal report and halt
+#define EMBER_VERIFY_MSG(cond, ...)
 ```
 
 Policy (carried over from doom3-bfg-ps2):
@@ -229,13 +226,32 @@ class HashMap;            // open addressing, linear probing, pow2 capacity, bac
 template <typename T> struct Handle { u32 value; };      // index:20 | generation:12
 template <typename T> class Pool;   // fixed capacity, dynamically allocated storage, Handle<T> access
 
-constexpr u32 fnv1a32(std::string_view text);
-constexpr u64 fnv1a64(std::string_view text);
+// engine/hash.hpp
+constexpr u32 fnv1a32(std::string_view text, u32 hash = kFnv1a32Basis);   // pass a result to continue
+constexpr u64 fnv1a64(std::string_view text, u64 hash = kFnv1a64Basis);
+u32 fnv1a32_bytes(const void* bytes, usize length, u32 hash = kFnv1a32Basis);
+u64 fnv1a64_bytes(const void* bytes, usize length, u64 hash = kFnv1a64Basis);
 constexpr u32 hash_u32(u32 value);                       // murmur3 fmix32
 constexpr u64 hash_u64(u64 value);                       // murmur3 fmix64
-struct StringId { u32 value; };                          // "Transform"_sid; debug-only name table
+
+// engine/string_id.hpp
+struct StringId { u32 value = 0; /* fnv1a32 of the name; 0 = none */ };
+consteval StringId literals::operator""_sid(const char* text, usize length);   // "Transform"_sid
+StringId register_string_id(std::string_view text);     // hashes; Debug: records the name
+const char* string_id_name(StringId id);                // Debug: the name; otherwise nullptr
 } // namespace ember
 ```
+
+Hashing notes:
+- FNV-1a 32 is also the checksum of the cooked formats, so the Rust tools must match it bit for
+  bit; `hash_tests.cpp` pins the published FNV test vectors.
+- The EE has no 64-bit multiply (no `dmult`): `fnv1a64` and `hash_u64` call libgcc's
+  `__muldi3` there. Use them for 64-bit ids computed at load or cook time, not per frame.
+- **StringId names (Debug only).** `register_string_id()` records each name in a fixed static
+  table (2048 names, 32 KiB of text; no heap). Two different names with the same hash are a
+  `fatal_error`, so collisions surface in Debug rather than aliasing silently. A full table
+  warns once and stops recording. Profile and Release keep no names. `_sid` literals are hashed
+  at compile time and are known by name only once the same text is registered.
 
 Standard library policy:
 - **Allowed:** `<algorithm>`, `<span>`, `<string_view>`, `<array>`, `<type_traits>`,
