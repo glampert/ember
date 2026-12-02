@@ -1,5 +1,5 @@
 // ================================================================================================
-// File: engine/ps2/sys/irx.h
+// File: engine/ps2/sys/irx.hpp
 // Brief: Access to IOP modules embedded with ember_embed_irx() (cmake/EmberIrx.cmake).
 // License: MIT OR Apache-2.0
 //
@@ -10,7 +10,7 @@
 // ================================================================================================
 #pragma once
 
-#include "ember/engine/types.h"
+#include "ember/engine/types.hpp"
 
 namespace ember::sys::iop
 {

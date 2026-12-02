@@ -140,13 +140,13 @@ Platform headers expose the active platform based on the build configuration. Th
 pattern from [design.md](../design.md):
 
 ```cpp
-// engine/gfx.h
+// engine/gfx.hpp
 #pragma once
-#include "ember/engine/config.h"
+#include "ember/engine/config.hpp"
 #if EMBER_PLATFORM_PS2
-    #include "ember/engine/ps2/gfx.h"   // public PS2 gfx
+    #include "ember/engine/ps2/gfx.hpp"   // public PS2 gfx
 #elif EMBER_PLATFORM_PC
-    #include "ember/engine/pc/gfx.h"    // public PC gfx
+    #include "ember/engine/pc/gfx.hpp"    // public PC gfx
 #else
     #error "No platform selected"
 #endif

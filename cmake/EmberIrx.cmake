@@ -7,7 +7,7 @@
 #
 # Each module becomes the symbols ember_irx_<name> / ember_irx_<name>_end (64-byte aligned, as
 # SifExecModuleBuffer DMAs whole cache lines). Declare them in C++ with EMBER_DECLARE_IRX(<name>)
-# from engine/ps2/sys/irx.h. Modules are searched in SEARCH_DIRS, then $PS2SDK/iop/irx.
+# from engine/ps2/sys/irx.hpp. Modules are searched in SEARCH_DIRS, then $PS2SDK/iop/irx.
 #
 # The data is emitted by a generated C++ file holding a top-level asm .incbin, so consumers don't
 # need to enable the ASM language in their own CMake project.

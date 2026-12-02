@@ -4,7 +4,7 @@
 // License: MIT OR Apache-2.0
 // ================================================================================================
 
-//! Parsing of the engine's output contract (engine/test/test.h, engine/log.cpp).
+//! Parsing of the engine's output contract (engine/test/test.hpp, engine/log.cpp).
 
 /// The runner's final line: `EMBER_TESTS_DONE passed=<n> failed=<n>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

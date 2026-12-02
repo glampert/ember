@@ -191,7 +191,7 @@ public:
     const MpgChain* bind(ProgramId program);      // nullptr if already resident
     void invalidate();                            // after anything else touched micro memory
 };
-} // layouts: #include "vu/static.vusl.h" (generated) + static_asserts on EE structs
+} // layouts: #include "vu/static.vusl.hpp" (generated) + static_asserts on EE structs
 ```
 
 **Programs.** Written in VUSL and compiled by oxide-vusl ([build.md §3](build.md#3-custom-build-steps)).

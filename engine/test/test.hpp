@@ -1,5 +1,5 @@
 // ================================================================================================
-// File: engine/test/test.h
+// File: engine/test/test.hpp
 // Brief: Minimal unit-test framework for host and target. No exceptions, no allocation.
 // License: MIT OR Apache-2.0
 //
@@ -16,7 +16,7 @@
 // ================================================================================================
 #pragma once
 
-#include "ember/engine/types.h"
+#include "ember/engine/types.hpp"
 
 #include <type_traits>
 #include <utility>

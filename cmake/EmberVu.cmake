@@ -5,9 +5,9 @@
 #
 #   ember_add_vu_programs(<target> SOURCES a.vusl b.vusl [DEPENDS shared.vush ...])
 #
-# Per program:  oxide-vusl --warnings-as-errors --header=<bin>/vu/a.vusl.h -o<bin>/vu/a.vsm a.vusl
+# Per program:  oxide-vusl --warnings-as-errors --header=<bin>/vu/a.vusl.hpp -o<bin>/vu/a.vsm a.vusl
 #               dvp-as <bin>/vu/a.vsm -o <bin>/vu/a.vu.o
-# The generated header is the EE<->VU contract: include it as "vu/a.vusl.h" and static_assert the
+# The generated header is the EE<->VU contract: include it as "vu/a.vusl.hpp" and static_assert the
 # EE-side structs against it. oxide-vusl comes from the external/oxide-vcl submodule and is built
 # once per build tree with cargo (a no-op build is fast and leaves the binary untouched, so the
 # programs only recompile when their sources or the compiler change).
@@ -51,7 +51,7 @@ function(ember_add_vu_programs target)
         get_filename_component(src_abs "${src}" ABSOLUTE)
         get_filename_component(name "${src}" NAME_WE)
         set(vsm "${out_dir}/${name}.vsm")
-        set(header "${out_dir}/${name}.vusl.h")
+        set(header "${out_dir}/${name}.vusl.hpp")
         set(object "${out_dir}/${name}.vu.o")
 
         add_custom_command(
@@ -72,6 +72,6 @@ function(ember_add_vu_programs target)
         target_sources(${target} PRIVATE "${object}" "${header}")
     endforeach()
 
-    # Generated headers are included as "vu/<name>.vusl.h".
+    # Generated headers are included as "vu/<name>.vusl.hpp".
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 endfunction()

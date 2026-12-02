@@ -1,5 +1,5 @@
 // ================================================================================================
-// File: engine/assert.h
+// File: engine/assert.hpp
 // Brief: Assertions and fatal errors.
 // License: MIT OR Apache-2.0
 //
@@ -11,7 +11,7 @@
 // ================================================================================================
 #pragma once
 
-#include "ember/engine/types.h"
+#include "ember/engine/types.hpp"
 
 namespace ember
 {

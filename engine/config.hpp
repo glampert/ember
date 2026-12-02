@@ -1,5 +1,5 @@
 // ================================================================================================
-// File: engine/config.h
+// File: engine/config.hpp
 // Brief: Build configuration checks. The EMBER_* macros are defined by CMake
 //        (cmake/EmberOptions.cmake), always to 0 or 1. Test them with #if, never #ifdef:
 //        -Wundef turns a misspelled or missing macro into a compile error.

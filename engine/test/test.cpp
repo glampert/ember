@@ -4,8 +4,8 @@
 // License: MIT OR Apache-2.0
 // ================================================================================================
 
-#include "ember/engine/test/test.h"
-#include "ember/engine/log.h"
+#include "ember/engine/test/test.hpp"
+#include "ember/engine/log.hpp"
 
 #include <cstdio>
 #include <cstring>

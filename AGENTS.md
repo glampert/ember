@@ -70,6 +70,8 @@ tools/target/debug/ember-lint                                                 # 
   longer notes, and a closing rule. Ember's own code is `License: MIT OR Apache-2.0`; a file derived
   from third-party code keeps that code's license and notice (e.g. `engine/ps2/linkfile.ld`).
 - **Formatting:** C++ follows the root `.clang-format` (`clang-format -i`); Rust follows rustfmt.
+- **File extensions:** C++ headers are `.hpp`, C++ sources `.cpp`. `.h` is reserved for
+  headers C code includes too (EE↔IOP protocol headers) and for third-party/SDK headers.
 - **Naming:** `snake_case` functions, variables and namespaces; `PascalCase` types and scoped
   enum values; `kConstants`; `m_` private members; `UPPER_CASE` macros. `Type* var`.
 - **Namespaces:** one engine namespace `ember`, with module sub-namespaces matching folders
@@ -80,7 +82,7 @@ tools/target/debug/ember-lint                                                 # 
 - **Asserts:** `EMBER_VERIFY` for load/init validation (every build); `EMBER_ASSERT` for per-frame
   checks (Debug only).
 - **Platform code:** `engine/ps2/` and `engine/pc/`, reached through dispatch headers
-  (`engine/gfx.h`, ...). Same class and member names on both platforms; no virtuals or concepts
+  (`engine/gfx.hpp`, ...). Same class and member names on both platforms; no virtuals or concepts
   for parity.
 - **Tests:** `EMBER_TEST(Suite, Name)` with `EMBER_CHECK`, `EMBER_CHECK_EQ`, `EMBER_CHECK_NEAR`,
   `EMBER_REQUIRE`.

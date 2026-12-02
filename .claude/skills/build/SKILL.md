@@ -17,7 +17,7 @@ Run from the repository root; `PS2DEV` must be in the environment (it is in `~/.
    ```
    Other presets: `ps2-{profile,profile-lto,release,release-lto}`,
    `pc-{asan,profile,profile-lto,release,release-lto}`. Profile/Release have no asserts and
-   Release no logging; build them when touching `assert.h`, `log.h`, config macros or LTO.
+   Release no logging; build them when touching `assert.hpp`, `log.hpp`, config macros or LTO.
 2. Outputs: `build/<preset>/bin/<target>[.elf]`.
 3. Warnings are errors. Fix the code, never add `-Wno-*` or pragmas
    (`.claude/rules/cpp-style.md` lists the usual fixes). A VU program that fails to compile fails

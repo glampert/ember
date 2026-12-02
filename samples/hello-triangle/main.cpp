@@ -5,10 +5,10 @@
 // License: MIT OR Apache-2.0
 // ================================================================================================
 
-#include "hello.h"
+#include "hello.hpp"
 
-#include "ember/engine/config.h"
-#include "ember/engine/log.h"
+#include "ember/engine/config.hpp"
+#include "ember/engine/log.hpp"
 
 #include <cstdlib>
 #include <cstring>

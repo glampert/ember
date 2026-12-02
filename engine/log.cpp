@@ -5,7 +5,7 @@
 // License: MIT OR Apache-2.0
 // ================================================================================================
 
-#include "ember/engine/log.h"
+#include "ember/engine/log.hpp"
 
 #include <cstdarg>
 #include <cstdio>

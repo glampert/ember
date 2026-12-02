@@ -32,7 +32,7 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | Source | Ember destination | Notes |
 |---|---|---|
 | doom3-bfg-ps2: `docs/plans/HEAP_ALLOCATOR.md`, `src/ps2/system/heap.{h,cpp}`, `heap_allocator.{h,cpp}`, `heap_small.cpp`, `heap_large.cpp` | `engine/mem/` | small tier + TLSF + ledgers |
-| doom3-bfg-ps2: `src/ps2/deferred_object.h` | `engine/mem/deferred_object.h` | |
+| doom3-bfg-ps2: `src/ps2/deferred_object.h` | `engine/mem/deferred_object.hpp` | |
 | doom3-bfg-ps2: `src/ps2/renderer/dma.h`, `dma_list.{h,cpp}`, `pipeline_wait.h` | `engine/ps2/gfx/dma/` | scratchpad display list, hang dump |
 | doom3-bfg-ps2: `src/ps2/renderer/vif.h` | `engine/ps2/gfx/vif/` | host-safe encoders |
 | doom3-bfg-ps2: `src/ps2/renderer/vu.{h,cpp}` | `engine/ps2/gfx/vu/` | program manager |
@@ -44,7 +44,7 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | doom3-bfg-ps2: `src/ps2/system/video_mode.h` | `engine/ps2/gfx/gs/` | display modes |
 | doom3-bfg-ps2: `src/ps2/system/frame_log.{h,cpp}` | `engine/profile/` | frame log, GPU sampler |
 | doom3-bfg-ps2: `src/ps2/debug/{crash_report, stack_trace, scr_print}.*` | `engine/ps2/sys/crash/` | fatal screen |
-| doom3-bfg-ps2: `src/ps2/math/vec_mat.{h,cpp}`, `math.h`, `src/ps2/qwords.h` | `engine/math/`, `engine/ps2/math/`, `engine/types.h` | VU0 macro-mode routines |
+| doom3-bfg-ps2: `src/ps2/math/vec_mat.{h,cpp}`, `math.h`, `src/ps2/qwords.h` | `engine/math/`, `engine/ps2/math/`, `engine/types.hpp` | VU0 macro-mode routines |
 | doom3-bfg-ps2: `src/tools/scripts/run_pcsx2_test.py` | `tools/crates/ember-run` | rewritten in Rust |
 | quake2-ps2: `src/ps2/renderer/hi_res.{h,cpp}` | `engine/ps2/gfx/hires/` | beam racing |
 | quake2-ps2: `src/ps2/renderer/splash_screen.cpp`, `gamma.h` | `engine/ps2/gfx/gs/` | |

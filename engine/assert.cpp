@@ -7,8 +7,8 @@
 // (debuggers break there, test runs fail). On PS2 the main thread sleeps forever.
 // ================================================================================================
 
-#include "ember/engine/assert.h"
-#include "ember/engine/log.h"
+#include "ember/engine/assert.hpp"
+#include "ember/engine/log.hpp"
 
 #include <cstdarg>
 #include <cstdio>

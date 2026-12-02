@@ -138,11 +138,11 @@ ember/engine/ps2/sys/input
 
 Platform headers expose the active platform based on build config:
 ```
-// ember/engine/gfx.h
+// ember/engine/gfx.hpp
 #if EMBER_PLATFORM_PS2
-  #include "engine/ps2/gfx.h" // public PS2 gfx
+  #include "engine/ps2/gfx.hpp" // public PS2 gfx
 #elif EMBER_PLATFORM_PC
-  #include "engine/pc/gfx.h"  // public PC gfx
+  #include "engine/pc/gfx.hpp"  // public PC gfx
 #endif
 ```
 

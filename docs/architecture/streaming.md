@@ -42,7 +42,7 @@ miptbp1 = cooked.miptbp1 + base * (1ull | 1ull << 20 | 1ull << 40);
 ```
 
 **Format definitions.** Binary layouts are defined once in Rust (`ember-formats`) and
-generated into `engine/assets/formats/generated/*.h` with `static_assert`s on size and offsets.
+generated into `engine/assets/formats/generated/*.hpp` with `static_assert`s on size and offsets.
 The generated headers are checked in so IDEs see them, and CI fails if they are out of date.
 Byte order is little-endian everywhere.
 
@@ -146,11 +146,11 @@ Section streaming is what slice v2 exercises.
 ## 4. PC load-time conversion
 
 The shared C++ decoders live in `engine/assets/decode/`:
-- `gs_swizzle.{h,cpp}`: GS memory model (PSMCT32/16, PSMT8/4 swizzle and CSM1) to linear
+- `gs_swizzle.{hpp,cpp}`: GS memory model (PSMCT32/16, PSMT8/4 swizzle and CSM1) to linear
   indices and palettes.
-- `vif_decode.{h,cpp}`: cooked VIF batches to vertex and index arrays (strip index stream to
+- `vif_decode.{hpp,cpp}`: cooked VIF batches to vertex and index arrays (strip index stream to
   triangle list).
-- `adpcm.{h,cpp}`: SPU2 ADPCM to PCM (ported from quake2-ps2's `spu_adpcm.h`).
+- `adpcm.{hpp,cpp}`: SPU2 ADPCM to PCM (ported from quake2-ps2's `spu_adpcm.h`).
 
 They serve three purposes: the PC loaders, host unit tests that check cooker output, and
 capture comparison in smoketests.

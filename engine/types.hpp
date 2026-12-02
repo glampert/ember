@@ -1,5 +1,5 @@
 // ================================================================================================
-// File: engine/types.h
+// File: engine/types.hpp
 // Brief: Ember's sized types and function attributes.
 // License: MIT OR Apache-2.0
 //
@@ -10,7 +10,7 @@
 // ================================================================================================
 #pragma once
 
-#include "ember/engine/config.h"
+#include "ember/engine/config.hpp"
 
 #include <cstddef>
 #include <climits>

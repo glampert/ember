@@ -13,7 +13,7 @@ description: Add a new engine module or source file following Ember's layout, na
    `// Brief: ...` / `// License: MIT OR Apache-2.0` / `// ===`), then `#pragma once` for headers.
    Ported third-party code keeps its own license line and notice.
 3. **Includes**: `#include "ember/engine/..."` only; never include `engine/ps2/...` or
-   `engine/pc/...` from shared code. Go through a dispatch header (`engine/<module>.h` with
+   `engine/pc/...` from shared code. Go through a dispatch header (`engine/<module>.hpp` with
    `#if EMBER_PLATFORM_PS2 ... #elif EMBER_PLATFORM_PC ... #endif`).
 4. **Platform parity**: both platforms define the same class and member names; no virtuals or
    concepts for parity (decision D-12).

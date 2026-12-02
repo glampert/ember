@@ -1,8 +1,10 @@
 ---
 paths:
+  - "engine/**/*.hpp"
   - "engine/**/*.h"
   - "engine/**/*.cpp"
   - "engine/**/*.c"
+  - "samples/**/*.hpp"
   - "samples/**/*.h"
   - "samples/**/*.cpp"
   - "cmake/**"
@@ -27,6 +29,10 @@ paths:
 - Formatting is the root `.clang-format` (clang-format 23); run it on every changed file before
   committing (AGENTS.md, "Commits"). Every file opens with the standard
   `File:` / `Brief:` / `License:` banner.
+- C++ headers use `.hpp`; `.h` is only for headers that C code also includes (the C-compatible
+  EE↔IOP protocol headers such as `engine/ps2/audio/protocol.h`) and for third-party/SDK headers.
+  Sources are `.cpp` (C++) and `.c` (C). Generated C++ headers follow suit (`<name>.vusl.hpp`).
+  (decision D-25)
 - Source files are case-sensitive on Linux CI and not on default macOS APFS: spell include paths
   exactly as on disk.
 
@@ -60,7 +66,7 @@ paths:
 - Every `EMBER_*` configuration macro (`EMBER_PLATFORM_*`, `EMBER_BUILD_*`, `EMBER_ENABLE_*`) is
   defined to 0 or 1 by CMake, never left undefined. Test with `#if`, never `#ifdef`/`defined()`;
   `-Wundef` turns a misspelled macro into an error. `ember-lint` enforces it.
-- Platform dispatch headers (`engine/gfx.h`, `engine/sys.h`, ...) do `#if EMBER_PLATFORM_PS2` /
+- Platform dispatch headers (`engine/gfx.hpp`, `engine/sys.hpp`, ...) do `#if EMBER_PLATFORM_PS2` /
   `#elif EMBER_PLATFORM_PC` and include the platform header. Shared code includes the dispatch
   header, never `engine/ps2/...` or `engine/pc/...` directly.
 - Prefer `constexpr` and templates to function-like macros. If a macro takes arguments,
@@ -80,10 +86,10 @@ paths:
   `sys` layer may use threading headers, behind `ember::sys`. `ember-lint` enforces the list.
 - Use Ember's containers (`Array`, `FixedArray`, `HashMap`, `Pool`, ...); capacity is fixed at
   `init()`, nothing grows implicitly.
-- Sized types are `u8..u64`, `s8..s64`, `f32`, `usize`, `isize` from `engine/types.h`. They are
+- Sized types are `u8..u64`, `s8..s64`, `f32`, `usize`, `isize` from `engine/types.hpp`. They are
   the fundamental types ps2sdk's `tamtypes.h` uses (`u32` = `unsigned int`, `u64` =
   `unsigned long long`) on every platform, so `ember::u32` *is* the SDK's `u32` and pointers pass
-  to ps2sdk without casts (static_asserted in `types.h`). printf specifiers are the same
+  to ps2sdk without casts (static_asserted in `types.hpp`). printf specifiers are the same
   everywhere: `%u`/`%d` for 32 bits, `%llu`/`%lld` for 64 bits, `%zu` for `usize`.
 - **Do not use `<cstdint>` types (`std::uint32_t`, ...) in engine code.** On the EE ABI
   `std::uint32_t` is `unsigned long` (long is 32-bit), so `std::uint32_t*` does not convert to the

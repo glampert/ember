@@ -2,7 +2,7 @@
 // File: samples/hello-triangle/ps2/hello_ps2.cpp
 // Brief: PS2 half of hello-triangle. Exercises the M0 build pipeline end to end:
 //          - the VUSL program (hello_triangle.vusl -> oxide-vusl -> dvp-as) runs on VU1;
-//          - the generated header (vu/hello_triangle.vusl.h) is the EE<->VU layout contract;
+//          - the generated header (vu/hello_triangle.vusl.hpp) is the EE<->VU layout contract;
 //          - an IOP module embedded with ember_embed_irx() is started from EE memory.
 // License: MIT OR Apache-2.0
 //
@@ -11,10 +11,10 @@
 // Derived from oxide-vcl: samples/hello_triangle/main.cpp (MIT OR Apache-2.0).
 // ================================================================================================
 
-#include "hello.h"
+#include "hello.hpp"
 
-#include "ember/engine/log.h"
-#include "ember/engine/ps2/sys/irx.h"
+#include "ember/engine/log.hpp"
+#include "ember/engine/ps2/sys/irx.hpp"
 
 #include <dma.h>
 #include <draw.h>
@@ -36,7 +36,7 @@
 #define VUSL_DECLARE_PROGRAM(name)                                         \
     extern "C" ::u32 name##_CodeStart __attribute__((section(".vudata"))); \
     extern "C" ::u32 name##_CodeEnd __attribute__((section(".vudata")));
-#include "vu/hello_triangle.vusl.h"
+#include "vu/hello_triangle.vusl.hpp"
 
 EMBER_DECLARE_IRX(libsd);
 

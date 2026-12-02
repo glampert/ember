@@ -6,7 +6,7 @@
 // License: MIT OR Apache-2.0
 // ================================================================================================
 
-#include "ember/engine/test/test.h"
+#include "ember/engine/test/test.hpp"
 
 #if EMBER_PLATFORM_PS2
     #include <kernel.h>

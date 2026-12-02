@@ -33,7 +33,7 @@ The git repo and these documents already exist.
       `ps2-iop.cmake` moved to M7, where the first IRX needs it.
 - [x] Submodule-ready layout: the `ember/` include prefix, a check of the checkout directory
       name, target-scoped flags, `PROJECT_IS_TOP_LEVEL` gating.
-- [x] `engine/config.h`, `engine/types.h`, a minimal `assert.h`/`log.h`.
+- [x] `engine/config.hpp`, `engine/types.hpp`, a minimal `assert.hpp`/`log.hpp`.
 - [x] Minimal test framework and runner (`EMBER_TEST`, `EMBER_TESTS_DONE` marker).
 - [x] Hello programs: `samples/hello-triangle`. On PS2 it clears the screen, draws a VU1 triangle
       and logs in PCSX2; on PC it opens a window.

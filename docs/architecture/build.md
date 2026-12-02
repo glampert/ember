@@ -14,7 +14,7 @@ ember/
 │   ├── toolchains/ps2-ee.cmake (+ ps2-iop.cmake in M7)  # modern; no CMakeForceCompiler
 │   ├── EmberOptions.cmake    # configurations → EMBER_* 0/1 defines
 │   ├── EmberWarnings.cmake   # strict -Werror set for engine code, relaxed for external/
-│   ├── EmberVu.cmake         # ember_add_vu_programs(): oxide-vusl → .vsm/.vusl.h → dvp-as
+│   ├── EmberVu.cmake         # ember_add_vu_programs(): oxide-vusl → .vsm/.vusl.hpp → dvp-as
 │   ├── EmberIrx.cmake        # ember_embed_irx(): .incbin into .bootdata
 │   ├── EmberGame.cmake       # ember_add_game_executable(), ember_cook_assets()
 │   └── EmberTests.cmake      # ember_add_test_executable() (whole-archive registration)
@@ -26,20 +26,20 @@ ember/
 ├── samples/third-person-game/
 ├── tools/                    # Cargo workspace (tools.md) + scripts/
 └── engine/
-    ├── config.h types.h assert.h log.h hash.h string.h      # core, all platforms
+    ├── config.hpp types.hpp assert.hpp log.hpp hash.hpp string.hpp  # core, all platforms
     ├── containers/ mem/ math/ json/ time/ profile/ test/
-    ├── sys.h gfx.h renderer.h audio.h video.h net.h         # platform dispatch headers
+    ├── sys.hpp gfx.hpp renderer.hpp audio.hpp video.hpp net.hpp   # platform dispatch headers
     ├── sys/ (fs/, save/, input/ shared code)  renderer/  assets/  audio/  video/
     ├── world/  physics/  debug/  net/
     ├── ps2/
-    │   ├── sys.h sys/{thread,iop,fs,save,input,crash}/   # sys/iop = EE-side module manager
-    │   ├── gfx.h gfx/{gs,dma,vif,vu,vram,hires}/  gfx/vu/programs/*.vusl *.vush
+    │   ├── sys.hpp sys/{thread,iop,fs,save,input,crash}/   # sys/iop = EE-side module manager
+    │   ├── gfx.hpp gfx/{gs,dma,vif,vu,vram,hires}/  gfx/vu/programs/*.vusl *.vush
     │   ├── math/ (VU0 macro-mode specializations)
     │   ├── renderer/ audio/ video/ net/
     │   ├── iop_modules/ember_audio/   # custom IRX sources (C, IOP toolchain)
     │   └── linkfile.ld  boot.cpp      # _ps2sdk_memory_init hook, main entry
     ├── pc/
-    │   ├── sys.h sys/  gfx.h gfx/vk/  renderer/ audio/ video/ net/  shaders/*.glsl
+    │   ├── sys.hpp sys/  gfx.hpp gfx/vk/  renderer/ audio/ video/ net/  shaders/*.glsl
     │   └── macos/ windows/ linux/
     └── tests/{unit/, smoke/, data/}
 ```
@@ -115,7 +115,7 @@ included with `-isystem`, so these warnings do not apply to them:
 -Wlogical-op -Wduplicated-cond -Wduplicated-branches      # GCC-only; omitted on Clang
 ```
 
-### 2.3 Configuration macros (`engine/config.h`)
+### 2.3 Configuration macros (`engine/config.hpp`)
 
 All configuration macros are defined to 0 or 1, never left undefined. Code tests them with
 `#if`, never `#ifdef`. `-Wundef` turns a misspelled macro into a compile error.
@@ -141,7 +141,7 @@ between EE and VU code: EE-side structs `static_assert` against it.
 ember_add_vu_programs(TARGET ember_engine
                       SOURCES engine/ps2/gfx/vu/programs/static.vusl ...)
 # per file:
-#   oxide-vusl --warnings-as-errors --header=<bin>/vu/static.vusl.h -o<bin>/vu/static.vsm static.vusl
+#   oxide-vusl --warnings-as-errors --header=<bin>/vu/static.vusl.hpp -o<bin>/vu/static.vsm static.vusl
 #   dvp-as <bin>/vu/static.vsm -o <bin>/vu/static.o
 ```
 - EE objects have an order-only dependency on the generated headers.
@@ -173,10 +173,10 @@ A game repository includes Ember as a git submodule in a directory named `ember`
 my-game/
 ├── CMakeLists.txt          # add_subdirectory(external/ember)
 ├── external/ember/         # git submodule → the Ember repo
-└── src/...                 # #include "ember/engine/renderer.h"
+└── src/...                 # #include "ember/engine/renderer.hpp"
 ```
 
-- **Includes** always carry the `ember/` prefix (`#include "ember/engine/sys/fs.h"`), so they
+- **Includes** always carry the `ember/` prefix (`#include "ember/engine/sys/fs.hpp"`), so they
   cannot clash with a game's own `engine/` or `sys/` folders. The include root is the
   directory *containing* the checkout: `external/` in a game, the parent directory when Ember is
   built standalone. `CMakeLists.txt` stops with a clear message if the checkout directory is

@@ -11,9 +11,9 @@ Read `.claude/rules/vu-microprograms.md` first. Language reference: `external/ox
    `*.vush`). Sample programs live next to the sample (e.g. `samples/hello-triangle/ps2/`).
 2. **Build.** Add the program with `ember_add_vu_programs(<target> SOURCES ... DEPENDS <shared
    .vush>)`, or `VU_PROGRAMS`/`VU_DEPENDS` in `ember_add_game_executable`. The build runs
-   `oxide-vusl --warnings-as-errors --header=<bin>/vu/<name>.vusl.h -o<bin>/vu/<name>.vsm`, then
+   `oxide-vusl --warnings-as-errors --header=<bin>/vu/<name>.vusl.hpp -o<bin>/vu/<name>.vsm`, then
    `dvp-as`. oxide-vusl is built from `external/oxide-vcl` by cargo on first use.
-3. **Contract.** Include the generated header as `"vu/<name>.vusl.h"` after defining
+3. **Contract.** Include the generated header as `"vu/<name>.vusl.hpp"` after defining
    `VUSL_DECLARE_PROGRAM` (see `samples/hello-triangle/ps2/hello_ps2.cpp`). Use its structs,
    `k...Address` constants and batch limits; `static_assert` EE-side structs against it so a
    layout change fails the build. Its constants are `std::uint32_t` (`unsigned long` on the EE):

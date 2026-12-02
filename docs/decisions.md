@@ -30,6 +30,7 @@ decision that is revised gets a new entry that references the old one.
 | D-22 | Until M1's heap exists, `.bootdata` (embedded IRX modules) sits with the read-only data below `_end`. M1 moves it past `_end`, into the heap arena, as in doom3-bfg-ps2. | Without Ember's heap, newlib's heap starts at `_end` and would overwrite boot data placed after it. |
 | D-23 | The PS2 toolchain file uses `gcc-ar`/`gcc-ranlib`. | Plain `ar` writes no symbol index for `-flto` objects, so LTO links of `libember_engine.a` failed. |
 | D-24 | The IOP toolchain file (`ps2-iop.cmake`) is written with the first IRX in M7, not in M0. | Nothing builds for the IOP before `ember_audio`; an untested toolchain file would rot. |
+| D-25 | C++ headers use the `.hpp` extension. `.h` is kept for headers that C code also includes (the EE↔IOP protocol headers, compiled by the C IOP toolchain) and for third-party/SDK headers; generated C++ headers are `.hpp` too (`<name>.vusl.hpp`). | Tells C++-only headers apart from C-compatible ones at a glance, which matters once IOP modules (C) share headers with the EE. |
 
 ## Risks
 

@@ -16,7 +16,7 @@ live in that repo (`docs/VUSL.md`, `docs/VUSL_COMPILER.md`).
 ## Build pipeline and the generated header
 
 - Programs: `engine/ps2/gfx/vu/programs/*.vusl` and shared `*.vush`. CMake
-  (`ember_add_vu_programs`) runs `oxide-vusl --warnings-as-errors --header=<bin>/vu/<name>.vusl.h
+  (`ember_add_vu_programs`) runs `oxide-vusl --warnings-as-errors --header=<bin>/vu/<name>.vusl.hpp
   -o<name>.vsm` then `dvp-as` to an object. The code lands in `.vutext`; `.vudata` is empty.
 - **The generated header is the EE/VU contract.** Take VU data-memory addresses, double-buffer
   BASE/OFFSET, batch-state offsets, window addresses and library entry addresses from it, and make

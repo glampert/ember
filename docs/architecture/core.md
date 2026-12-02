@@ -4,7 +4,7 @@ The core library sits at the top level of `engine/` and is shared by every platf
 in `namespace ember`, with a few sub-namespaces: `log`, `mem`, `math`, `json`, `profile` and
 `test`. See [overview.md](overview.md) for the layering.
 
-## 1. Types and attributes (`engine/types.h`)
+## 1. Types and attributes (`engine/types.hpp`)
 
 ```cpp
 namespace ember {
@@ -49,7 +49,7 @@ Code-generation rules from the earlier PS2 ports:
   which compiles to `plzcw`.
 - Count memory operations, not instructions, when optimizing EE code.
 
-## 2. Assert, log and fatal error (`engine/assert.h`, `engine/log.h`)
+## 2. Assert, log and fatal error (`engine/assert.hpp`, `engine/log.hpp`)
 
 ```cpp
 namespace ember::log {
@@ -275,7 +275,7 @@ f32 tan(f32 x);  f32 atan(f32 x);  f32 atan2(f32 y, f32 x);  f32 asin(f32 x);  f
 f32 exp(f32 x);  f32 log(f32 x);  f32 pow(f32 x, f32 y);
 } // namespace math
 
-Mat4 operator*(const Mat4& a, const Mat4& b);    // PS2: VU0 macro mode (engine/ps2/math/vu0.h)
+Mat4 operator*(const Mat4& a, const Mat4& b);    // PS2: VU0 macro mode (engine/ps2/math/vu0.hpp)
 Vec4 transform(const Vec4& v, const Mat4& m);
 Mat4 perspective(f32 fov_y, f32 aspect, f32 near_z, f32 far_z);   // PS2 variant scales NDC for the guard band
 bool frustum_cull(const Frustum& frustum, const Aabb& box);       // PS2: VU0, 8 corners + mask AND

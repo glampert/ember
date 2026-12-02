@@ -6,9 +6,9 @@
 // License: MIT OR Apache-2.0
 // ================================================================================================
 
-#include "hello.h"
+#include "hello.hpp"
 
-#include "ember/engine/log.h"
+#include "ember/engine/log.hpp"
 
 #include <GLFW/glfw3.h>
 

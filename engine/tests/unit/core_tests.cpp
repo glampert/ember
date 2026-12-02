@@ -4,11 +4,11 @@
 // License: MIT OR Apache-2.0
 // ================================================================================================
 
-#include "ember/engine/assert.h"
-#include "ember/engine/config.h"
-#include "ember/engine/log.h"
-#include "ember/engine/test/test.h"
-#include "ember/engine/types.h"
+#include "ember/engine/assert.hpp"
+#include "ember/engine/config.hpp"
+#include "ember/engine/log.hpp"
+#include "ember/engine/test/test.hpp"
+#include "ember/engine/types.hpp"
 
 #include <cstring>
 
