@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: tools/crates/ember-lint/src/lexer.rs
-// Brief: C++ scanner that blanks out comments and literals for the lint rules.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: lexer.rs
+// Brief: C++ scanner that blanks out comments and literals for the lint rules.
 // ================================================================================================
 
 //! A tiny C++ scanner: blanks out comments and string/char literals (keeping line structure),

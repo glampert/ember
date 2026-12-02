@@ -1,8 +1,9 @@
 // ================================================================================================
-// File: engine/tests/unit/test_framework_tests.cpp
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: test_framework_tests.cpp
 // Brief: Tests for the test framework itself: checks are counted and failures recorded without
 //        stopping the test, using a private Context so the outer test still passes.
-// License: MIT OR Apache-2.0
 // ================================================================================================
 
 #include "ember/engine/test/test.hpp"

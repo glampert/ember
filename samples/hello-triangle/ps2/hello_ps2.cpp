@@ -1,10 +1,11 @@
 // ================================================================================================
-// File: samples/hello-triangle/ps2/hello_ps2.cpp
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: hello_ps2.cpp
 // Brief: PS2 half of hello-triangle. Exercises the M0 build pipeline end to end:
 //          - the VUSL program (hello_triangle.vusl -> oxide-vusl -> dvp-as) runs on VU1;
 //          - the generated header (vu/hello_triangle.vusl.hpp) is the EE<->VU layout contract;
 //          - an IOP module embedded with ember_embed_irx() is started from EE memory.
-// License: MIT OR Apache-2.0
 //
 // The GS setup uses ps2sdk's libgraph/libdraw/packet2 directly; Ember's own gfx layer
 // (gs::Device, dma::DisplayList) replaces it in milestone M3.

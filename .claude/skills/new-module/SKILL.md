@@ -9,8 +9,9 @@ description: Add a new engine module or source file following Ember's layout, na
    namespace and folder come from there (`ember::sys::fs` → shared code in `engine/sys/fs/`, PS2
    in `engine/ps2/sys/fs/`, PC in `engine/pc/sys/fs/`). Don't invent a namespace the docs don't
    have; if one is needed, update the docs in the same change.
-2. **File header**: the banner used across the engine (`// ===` / `// File: engine/...` /
-   `// Brief: ...` / `// License: MIT OR Apache-2.0` / `// ===`), then `#pragma once` for headers.
+2. **File header**: the banner used across the engine (`// ===` / `// Ember Engine: A PlayStation 2 Game Engine` /
+   `// License: MIT OR Apache-2.0` / `// File: file.hpp|.cpp` / `// Brief: ...` / `// ===`),
+   then `#pragma once` for headers.
    Ported third-party code keeps its own license line and notice.
 3. **Includes**: `#include "ember/engine/..."` only; never include `engine/ps2/...` or
    `engine/pc/...` from shared code. Go through a dispatch header (`engine/<module>.hpp` with

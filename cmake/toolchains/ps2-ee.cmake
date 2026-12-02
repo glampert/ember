@@ -1,7 +1,8 @@
 # ================================================================================================
-# File: cmake/toolchains/ps2-ee.cmake
-# Brief: CMake toolchain for the PS2 Emotion Engine (mips64r5900el-ps2-elf, ps2dev GCC).
+# Ember Engine: A PlayStation 2 Game Engine
 # License: MIT OR Apache-2.0
+# File: toolchains/ps2-ee.cmake
+# Brief: CMake toolchain for the PS2 Emotion Engine (mips64r5900el-ps2-elf, ps2dev GCC).
 #
 # Usage: cmake --preset ps2-debug        (the ps2-* presets set this file)
 #        -DCMAKE_TOOLCHAIN_FILE=external/ember/cmake/toolchains/ps2-ee.cmake   (a game using Ember)

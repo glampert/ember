@@ -1,10 +1,9 @@
 // ================================================================================================
-// File: tools/crates/ember-run/src/native.rs
-// Brief: Native (PC) runs of samples and unit tests.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: native.rs
+// Brief: Native (PC) runs of samples and unit tests.
 // ================================================================================================
-
-//! Native (PC) runs.
 
 use crate::markers;
 use anyhow::{Context, Result};

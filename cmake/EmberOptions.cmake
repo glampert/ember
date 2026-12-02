@@ -1,8 +1,9 @@
 # ================================================================================================
-# File: cmake/EmberOptions.cmake
+# Ember Engine: A PlayStation 2 Game Engine
+# License: MIT OR Apache-2.0
+# File: EmberOptions.cmake
 # Brief: Platform and build-configuration selection, and the ember::build_settings interface
 #        target that carries Ember's language flags and EMBER_* defines to every consumer.
-# License: MIT OR Apache-2.0
 #
 # Every EMBER_* define is always 0 or 1 (code tests them with #if; -Wundef catches typos).
 # Build configurations: CMAKE_BUILD_TYPE = Debug | Profile | Release, plus EMBER_LTO.

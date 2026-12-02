@@ -1,7 +1,8 @@
 # ================================================================================================
-# File: samples/hello-triangle/CMakeLists.txt
-# Brief: hello-triangle, the M0 bring-up sample.
+# Ember Engine: A PlayStation 2 Game Engine
 # License: MIT OR Apache-2.0
+# File: CMakeLists.txt
+# Brief: hello-triangle, the M0 bring-up sample.
 #
 #   PS2: clears the screen, draws a triangle through a VUSL program on VU1, starts an embedded IRX.
 #   PC:  opens a window (GPU output arrives with the Vulkan backend in milestone M3).

@@ -1,10 +1,11 @@
 // ================================================================================================
-// File: engine/ps2/sys/irx.hpp
-// Brief: Access to IOP modules embedded with ember_embed_irx() (cmake/EmberIrx.cmake).
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: irix.hpp
+// Brief: Access to IOP modules embedded with ember_embed_irx() (cmake/EmberIrx.cmake).
 //
-//   EMBER_DECLARE_IRX(libsd);                       // at namespace scope, once per module
-//   const auto image = EMBER_IRX_IMAGE(libsd);      // { data, size }
+//   EMBER_DECLARE_IRX(libsd);                  // at namespace scope, once per module
+//   const auto image = EMBER_IRX_IMAGE(libsd); // { data, size }
 //
 // The module manager that starts them (ember::sys::iop::ModuleManager) arrives in milestone M2.
 // ================================================================================================

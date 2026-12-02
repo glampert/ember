@@ -1,10 +1,9 @@
 // ================================================================================================
-// File: tools/crates/ember-run/src/markers.rs
-// Brief: Parses the engine's output contract: test markers, summary, fatal errors.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: markers.rs
+// Brief: Parses the engine's output contract: test markers, summary, fatal errors.
 // ================================================================================================
-
-//! Parsing of the engine's output contract (engine/test/test.hpp, engine/log.cpp).
 
 /// The runner's final line: `EMBER_TESTS_DONE passed=<n> failed=<n>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

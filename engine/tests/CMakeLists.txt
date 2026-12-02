@@ -1,7 +1,8 @@
 # ================================================================================================
-# File: engine/tests/CMakeLists.txt
-# Brief: Engine unit tests: one runner per platform.
+# Ember Engine: A PlayStation 2 Game Engine
 # License: MIT OR Apache-2.0
+# File: CMakeLists.txt
+# Brief: Engine unit tests: one runner per platform.
 #
 #   PC:  ctest --preset pc-debug   (or run build/<preset>/bin/ember-unit-tests [filter])
 #   PS2: ember-run test build/ps2-debug/bin/ember-unit-tests.elf   (PCSX2)

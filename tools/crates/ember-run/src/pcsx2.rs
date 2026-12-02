@@ -1,11 +1,11 @@
 // ================================================================================================
-// File: tools/crates/ember-run/src/pcsx2.rs
-// Brief: PCSX2 runs: launch, log tailing, verdict and a clean stop.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: pcsx2.rs
+// Brief: PCSX2 runs: launch, log tailing, verdict and a clean stop.
 // ================================================================================================
 
 //! PCSX2 runs.
-//!
 //! Rules (.claude/rules/testing.md): never modify the user's emulator settings (they are only
 //! read, to check HostFs and console logging are on); never touch a PCSX2 session this tool did
 //! not start; stop our own session with SIGINT; one emulator run at a time.

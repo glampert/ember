@@ -1,9 +1,10 @@
 // ================================================================================================
-// File: engine/config.hpp
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: config.hpp
 // Brief: Build configuration checks. The EMBER_* macros are defined by CMake
 //        (cmake/EmberOptions.cmake), always to 0 or 1. Test them with #if, never #ifdef:
 //        -Wundef turns a misspelled or missing macro into a compile error.
-// License: MIT OR Apache-2.0
 //
 //   EMBER_PLATFORM_PS2  EMBER_PLATFORM_PC  EMBER_PLATFORM_WINDOWS  EMBER_PLATFORM_MACOS  EMBER_PLATFORM_LINUX
 //   EMBER_BUILD_DEBUG   EMBER_BUILD_PROFILE  EMBER_BUILD_RELEASE   EMBER_BUILD_LTO

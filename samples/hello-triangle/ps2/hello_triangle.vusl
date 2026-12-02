@@ -1,9 +1,10 @@
 // ================================================================================================
-// File: samples/hello-triangle/ps2/hello_triangle.vusl
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: hello_triangle.vusl
 // Brief: The smallest useful VU1 program. The host sends one batch of vertices, each a colour and
 //        a position in [-1, 1]; the program maps them to the GS window, converts them to the GS's
 //        fixed-point formats and sends them to the GS with one XGKICK.
-// License: MIT OR Apache-2.0
 //
 // Derived from oxide-vcl: samples/hello_triangle/hello_triangle.vusl (MIT OR Apache-2.0).
 // ================================================================================================

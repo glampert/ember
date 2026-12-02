@@ -1,7 +1,8 @@
 # ================================================================================================
-# File: engine/CMakeLists.txt
-# Brief: ember::engine, the engine static library. Consumers include headers as "ember/engine/...".
+# Ember Engine: A PlayStation 2 Game Engine
 # License: MIT OR Apache-2.0
+# File: CMakeLists.txt
+# Brief: ember::engine, the engine static library. Consumers include headers as "ember/engine/...".
 # ================================================================================================
 
 add_library(ember_engine STATIC

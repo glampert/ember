@@ -1,7 +1,8 @@
 # ================================================================================================
-# File: cmake/EmberVu.cmake
-# Brief: ember_add_vu_programs(): compiles VUSL programs for VU1 and links them into a target.
+# Ember Engine: A PlayStation 2 Game Engine
 # License: MIT OR Apache-2.0
+# File: EmberVu.cmake
+# Brief: ember_add_vu_programs(): compiles VUSL programs for VU1 and links them into a target.
 #
 #   ember_add_vu_programs(<target> SOURCES a.vusl b.vusl [DEPENDS shared.vush ...])
 #

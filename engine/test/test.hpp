@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: engine/test/test.hpp
-// Brief: Minimal unit-test framework for host and target. No exceptions, no allocation.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: test.hpp
+// Brief: Minimal unit-test framework for host and target. No exceptions, no allocation.
 //
 //   EMBER_TEST(Suite, Name) { EMBER_CHECK(x); EMBER_CHECK_EQ(a, b); EMBER_REQUIRE(ptr != nullptr); }
 //

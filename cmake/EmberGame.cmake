@@ -1,7 +1,8 @@
 # ================================================================================================
-# File: cmake/EmberGame.cmake
-# Brief: ember_add_game_executable(): the one way a game (or an Ember sample) builds an executable.
+# Ember Engine: A PlayStation 2 Game Engine
 # License: MIT OR Apache-2.0
+# File: EmberGame.cmake
+# Brief: ember_add_game_executable(): the one way a game (or an Ember sample) builds an executable.
 #
 #   ember_add_game_executable(<target>
 #       SOURCES      <common sources>

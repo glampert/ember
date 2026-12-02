@@ -1,7 +1,8 @@
 # ================================================================================================
-# File: cmake/EmberTests.cmake
-# Brief: ember_add_test_executable(): a unit-test runner for host and target.
+# Ember Engine: A PlayStation 2 Game Engine
 # License: MIT OR Apache-2.0
+# File: EmberTests.cmake
+# Brief: ember_add_test_executable(): a unit-test runner for host and target.
 #
 #   ember_add_test_executable(<target> SOURCES <test sources>)
 #

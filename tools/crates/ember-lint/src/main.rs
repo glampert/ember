@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: tools/crates/ember-lint/src/main.rs
-// Brief: ember-lint command line: lints Ember's own C++ for banned APIs.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: main.rs
+// Brief: ember-lint command line: lints Ember's own C++ for banned APIs.
 // ================================================================================================
 
 //! ember-lint: checks Ember's own C++ (engine/, samples/) for banned standard headers,

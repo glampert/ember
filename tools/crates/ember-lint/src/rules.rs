@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: tools/crates/ember-lint/src/rules.rs
-// Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: rules.rs
+// Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros.
 // ================================================================================================
 
 //! The lint rules (see .claude/rules/cpp-style.md). Each finding is reported in GCC's

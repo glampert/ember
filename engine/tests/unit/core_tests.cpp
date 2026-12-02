@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: engine/tests/unit/core_tests.cpp
-// Brief: Sanity checks for the build configuration and core types.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: core_tests.cpp
+// Brief: Sanity checks for the build configuration and core types.
 // ================================================================================================
 
 #include "ember/engine/assert.hpp"

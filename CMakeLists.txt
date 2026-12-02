@@ -1,8 +1,9 @@
 # ================================================================================================
+# Ember Engine: A PlayStation 2 Game Engine
+# License: MIT OR Apache-2.0
 # File: CMakeLists.txt
 # Brief: Ember Engine, built standalone or as a git submodule of a game
 #        (docs/architecture/build.md §4).
-# License: MIT OR Apache-2.0
 #
 #   cmake --preset ps2-debug && cmake --build --preset ps2-debug     (see CMakePresets.json)
 #

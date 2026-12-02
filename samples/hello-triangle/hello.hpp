@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: samples/hello-triangle/hello.hpp
-// Brief: The platform half of the hello-triangle sample.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: hello.hpp
+// Brief: The platform half of the hello-triangle sample.
 // ================================================================================================
 #pragma once
 

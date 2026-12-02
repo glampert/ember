@@ -1,9 +1,10 @@
 // ================================================================================================
-// File: engine/test/test_main.cpp
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: test_main.cpp
 // Brief: main() for unit-test executables (see cmake/EmberTests.cmake).
 //        PC: `ember-unit-tests [filter]` runs the tests whose "Suite.Name" contains the filter.
 //        PS2: runs everything; ember-run reads the markers from PCSX2's log.
-// License: MIT OR Apache-2.0
 // ================================================================================================
 
 #include "ember/engine/test/test.hpp"

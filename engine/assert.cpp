@@ -1,10 +1,10 @@
 // ================================================================================================
-// File: engine/assert.cpp
-// Brief: fatal_error() and assertion failure reporting.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
-//
-// The message goes to every log sink, then the program stops. On PC it aborts
-// (debuggers break there, test runs fail). On PS2 the main thread sleeps forever.
+// File: assert.cpp
+// Brief: fatal_error() and assertion failure reporting.
+//        The message goes to every log sink, then the program stops. On PC it aborts
+//        (debuggers break there, test runs fail). On PS2 the main thread sleeps forever.
 // ================================================================================================
 
 #include "ember/engine/assert.hpp"

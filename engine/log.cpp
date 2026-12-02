@@ -1,8 +1,9 @@
 // ================================================================================================
-// File: engine/log.cpp
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: log.cpp
 // Brief: Log formatting and sinks. Lines go to stdout (PCSX2's emulog, a terminal, ps2client)
 //        and to every registered sink.
-// License: MIT OR Apache-2.0
 // ================================================================================================
 
 #include "ember/engine/log.hpp"

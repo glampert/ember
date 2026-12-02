@@ -1,9 +1,10 @@
 # ================================================================================================
-# File: cmake/EmberWarnings.cmake
+# Ember Engine: A PlayStation 2 Game Engine
+# License: MIT OR Apache-2.0
+# File: EmberWarnings.cmake
 # Brief: ember::warnings, the strict warning set for Ember's own code (engine, samples, tests).
 #        Third-party code in external/ and SDK headers never get it: they are separate targets
 #        or included as SYSTEM directories. Games opt in by linking ember::warnings.
-# License: MIT OR Apache-2.0
 # ================================================================================================
 
 include_guard(GLOBAL)

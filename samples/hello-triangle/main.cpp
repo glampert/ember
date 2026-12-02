@@ -1,8 +1,9 @@
 // ================================================================================================
-// File: samples/hello-triangle/main.cpp
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: main.cpp
 // Brief: Ember's first sample: logs, then hands over to the platform code.
 //        PC:  hello-triangle [--frames N]   (N = 0 runs until the window closes)
-// License: MIT OR Apache-2.0
 // ================================================================================================
 
 #include "hello.hpp"

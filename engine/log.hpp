@@ -1,8 +1,9 @@
 // ================================================================================================
-// File: engine/log.hpp
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: log.hpp
 // Brief: Logging with C-style format strings, checked by the compiler. When EMBER_ENABLE_LOG is 0
 //        the functions are empty inline functions: arguments must be free of side effects.
-// License: MIT OR Apache-2.0
 // ================================================================================================
 #pragma once
 

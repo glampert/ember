@@ -1,8 +1,9 @@
 # ================================================================================================
-# File: samples/CMakeLists.txt
+# Ember Engine: A PlayStation 2 Game Engine
+# License: MIT OR Apache-2.0
+# File: CMakeLists.txt
 # Brief: Samples: games built on Ember through its public CMake API (ember_add_game_executable),
 #        the same way a game using Ember as a git submodule would.
-# License: MIT OR Apache-2.0
 # ================================================================================================
 
 add_subdirectory(hello-triangle)

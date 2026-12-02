@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: engine/test/test.cpp
-// Brief: Test registry, checks and runner.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: test.cpp
+// Brief: Test registry, checks and runner.
 // ================================================================================================
 
 #include "ember/engine/test/test.hpp"

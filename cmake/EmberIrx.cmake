@@ -1,7 +1,8 @@
 # ================================================================================================
-# File: cmake/EmberIrx.cmake
-# Brief: ember_embed_irx(): embeds IOP modules (.irx) into a PS2 executable's .bootdata section.
+# Ember Engine: A PlayStation 2 Game Engine
 # License: MIT OR Apache-2.0
+# File: EmberIrx.cmake
+# Brief: ember_embed_irx(): embeds IOP modules (.irx) into a PS2 executable's .bootdata section.
 #
 #   ember_embed_irx(<target> MODULES libsd iomanX ... [SEARCH_DIRS <dir> ...])
 #

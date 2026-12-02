@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: engine/types.hpp
-// Brief: Ember's sized types and function attributes.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: types.hpp
+// Brief: Ember's sized types and function attributes.
 //
 // The integer types are the fundamental types ps2sdk's tamtypes.h uses, on every platform:
 // u32 is `unsigned int` and u64 is `unsigned long long`. (On the EE, std::uint32_t is

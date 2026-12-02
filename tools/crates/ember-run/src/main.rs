@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: tools/crates/ember-run/src/main.rs
-// Brief: ember-run command line: runs Ember executables and unit tests.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: main.rs
+// Brief: ember-run command line: runs Ember executables and unit tests.
 // ================================================================================================
 
 //! ember-run: runs Ember executables and unit tests, natively or in PCSX2.

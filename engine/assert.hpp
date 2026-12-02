@@ -1,7 +1,8 @@
 // ================================================================================================
-// File: engine/assert.hpp
-// Brief: Assertions and fatal errors.
+// Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
+// File: assert.hpp
+// Brief: Assertions and fatal errors.
 //
 //   EMBER_ASSERT / EMBER_ASSERT_MSG   per-frame checks; Debug only (off in Profile and Release).
 //   EMBER_VERIFY / EMBER_VERIFY_MSG   load/init-time validation; checked in every build.

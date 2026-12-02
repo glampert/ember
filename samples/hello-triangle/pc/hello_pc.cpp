@@ -1,9 +1,10 @@
 // ================================================================================================
-// File: samples/hello-triangle/pc/hello_pc.cpp
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: hello_pc.cpp
 // Brief: PC half of hello-triangle: a glfw window that runs until closed (or Esc, or --frames N).
 //        It creates no graphics context: the Vulkan backend arrives in milestone M3, so the
 //        window shows only the system's default background for now.
-// License: MIT OR Apache-2.0
 // ================================================================================================
 
 #include "hello.hpp"
