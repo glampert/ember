@@ -3,14 +3,15 @@
 </h1>
 
 A hobby PlayStation 2 game engine in modern C++ and Rust.
-The engine runtime is written in C++ while its tooling is Rust.
 
 Ember Engine (EE) is a reference to the PS2's Emotion Engine. It targets the PS2
 hardware: 32 MB of RAM, 4 MB of VRAM, VU1 microprograms, IOP modules, 60fps NTSC /
-50fps PAL. A PC build (with Vulkan, glfw, miniaudio) serves as the development host
-and test platform.
+50fps PAL and hi-res rendering. A PC build (with Vulkan, glfw, miniaudio) serves
+as the development host and test platform.
 
-**Status:** milestone M0 (foundations). See [docs/roadmap.md](docs/roadmap.md).
+Ember Engine's runtime is written in modern C++ while its tooling is in Rust.
+
+**Status:** See [docs/roadmap.md](docs/roadmap.md).
 
 ## Quick start
 
