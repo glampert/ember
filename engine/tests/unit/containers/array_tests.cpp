@@ -100,11 +100,11 @@ EMBER_TEST(Array, InitPushPop)
 
 EMBER_TEST(Array, ConstructorInitializes)
 {
-    Array<u16> array(10, mem::Tag::Tests);
+    Array<u16> array{ 10, mem::Tag::Tests };
     EMBER_CHECK(array.is_initialized());
     EMBER_CHECK_EQ(array.capacity(), 10u);
 
-    Array<Qword> qwords(3, mem::Tag::Tests);
+    Array<Qword> qwords{ 3, mem::Tag::Tests };
     EMBER_CHECK_EQ(reinterpret_cast<usize>(qwords.data()) % 16, 0u); // aligned for T
 }
 
@@ -118,7 +118,7 @@ EMBER_TEST(Array, InitTooLargeFailsCleanly)
 
 EMBER_TEST(Array, EraseInsertResize)
 {
-    Array<s32> array(8, mem::Tag::Tests);
+    Array<s32> array{ 8, mem::Tag::Tests };
 
     for (s32 i = 0; i < 6; ++i)
     {
@@ -160,7 +160,7 @@ EMBER_TEST(Array, EraseInsertResize)
 
 EMBER_TEST(Array, AppendAndSpan)
 {
-    Array<u32> array(4, mem::Tag::Tests);
+    Array<u32> array{ 4, mem::Tag::Tests };
     array.push_back(10);
 
     const u32 values[] = { 1, 2, 3, 4, 5 };
@@ -185,17 +185,17 @@ EMBER_TEST(Array, AppendAndSpan)
 
 EMBER_TEST(Array, MoveTransfersStorage)
 {
-    Array<u32> array(4, mem::Tag::Tests);
+    Array<u32> array{ 4, mem::Tag::Tests };
     array.push_back(7);
     const u32* const storage = array.data();
 
-    Array<u32> moved(std::move(array));
+    Array<u32> moved{ std::move(array) };
     EMBER_CHECK(!array.is_initialized());
     EMBER_CHECK_EQ(array.size(), 0u);
     EMBER_CHECK(moved.data() == storage);
     EMBER_CHECK_EQ(moved[0], 7u);
 
-    Array<u32> assigned(2, mem::Tag::Tests); // Its own storage is freed by the assignment.
+    Array<u32> assigned{ 2, mem::Tag::Tests }; // Its own storage is freed by the assignment.
     assigned = std::move(moved);
     EMBER_CHECK(assigned.data() == storage);
     EMBER_CHECK_EQ(assigned.capacity(), 4u);
@@ -207,7 +207,7 @@ EMBER_TEST(Array, NonTrivialElements)
     Tracked::reset_stats();
 
     {
-        Array<Tracked> array(8, mem::Tag::Tests);
+        Array<Tracked> array{ 8, mem::Tag::Tests };
 
         for (s32 i = 0; i < 6; ++i)
         {
@@ -216,7 +216,7 @@ EMBER_TEST(Array, NonTrivialElements)
 
         array.erase(2);
         array.erase_swap(0);
-        array.insert(1, Tracked(42));
+        array.insert(1, Tracked{ 42 });
         array.insert(0, array[3]);
         array.pop_back();
         const s32 after_edits[] = { 3, 5, 42, 1, 3 };
@@ -229,9 +229,9 @@ EMBER_TEST(Array, NonTrivialElements)
         array.resize(2);
         EMBER_CHECK_EQ(Tracked::stats().live, 2);
 
-        EMBER_CHECK(array.find(Tracked(5)) == &array[1]);
+        EMBER_CHECK(array.find(Tracked{ 5 }) == &array[1]);
 
-        Array<Tracked> moved(std::move(array)); // Elements stay put: only the storage changes hands.
+        Array<Tracked> moved{ std::move(array) }; // Elements stay put: only the storage changes hands.
         EMBER_CHECK_EQ(Tracked::stats().live, 2);
         EMBER_CHECK_EQ(moved[1].value(), 5);
     } // The destructor destroys what is left.
@@ -278,15 +278,15 @@ EMBER_TEST(FixedArray, CopyAndMove)
             array.emplace_back(i);
         }
 
-        FixedArray<Tracked, 8> copy(array);
+        FixedArray<Tracked, 8> copy{ array };
         const s32 expected[] = { 1, 2, 3 };
         EMBER_CHECK(tracked_are(copy, expected));
         EMBER_CHECK_EQ(Tracked::stats().live, 6); // Only the live elements were copied.
 
-        copy[0] = Tracked(100);
+        copy[0] = Tracked{ 100 };
         EMBER_CHECK_EQ(array[0].value(), 1); // Independent.
 
-        FixedArray<Tracked, 8> moved(std::move(copy));
+        FixedArray<Tracked, 8> moved{ std::move(copy) };
         EMBER_CHECK(copy.empty());
         EMBER_CHECK_EQ(moved[0].value(), 100);
         EMBER_CHECK_EQ(Tracked::stats().live, 6);

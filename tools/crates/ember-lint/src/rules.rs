@@ -2,7 +2,8 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: rules.rs
-// Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros, raw allocation.
+// Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros, raw allocation,
+//        parenthesized constructor initializers.
 // ================================================================================================
 
 //! The lint rules (see .claude/rules/cpp-style.md). Each finding is reported in GCC's
@@ -79,6 +80,7 @@ pub struct FileContext<'a> {
 pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
     let stripped = lexer::strip(source);
     let mut findings = Vec::new();
+    let mut initializer_lists = InitializerLists::default();
     for (index, line) in stripped.code.lines().enumerate() {
         let comment = stripped
             .line_comments
@@ -100,6 +102,7 @@ pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
         }
         check_config_macros(line, &mut report);
         check_double(line, &mut report);
+        initializer_lists.check(line, &mut report);
         // `#include <new>` names a header, not an allocation; a `#define` is still checked.
         let is_include = line
             .trim_start()
@@ -188,6 +191,94 @@ fn check_config_macros(line: &str, report: &mut impl FnMut(usize, &'static str, 
             search = at + "defined".len();
         }
     }
+}
+
+/// Constructor initializer lists use braces, which reject narrowing conversions. clang-format
+/// (`BreakConstructorInitializers: BeforeComma`) puts one initializer on each line:
+///
+/// ```text
+/// Foo(u32 size)
+///     : m_size{ size }
+///     , m_data{ nullptr }
+/// ```
+///
+/// A `:` line opens a list when the previous code line ends a signature with `)` or `noexcept`
+/// and has no `?` (a ternary's `:` branch is not a list); `,` lines continue it.
+#[derive(Default)]
+struct InitializerLists {
+    in_list: bool,
+    /// The previous non-blank code line, trimmed.
+    previous: String,
+}
+
+impl InitializerLists {
+    fn check(&mut self, line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let offset = line.len() - line.trim_start().len();
+        let opens = trimmed.strip_prefix(": ").filter(|_| {
+            !self.previous.contains('?')
+                && (self.previous.ends_with(')') || self.previous.ends_with("noexcept"))
+        });
+        let continues = trimmed.strip_prefix(", ").filter(|_| self.in_list);
+        self.in_list = false;
+        if let Some(rest) = opens.or(continues) {
+            let name = initializer_name(rest);
+            if !name.is_empty() {
+                match rest.as_bytes().get(name.len()) {
+                    Some(b'(') => {
+                        report(
+                            offset + 2,
+                            "paren-init",
+                            format!("initialize `{name}` with braces, not parentheses"),
+                        );
+                        self.in_list = true;
+                    }
+                    Some(b'{') => self.in_list = true,
+                    _ => {}
+                }
+            }
+        }
+        self.previous = trimmed.to_string();
+    }
+}
+
+/// The member or base name at the start of `text`: `m_size`, `Base`, `detail::Base<T, 4>`.
+/// Empty when `text` does not start with one.
+fn initializer_name(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    if bytes
+        .first()
+        .is_none_or(|&c| !(c.is_ascii_alphabetic() || c == b'_' || c == b':'))
+    {
+        return "";
+    }
+    let mut end = 0;
+    while end < bytes.len()
+        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b':')
+    {
+        end += 1;
+    }
+    if bytes.get(end) != Some(&b'<') {
+        return &text[..end];
+    }
+    let mut depth = 0;
+    for (i, &c) in bytes.iter().enumerate().skip(end) {
+        match c {
+            b'<' => depth += 1,
+            b'>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &text[..=i];
+                }
+            }
+            b'(' | b')' | b'{' | b'}' | b';' => return "",
+            _ => {}
+        }
+    }
+    ""
 }
 
 /// `double` is software-emulated on the EE: no `double` keyword, no unsuffixed float literals.
@@ -446,6 +537,39 @@ mod tests {
         // The heap itself may.
         assert!(lint("engine/ps2/mem/heap.cpp", "void* p = malloc(8);\n").is_empty());
         assert!(lint("engine/mem/heap.cpp", "delete p;\n").is_empty());
+    }
+
+    #[test]
+    fn initializer_lists_use_braces() {
+        let lint_cpp = |source: &str| lint("engine/a.hpp", source);
+        assert_eq!(
+            lint_cpp(
+                "Foo(u32 size)\n    : m_size(size)\n    , m_data{ nullptr }\n    , m_count(0)\n{\n}\n"
+            ),
+            ["paren-init", "paren-init"]
+        );
+        assert_eq!(
+            lint_cpp("Foo()\n    : detail::Base<T, 4>()\n{\n}\n"),
+            ["paren-init"]
+        );
+        assert_eq!(
+            lint_cpp("Foo(Foo&& other) noexcept\n    : m_x(other.m_x)\n{\n}\n"),
+            ["paren-init"]
+        );
+        assert_eq!(
+            lint_cpp("Foo()\n    : Foo{ 0 }\n    , m_y(1)\n{\n}\n"),
+            ["paren-init"]
+        );
+
+        assert!(lint_cpp("Foo(u32 size)\n    : m_size{ size }\n    , Base{}\n{\n}\n").is_empty());
+        assert!(lint_cpp("return ready\n    ? first(a)\n    : second(b);\n").is_empty());
+        assert!(lint_cpp("return ready ? first(a)\n    : second(b);\n").is_empty());
+        assert!(lint_cpp("class A final\n    : public B\n{\n};\n").is_empty());
+        assert!(lint_cpp("call(first(a)\n    , second(b));\n").is_empty());
+        assert!(
+            lint_cpp("Foo(T value)\n    : m_value(value) // ember-lint: allow(paren-init)\n{\n}\n")
+                .is_empty()
+        );
     }
 
     #[test]

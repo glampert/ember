@@ -39,7 +39,7 @@ struct Counted
     static inline u32 s_destroyed = 0;
 
     explicit Counted(u32 init)
-        : value(init)
+        : value{ init }
     {
         ++s_constructed;
     }
@@ -57,7 +57,7 @@ class Random final
 {
 public:
     explicit Random(u32 seed)
-        : m_state(seed)
+        : m_state{ seed }
     {
     }
 
@@ -228,7 +228,7 @@ EMBER_TEST(Heap, StressReturnsToBaseline)
     const mem::Alignment alignments[] = { mem::Alignment::Align8, mem::Alignment::Align8, mem::Alignment::Align16,
                                           mem::Alignment::Align64, mem::Alignment::Align128 };
     const mem::Tag tags[] = { mem::Tag::Tests, mem::Tag::Core, mem::Tag::Containers, mem::Tag::Assets };
-    Random random(0xC0FFEEu);
+    Random random{ 0xC0FFEEu };
     u32 corrupt = 0;
 
     for (u32 op = 0; op < kOperations; ++op)

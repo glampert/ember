@@ -37,6 +37,13 @@ paths:
   exactly as on disk.
 - Classes that are never derived from or that end an inheritance chain are always marked `final`.
 - Consider deleting the copy ctor and assignment operator of classes that are not trivially copyable.
+- Construct with braces, not parentheses: constructor initializer lists (`: m_size{ size }`,
+  `: Base{}`), declarations (`Array<u32> items{ 16, mem::Tag::Core };`) and temporaries
+  (`Tracked{ 5 }`, `std::string_view{ text, length }`). Braces reject the narrowing conversions
+  that parentheses accept silently. Generic code that constructs a template parameter's type keeps
+  parentheses, as the standard library does (`::new (slot) T(std::forward<Args>(args)...)`,
+  `T copy(value)`): braces would pick a `std::initializer_list` constructor over the one meant and
+  reject conversions the caller's types allow. ember-lint checks initializer lists (`paren-init`).
 
 ## Naming
 

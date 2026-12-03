@@ -74,7 +74,7 @@ class IntrusiveList final
         using Reference = std::conditional_t<Const, const T&, T&>;
 
         explicit Iterator(NodePointer node)
-            : m_node(node)
+            : m_node{ node }
         {
         }
 
@@ -245,10 +245,10 @@ public:
         return count == m_size;
     }
 
-    Iterator<false> begin() { return Iterator<false>(m_head.m_next); }
-    Iterator<false> end() { return Iterator<false>(&m_head); }
-    Iterator<true> begin() const { return Iterator<true>(m_head.m_next); }
-    Iterator<true> end() const { return Iterator<true>(&m_head); }
+    Iterator<false> begin() { return Iterator<false>{ m_head.m_next }; }
+    Iterator<false> end() { return Iterator<false>{ &m_head }; }
+    Iterator<true> begin() const { return Iterator<true>{ m_head.m_next }; }
+    Iterator<true> end() const { return Iterator<true>{ &m_head }; }
 
 private:
     static Node* node_of(T& item) { return &(item.*Member); }

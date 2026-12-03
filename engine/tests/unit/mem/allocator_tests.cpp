@@ -98,7 +98,7 @@ class Random final
 {
 public:
     explicit Random(u32 seed)
-        : m_state(seed)
+        : m_state{ seed }
     {
     }
 
@@ -359,7 +359,7 @@ EMBER_TEST(Allocator, PagesReturnToTheGap)
 
 EMBER_TEST(Allocator, ExhaustionAndRecovery)
 {
-    TestHeap heap(1024u * 1024u);
+    TestHeap heap{ 1024u * 1024u };
     EMBER_REQUIRE(heap.ok());
 
     constexpr u32 kCapacity = 20000;
@@ -497,7 +497,7 @@ EMBER_TEST(Allocator, RandomAgainstModel)
     std::memset(static_cast<void*>(live), 0, sizeof(Live) * kSlots);
 
     const usize alignments[] = { 4, 8, 16, 16, 64, 128 };
-    Random random(0x1234567u);
+    Random random{ 0x1234567u };
     u32 next_id = 1;
     u32 failures = 0;
 

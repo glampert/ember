@@ -78,7 +78,7 @@ EMBER_TEST(Pool, HandleLayout)
 
 EMBER_TEST(Pool, GenerationWrapsAndSkipsZero)
 {
-    Pool<u32> pool(1, mem::Tag::Tests);
+    Pool<u32> pool{ 1, mem::Tag::Tests };
     Handle<u32> handle = pool.create(0u);
     const Handle<u32> first = handle;
     bool ok = true;
@@ -97,7 +97,7 @@ EMBER_TEST(Pool, GenerationWrapsAndSkipsZero)
     EMBER_CHECK(ok);
 
     // 4095 reuses bring a handle's generation round again: the documented limit.
-    Pool<u32> wrap(1, mem::Tag::Tests);
+    Pool<u32> wrap{ 1, mem::Tag::Tests };
     const Handle<u32> original = wrap.create(1u);
     Handle<u32> current = original;
 
@@ -113,7 +113,7 @@ EMBER_TEST(Pool, GenerationWrapsAndSkipsZero)
 
 EMBER_TEST(Pool, IterationSkipsDeadSlots)
 {
-    Pool<u32> pool(8, mem::Tag::Tests);
+    Pool<u32> pool{ 8, mem::Tag::Tests };
     Handle<u32> handles[6];
 
     for (u32 i = 0; i < 6; ++i)
@@ -156,18 +156,18 @@ EMBER_TEST(Pool, NonTrivialObjects)
     Tracked::reset_stats();
 
     {
-        Pool<Tracked> pool(4, mem::Tag::Tests);
+        Pool<Tracked> pool{ 4, mem::Tag::Tests };
         const Handle<Tracked> a = pool.create(1);
         const Handle<Tracked> b = pool.create(2);
         pool.create(3);
 
         pool.destroy(a);
         EMBER_CHECK_EQ(Tracked::stats().live, 2);
-        EMBER_CHECK(resolves_to(pool, b, Tracked(2)));
+        EMBER_CHECK(resolves_to(pool, b, Tracked{ 2 }));
 
-        Pool<Tracked> moved(std::move(pool));
+        Pool<Tracked> moved{ std::move(pool) };
         EMBER_CHECK(!pool.is_initialized());
-        EMBER_CHECK(resolves_to(moved, b, Tracked(2)));
+        EMBER_CHECK(resolves_to(moved, b, Tracked{ 2 }));
         // Two live objects are left for shutdown in the destructor.
     }
 
@@ -176,8 +176,8 @@ EMBER_TEST(Pool, NonTrivialObjects)
 
 EMBER_TEST(Pool, HandlesAsHashMapKeys)
 {
-    Pool<u32> pool(4, mem::Tag::Tests);
-    HashMap<Handle<u32>, u32> names(4, mem::Tag::Tests);
+    Pool<u32> pool{ 4, mem::Tag::Tests };
+    HashMap<Handle<u32>, u32> names{ 4, mem::Tag::Tests };
 
     const Handle<u32> a = pool.create(1u);
     const Handle<u32> b = pool.create(2u);

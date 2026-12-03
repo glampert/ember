@@ -68,7 +68,7 @@ using UniquePtr = std::unique_ptr<T, Deleter<T>>;
 template<typename T, typename... Args>
 UniquePtr<T> make_unique(Tag tag, Args&&... args)
 {
-    return UniquePtr<T>(create<T>(tag, std::forward<Args>(args)...));
+    return UniquePtr<T>{ create<T>(tag, std::forward<Args>(args)...) };
 }
 
 // The first call of every main (game::run, the test runner). Opens the heap to tagged allocation,

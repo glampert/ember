@@ -41,8 +41,8 @@ class SinkScope final
 {
 public:
     explicit SinkScope(log::Sink* sink)
-        : m_sink(sink)
-        , m_min_level(log::min_level())
+        : m_sink{ sink }
+        , m_min_level{ log::min_level() }
     {
         for (u32 i = 0; i < log::kChannelCount; ++i)
         {

@@ -47,7 +47,7 @@ EMBER_TEST(RingBuffer, Fifo)
 EMBER_TEST(RingBuffer, WrapsAgainstModel)
 {
     RingBuffer<u32, 16> ring;
-    Random random(0x51A7u);
+    Random random{ 0x51A7u };
     u32 next_push = 0; // The ring holds next_pop .. next_push - 1.
     u32 next_pop = 0;
     bool ok = true;
@@ -116,7 +116,7 @@ EMBER_TEST(RingBuffer, NonTrivialElements)
 
         for (s32 i = 0; i < 6; ++i)
         {
-            ring.push_overwrite(Tracked(i)); // Wraps and drops 0 and 1.
+            ring.push_overwrite(Tracked{ i }); // Wraps and drops 0 and 1.
         }
 
         EMBER_CHECK_EQ(ring.front().value(), 2);
@@ -126,11 +126,11 @@ EMBER_TEST(RingBuffer, NonTrivialElements)
         EMBER_CHECK_EQ(ring.back().value(), 2);
         EMBER_CHECK_EQ(ring.front().value(), 3);
 
-        RingBuffer<Tracked, 4> copy(ring); // Copies in order from the oldest.
+        RingBuffer<Tracked, 4> copy{ ring }; // Copies in order from the oldest.
         EMBER_CHECK_EQ(copy[0].value(), 3);
         EMBER_CHECK_EQ(copy[3].value(), 2);
 
-        RingBuffer<Tracked, 4> moved(std::move(copy));
+        RingBuffer<Tracked, 4> moved{ std::move(copy) };
         EMBER_CHECK(copy.empty());
         EMBER_CHECK_EQ(moved[1].value(), 4);
 
@@ -139,7 +139,7 @@ EMBER_TEST(RingBuffer, NonTrivialElements)
         EMBER_CHECK_EQ(ring.size(), 4u);
         EMBER_CHECK_EQ(Tracked::stats().live, 8);
 
-        EMBER_CHECK(ring.try_push_back(Tracked(9)) == false);
+        EMBER_CHECK(ring.try_push_back(Tracked{ 9 }) == false);
     }
 
     EMBER_CHECK_TRACKED_CLEAN();

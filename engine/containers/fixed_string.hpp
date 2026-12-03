@@ -55,8 +55,8 @@ public:
     }
 
     FixedString(const FixedString& other)
-        : m_length(other.m_length)
-        , m_truncated(other.m_truncated)
+        : m_length{ other.m_length }
+        , m_truncated{ other.m_truncated }
     {
         std::memcpy(m_chars, other.m_chars, static_cast<usize>(m_length) + 1);
     }
@@ -113,7 +113,7 @@ public:
         return append(text);
     }
 
-    bool assign(const char* text) { return assign(std::string_view(text != nullptr ? text : "")); }
+    bool assign(const char* text) { return assign(std::string_view{ text != nullptr ? text : "" }); }
 
     // False when it was cut (truncated() is then set).
     bool append(std::string_view text)
@@ -134,7 +134,7 @@ public:
         return fits;
     }
 
-    bool append(char c) { return append(std::string_view(&c, 1)); }
+    bool append(char c) { return append(std::string_view{ &c, 1 }); }
 
     // Replaces the text with printf output. False when it was cut.
     EMBER_PRINTF_FMT(2, 3) bool format(const char* fmt, ...)
@@ -173,7 +173,7 @@ public:
     }
 
     friend bool operator==(const FixedString& a, std::string_view b) { return a.view() == b; }
-    friend bool operator==(const FixedString& a, const char* b) { return a.view() == std::string_view(b); }
+    friend bool operator==(const FixedString& a, const char* b) { return a.view() == std::string_view{ b }; }
 
 private:
     u16 m_length = 0;

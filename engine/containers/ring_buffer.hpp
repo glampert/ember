@@ -39,8 +39,8 @@ class RingBuffer final
         using Reference = std::conditional_t<Const, const T&, T&>;
 
         Iterator(Buffer* buffer, u32 index)
-            : m_buffer(buffer)
-            , m_index(index)
+            : m_buffer{ buffer }
+            , m_index{ index }
         {
         }
 

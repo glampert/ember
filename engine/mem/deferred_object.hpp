@@ -27,7 +27,7 @@ template<typename T>
 union DeferredObject
 {
     constexpr DeferredObject()
-        : unused()
+        : unused{}
     {
     }
     ~DeferredObject() {}

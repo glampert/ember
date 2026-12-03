@@ -80,9 +80,9 @@ template<typename H>
 bool random_against_model(u32 seed)
 {
     constexpr u32 kMax = 200;
-    HashMap<u32, u32, H> map(kMax, mem::Tag::Tests);
+    HashMap<u32, u32, H> map{ kMax, mem::Tag::Tests };
     FixedArray<Pair, kMax> model;
-    Random random(seed);
+    Random random{ seed };
     bool ok = true;
 
     for (u32 step = 0; step < 4000 && ok; ++step)
@@ -200,10 +200,10 @@ EMBER_TEST(HashMap, InsertFindErase)
 
 EMBER_TEST(HashMap, Sizing)
 {
-    HashMap<u32, u8> one(1, mem::Tag::Tests);
-    HashMap<u32, u8> three(3, mem::Tag::Tests);
-    HashMap<u32, u8> six(6, mem::Tag::Tests);
-    HashMap<u32, u8> seven(7, mem::Tag::Tests);
+    HashMap<u32, u8> one{ 1, mem::Tag::Tests };
+    HashMap<u32, u8> three{ 3, mem::Tag::Tests };
+    HashMap<u32, u8> six{ 6, mem::Tag::Tests };
+    HashMap<u32, u8> seven{ 7, mem::Tag::Tests };
 
     EMBER_CHECK_EQ(one.slot_count(), 2u);
     EMBER_CHECK_EQ(three.slot_count(), 4u);
@@ -235,7 +235,7 @@ EMBER_TEST(HashMap, InitTooLargeFailsCleanly)
 
 EMBER_TEST(HashMap, OneRunOfCollisions)
 {
-    HashMap<u32, u32, ConstantHash> map(12, mem::Tag::Tests);
+    HashMap<u32, u32, ConstantHash> map{ 12, mem::Tag::Tests };
     EMBER_CHECK_EQ(map.slot_count(), 16u);
 
     for (u32 key = 0; key < 12; ++key)
@@ -270,7 +270,7 @@ EMBER_TEST(HashMap, OneRunOfCollisions)
 
 EMBER_TEST(HashMap, RunWrapsAtTableEnd)
 {
-    HashMap<u32, u32, HomeHash> map(6, mem::Tag::Tests);
+    HashMap<u32, u32, HomeHash> map{ 6, mem::Tag::Tests };
     EMBER_REQUIRE(map.slot_count() == 8);
 
     // Five keys with home 6 fill slots 6, 7, 0, 1, 2; one with home 7 lands in 3.
@@ -300,7 +300,7 @@ EMBER_TEST(HashMap, RunWrapsAtTableEnd)
 
 EMBER_TEST(HashMap, BackwardShiftKeepsEntriesAtHome)
 {
-    HashMap<u32, u32, HomeHash> map(6, mem::Tag::Tests);
+    HashMap<u32, u32, HomeHash> map{ 6, mem::Tag::Tests };
 
     // Slots 2..5: A (home 2), B (home 2), C (home 4), D (home 2). Erasing A pulls B back, leaves C
     // in its home slot and pulls D past it into the slot B left.
@@ -332,27 +332,27 @@ EMBER_TEST(HashMap, NonTrivialValues)
     Tracked::reset_stats();
 
     {
-        HashMap<u32, Tracked, ConstantHash> map(8, mem::Tag::Tests);
+        HashMap<u32, Tracked, ConstantHash> map{ 8, mem::Tag::Tests };
 
         for (u32 key = 0; key < 8; ++key)
         {
-            map.insert(key, Tracked(static_cast<s32>(key)));
+            map.insert(key, Tracked{ static_cast<s32>(key) });
         }
 
-        map.insert(3, Tracked(33)); // Overwrite.
-        EMBER_CHECK(map.erase(0));  // Relocates the whole run.
+        map.insert(3, Tracked{ 33 }); // Overwrite.
+        EMBER_CHECK(map.erase(0));    // Relocates the whole run.
         EMBER_CHECK(map.erase(5));
         EMBER_CHECK_EQ(Tracked::stats().live, 6);
-        EMBER_CHECK(has(map, 3u, Tracked(33)));
-        EMBER_CHECK(has(map, 7u, Tracked(7)));
+        EMBER_CHECK(has(map, 3u, Tracked{ 33 }));
+        EMBER_CHECK(has(map, 7u, Tracked{ 7 }));
 
-        HashMap<u32, Tracked, ConstantHash> moved(std::move(map));
+        HashMap<u32, Tracked, ConstantHash> moved{ std::move(map) };
         EMBER_CHECK(!map.is_initialized());
         EMBER_CHECK_EQ(moved.size(), 6u);
 
         moved.clear();
         EMBER_CHECK_EQ(Tracked::stats().live, 0);
-        moved.insert(1, Tracked(1)); // Left for the destructor.
+        moved.insert(1, Tracked{ 1 }); // Left for the destructor.
     }
 
     EMBER_CHECK_TRACKED_CLEAN();
@@ -362,16 +362,16 @@ EMBER_TEST(HashMap, StringIdAndPointerKeys)
 {
     using namespace ember::literals;
 
-    HashMap<StringId, u32> ids(16, mem::Tag::Tests);
+    HashMap<StringId, u32> ids{ 16, mem::Tag::Tests };
     ids.insert("Transform"_sid, 1);
     ids.insert("Mesh"_sid, 2);
-    ids.insert(StringId("Camera"), 3);
+    ids.insert(StringId{ "Camera" }, 3);
     EMBER_CHECK(has(ids, "Mesh"_sid, 2u));
     EMBER_CHECK(has(ids, "Camera"_sid, 3u));
     EMBER_CHECK(!ids.contains("Light"_sid));
 
     const u32 objects[4] = {};
-    HashMap<const u32*, u32> pointers(4, mem::Tag::Tests);
+    HashMap<const u32*, u32> pointers{ 4, mem::Tag::Tests };
 
     for (u32 i = 0; i < 4; ++i)
     {

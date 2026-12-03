@@ -33,12 +33,12 @@ struct StringId final
     constexpr StringId() = default;
 
     constexpr explicit StringId(u32 hash)
-        : value(hash)
+        : value{ hash }
     {
     }
 
     constexpr explicit StringId(std::string_view text)
-        : value(fnv1a32(text))
+        : value{ fnv1a32(text) }
     {
     }
 
@@ -61,7 +61,7 @@ namespace literals
 
 consteval StringId operator""_sid(const char* text, usize length)
 {
-    return StringId(std::string_view(text, length));
+    return StringId{ std::string_view{ text, length } };
 }
 
 } // namespace literals

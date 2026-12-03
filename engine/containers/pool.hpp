@@ -45,11 +45,11 @@ struct Handle final
     constexpr Handle() = default;
 
     constexpr explicit Handle(u32 raw)
-        : value(raw)
+        : value{ raw }
     {
     }
 
-    static constexpr Handle make(u32 index, u32 generation) { return Handle(index | (generation << kIndexBits)); }
+    static constexpr Handle make(u32 index, u32 generation) { return Handle{ index | (generation << kIndexBits) }; }
 
     constexpr u32 index() const { return value & kIndexMask; }
     constexpr u32 generation() const { return value >> kIndexBits; }
@@ -91,8 +91,8 @@ class Pool final
         using Reference = std::conditional_t<Const, const T&, T&>;
 
         Iterator(PoolType* pool, u32 index)
-            : m_pool(pool)
-            , m_index(index)
+            : m_pool{ pool }
+            , m_index{ index }
         {
             skip_dead();
         }

@@ -41,21 +41,21 @@ public:
     static void reset_stats() { stats() = TrackedStats{}; }
 
     Tracked()
-        : Tracked(0)
+        : Tracked{ 0 }
     {
     }
 
     Tracked(s32 value)
-        : m_value(value)
-        , m_magic(kAlive)
+        : m_value{ value }
+        , m_magic{ kAlive }
     {
         ++stats().live;
         ++stats().constructions;
     }
 
     Tracked(const Tracked& other)
-        : m_value(other.value())
-        , m_magic(kAlive)
+        : m_value{ other.value() }
+        , m_magic{ kAlive }
     {
         ++stats().live;
         ++stats().constructions;
@@ -63,8 +63,8 @@ public:
     }
 
     Tracked(Tracked&& other)
-        : m_value(other.value())
-        , m_magic(kAlive)
+        : m_value{ other.value() }
+        , m_magic{ kAlive }
     {
         other.m_value = kMovedFrom;
         ++stats().live;
@@ -133,7 +133,7 @@ class Random final
 {
 public:
     explicit Random(u32 seed)
-        : m_state(seed != 0 ? seed : 1)
+        : m_state{ seed != 0 ? seed : 1 }
     {
     }
 

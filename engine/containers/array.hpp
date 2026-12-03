@@ -233,8 +233,8 @@ public:
     Array& operator=(const Array&) = delete;
 
     Array(Array&& other)
-        : m_items(std::exchange(other.m_items, nullptr))
-        , m_capacity(std::exchange(other.m_capacity, 0u))
+        : m_items{ std::exchange(other.m_items, nullptr) }
+        , m_capacity{ std::exchange(other.m_capacity, 0u) }
     {
         this->m_size = std::exchange(other.m_size, 0u);
     }
@@ -314,13 +314,13 @@ public:
     FixedArray() = default;
 
     FixedArray(const FixedArray& other)
-        : Base()
+        : Base{}
     {
         copy_from(other);
     }
 
     FixedArray(FixedArray&& other)
-        : Base()
+        : Base{}
     {
         move_from(other);
     }

@@ -57,8 +57,8 @@ class HashMap final
         using Map = std::conditional_t<Const, const HashMap, HashMap>;
 
         Iterator(Map* map, u32 index)
-            : m_map(map)
-            , m_index(index)
+            : m_map{ map }
+            , m_index{ index }
         {
             skip_empty();
         }

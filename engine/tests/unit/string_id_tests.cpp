@@ -15,9 +15,9 @@
 using namespace ember;
 using namespace ember::literals;
 
-static_assert("Transform"_sid == StringId(fnv1a32("Transform")));
+static_assert("Transform"_sid == StringId{ fnv1a32("Transform") });
 static_assert("Transform"_sid != "Transforms"_sid);
-static_assert(!StringId().is_valid());
+static_assert(!StringId{}.is_valid());
 
 namespace
 {
@@ -35,7 +35,7 @@ public:
 EMBER_TEST(StringId, LiteralMatchesRuntimeHash)
 {
     const char* const name = "Transform";
-    EMBER_CHECK(StringId(std::string_view(name)) == "Transform"_sid);
+    EMBER_CHECK(StringId{ std::string_view{ name } } == "Transform"_sid);
     EMBER_CHECK_EQ("Transform"_sid.value, 0xAD82ABBBu);
     EMBER_CHECK("Transform"_sid.is_valid());
 }
@@ -109,9 +109,9 @@ EMBER_TEST(StringId, TableFillsWithoutFailing)
     {
         char name[16];
         const int length = std::snprintf(name, sizeof(name), "name%u", i);
-        const std::string_view text(name, static_cast<usize>(length));
+        const std::string_view text{ name, static_cast<usize>(length) };
 
-        switch (detail::record_string_id_name(StringId(text), text))
+        switch (detail::record_string_id_name(StringId{ text }, text))
         {
         case detail::StringIdRecord::Added: ++added; break;
         case detail::StringIdRecord::Full: ++full; break;

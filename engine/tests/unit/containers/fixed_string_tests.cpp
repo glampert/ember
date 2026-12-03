@@ -37,11 +37,11 @@ EMBER_TEST(FixedString, AssignAndAppend)
     EMBER_CHECK(text.empty());
 
     FixedString<16> from_literal = "label";
-    FixedString<16> from_view = std::string_view("label two", 5);
+    FixedString<16> from_view = std::string_view{ "label two", 5 };
     EMBER_CHECK(from_literal == from_view);
 
     from_literal = "other";
-    EMBER_CHECK(from_literal == std::string_view("other"));
+    EMBER_CHECK(from_literal == std::string_view{ "other" });
 }
 
 EMBER_TEST(FixedString, TruncationIsReported)

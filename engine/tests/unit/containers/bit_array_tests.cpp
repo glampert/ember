@@ -97,7 +97,7 @@ EMBER_TEST(BitArray, TailBitsStayClear)
 
 EMBER_TEST(BitArray, SearchesMatchReference)
 {
-    Random random(0xB175u);
+    Random random{ 0xB175u };
     BitArray<70> odd;
     BitArray<64> whole;
     BitArray<1> single;
