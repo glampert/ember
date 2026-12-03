@@ -17,7 +17,10 @@ milestone gate. Do not copy budget numbers into code comments or other rules.
 
 ## Allocator rules
 
-- All engine allocation goes through `mem::alloc/create/make_unique` with an explicit `mem::Tag`.
+- All engine allocation goes through `mem::alloc/create/make_unique` with an explicit `mem::Tag`;
+  `ember-lint` rejects raw `new`/`delete`/`malloc`/`free` in `engine/` and `samples/` outside
+  `engine/mem/` and the platform heaps (D-34). PS2 routes libc and global `new` into the heap
+  (C library ledger, `Tag::Untagged`); PC leaves the process allocator to third-party code.
   Default alignment is 8; over-alignment is requested with `mem::Alignment` (decision D-14):
   `Vec4`/`Mat4` owners `Align16`; DMA, SIF and IPU buffers `Align64` in whole 64-byte units.
 - The heap takes the whole `sbrk` range in crt0's weak `_ps2sdk_memory_init()` hook, before libcglue
@@ -28,9 +31,10 @@ milestone gate. Do not copy budget numbers into code comments or other rules.
   A global whose constructor allocates uses `DeferredObject<T>` storage that its owner constructs
   and destroys. Every image starts at ledger 0/0/0, and full shutdown returns to it exactly.
   (doom3-bfg-ps2 memory-budget)
-- The general heap's owner thread is the main thread: **tracking builds assert** that no other thread
-  allocates. The loader thread never allocates; a request's destination is a main-thread allocation
-  the request owns until it lands or is cancelled.
+- The general heap's owner thread is the main thread (`sys::current_thread_id()` recorded by
+  `enter_main()`): **tracking builds fail** if another thread allocates or frees. The loader
+  thread never allocates; a request's destination is a main-thread allocation the request owns
+  until it lands or is cancelled.
 - Small tier (<= 256 B) has no per-allocation header: 94% of allocations are tiny, and per-allocation
   overhead under dlmalloc was 25% of backing (3.3 MB) at one port's boot. Count allocations, not only
   bytes, when judging memory work. Large allocations are 16-byte granule TLSF with an 8-byte header.

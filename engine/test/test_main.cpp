@@ -7,6 +7,7 @@
 //        PS2: runs everything; ember-run reads the markers from PCSX2's log.
 // ================================================================================================
 
+#include "ember/engine/mem/mem.hpp"
 #include "ember/engine/test/test.hpp"
 
 #if EMBER_PLATFORM_PS2
@@ -15,6 +16,8 @@
 
 int main(int argc, char** argv)
 {
+    ember::mem::enter_main();
+
     const char* filter = (argc > 1) ? argv[1] : nullptr;
 
 #if EMBER_PLATFORM_PS2
@@ -32,7 +35,7 @@ int main(int argc, char** argv)
     {
         SleepThread();
     }
-#else // EMBER_PLATFORM_PS2
+#else  // EMBER_PLATFORM_PS2
     return result.ok() ? 0 : 1;
 #endif // EMBER_PLATFORM_PS2
 }

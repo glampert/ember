@@ -10,6 +10,7 @@
 
 #include "ember/engine/config.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/mem/mem.hpp"
 #include "ember/engine/sys/window.hpp"
 
 #include <cstdlib>
@@ -49,29 +50,35 @@ u32 parse_max_frames(int argc, const char* const* argv)
 
 int run(Game& game, int argc, char** argv)
 {
-    log::info(log::Channel::Game, "Hello from Ember! (%s, %s)", kPlatformName, kBuildConfigName);
+    mem::enter_main();
 
-    const Config config = game.config();
+    const mem::LedgerSnapshot baseline = mem::ledger_snapshot();
     const u32 max_frames = detail::parse_max_frames(argc, argv);
 
-    sys::WindowConfig window_config;
-    window_config.title = config.title;
-    window_config.width = config.width;
-    window_config.height = config.height;
-    if (!s_window.init(window_config))
-    {
-        log::error(log::Channel::Game, "Window failed to open");
-        return 1;
-    }
+    log::info(log::Channel::Game, "Hello from Ember! (%s, %s)", kPlatformName, kBuildConfigName);
 
-    renderer::Config renderer_config;
-    renderer_config.width = config.width;
-    renderer_config.height = config.height;
-    if (!s_renderer.init(renderer_config, s_window))
     {
-        log::error(log::Channel::Game, "Renderer failed to initialize");
-        s_window.shutdown();
-        return 1;
+        const Config config = game.config();
+
+        sys::WindowConfig window_config;
+        window_config.title = config.title;
+        window_config.width = config.width;
+        window_config.height = config.height;
+        if (!s_window.init(window_config))
+        {
+            log::error(log::Channel::Game, "Window failed to open");
+            return 1;
+        }
+
+        renderer::Config renderer_config;
+        renderer_config.width = config.width;
+        renderer_config.height = config.height;
+        if (!s_renderer.init(renderer_config, s_window))
+        {
+            log::error(log::Channel::Game, "Renderer failed to initialize");
+            s_window.shutdown();
+            return 1;
+        }
     }
 
     int exit_code = 0;
@@ -81,6 +88,7 @@ int run(Game& game, int argc, char** argv)
     {
         while (!game.quit_requested() && !s_window.close_requested() && (max_frames == 0 || frame_index < max_frames))
         {
+            mem::check_stack();
             s_window.poll_events();
 
             FrameInfo frame;
@@ -107,6 +115,16 @@ int run(Game& game, int argc, char** argv)
 
     s_renderer.shutdown();
     s_window.shutdown();
+
+    // Full shutdown returns every ledger to where main started (memory.md).
+    mem::Tag changed = mem::kInvalidTag;
+
+    if (!mem::ledgers_equal(baseline, mem::ledger_snapshot(), &changed))
+    {
+        log::error(log::Channel::Mem, "Heap ledger %s did not return to its start value at shutdown",
+                   changed == mem::kInvalidTag ? "total" : mem::tag_name(changed));
+        mem::log_ledgers("Heap at exit");
+    }
 
     log::info(log::Channel::Game, "Goodbye (exit code %d)", exit_code);
     return exit_code;

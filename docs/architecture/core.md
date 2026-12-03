@@ -111,8 +111,8 @@ defragmenting streaming heap that doom3-bfg-ps2 designed but never built.
 
 ```
 EE RAM ─────────────────────────────────────────────────────────────────────────────
-│ ELF │ .bootdata (IRX, freed) │ large tier (TLSF) ──▶ ... ◀── small tier pages │ stack │
-│     │ streaming heap (fixed region carved at boot, relocatable blocks)          │
+│ ELF ... _end │ .bootdata (IRX, held until released) │ large tier (TLSF) ──▶ gap ◀── small tier pages │ stack │
+│              │ streaming heap (fixed region carved at boot, relocatable blocks; M9)                    │
 ```
 
 ```cpp
@@ -120,6 +120,7 @@ namespace ember::mem {
 enum class Tag : u8 { Untagged, Core, Containers, Fs, Assets, Streaming, Renderer, DisplayList,
                       Textures, Models, Animation, Audio, Video, World, Physics, Net, Debug, ImGui,
                       Tests, Game, Count };
+constexpr Tag kInvalidTag = Tag::Count;   // no tag (an out-parameter with nothing to name)
 
 // Explicit type: no implicit integer conversions. Over-alignment must be requested.
 enum class Alignment : u8 { Align8 = 8, Align16 = 16, Align64 = 64, Align128 = 128 };
@@ -133,15 +134,29 @@ template <typename T> void destroy(T* object);
 template <typename T> using UniquePtr = std::unique_ptr<T, Deleter<T>>;
 template <typename T, typename... Args> UniquePtr<T> make_unique(Tag tag, Args&&... args);
 
-struct TagStats { usize bytes, peak_bytes, count; };
-const TagStats& stats(Tag tag);           // ledger; tests assert "back to baseline" after unload
-void enter_main();                        // a tagged allocation before this is fatal
+template <typename T> union DeferredObject;   // static storage, constructed after enter_main()
+
+// engine/mem/ledger.hpp. Without tracking, requested bytes are the backing bytes.
+struct Stats { usize requested_bytes, backing_bytes, count, peak_requested_bytes, peak_backing_bytes; };
+Stats total_stats();                      // every build
+Stats tag_stats(Tag tag);                 // tracking builds; zeros otherwise
+Stats libc_stats();                       // PS2: malloc and friends, kept apart from the tags
+ArenaStats arena_stats();                 // committed, gap, small pages, largest free block, ...
+LedgerSnapshot ledger_snapshot();         // live ledgers (total + per tag), no peaks
+bool ledgers_equal(const LedgerSnapshot& before, const LedgerSnapshot& after, Tag* changed);
+                                          // changed: first differing tag, kInvalidTag if only the total
+
+void enter_main();                        // first call of every main; tagged alloc before it is fatal
+usize release_boot_data();                // PS2: hands .bootdata to the heap after the IOP boot
+void check_stack();                       // PS2 tracking builds: main stack overflow guard, per frame
+usize stack_headroom();
 
 class LinearArena {                       // bump allocator; frame scratch, load-time scratch
 public:
-    bool init(usize capacity, Tag tag);
-    void* alloc(usize bytes, Alignment alignment = kDefaultAlignment);
+    bool init(usize capacity, Tag tag);   // one Align128 block
+    void* alloc(usize bytes, Alignment alignment = kDefaultAlignment);   // null when full
     void reset();
+    void shutdown();
 };
 
 struct StreamHandle { u16 index; u16 generation; };
@@ -162,9 +177,33 @@ public:
 ```
 
 ### 3.1 General heap
-- **Boot.** The allocator takes all of sbrk's range in crt0's weak hook
-  `_ps2sdk_memory_init()`, before libcglue and any constructor runs. The `.bootdata` IRX blob
-  is the arena's first block until it is released. The main stack sits just above the arena.
+
+Files: `engine/mem/allocator.{hpp,cpp}`, `allocator_small.cpp`, `allocator_large.cpp` (the portable
+two-tier `mem::Allocator`, ported from doom3-bfg-ps2); `heap.cpp` (gating, ledgers, the
+out-of-memory report); `ledger.{hpp,cpp}`; and one platform heap behind `engine/mem/backend.hpp`:
+`engine/ps2/mem/heap.cpp` and `engine/pc/mem/heap.cpp` (D-31 style: shared declaration, a
+definition per platform).
+
+- **Boot (PS2).** The allocator takes all of sbrk's range in crt0's weak hook
+  `_ps2sdk_memory_init()`, before libcglue and any constructor runs; nothing else calls `sbrk`.
+  `.bootdata` (the embedded IRX modules) sits at the first page past `_end` in its own segment
+  (D-35); the arena starts on it and holds it as its first block, untouched, until
+  `release_boot_data()`. Its first 64 bytes are spare for that block's header. The main stack
+  sits just above the arena.
+- **Arena size.** `EMBER_MEM_ARENA_MB` (CMake cache variable, D-36) caps the arena: 32 MiB on
+  PS2, 128 MiB on PC. A special build raises it without code changes, e.g. 128 for an emulated
+  devkit (PCSX2 `ExtraMemory`).
+- **PC (D-33).** `enter_main()` reserves one arena and the same allocator runs on it, so ledgers
+  and behaviour match the console. ASan builds (`EMBER_ENABLE_ASAN`, pc-asan) allocate each block
+  from the system instead, behind a header and a 16-byte guard that stay poisoned while the
+  block lives: an underrun faults at the write, and ASan sees overruns, use after free and leaks
+  per allocation.
+- **C library and global new (D-34).** On PS2 every `malloc` entry point, newlib's reentrant
+  `_r` variants included, and every `operator new`/`delete` form go to the heap: newlib's own
+  malloc objects are never linked. C library allocations have their own ledger; `operator new`
+  is `Tag::Untagged` and tracking builds name its first caller. PC leaves the process allocator
+  to third-party code (glfw, MoltenVK, the Vulkan loader). In `engine/` and `samples/`,
+  `ember-lint` rejects raw `new`/`delete`/`malloc`/`free` outside the mem module.
 - **Alignment.** The default is 8, matching `__STDCPP_DEFAULT_NEW_ALIGNMENT__` on the EE.
   Anything stronger must be asked for: `Vec4`/`Mat4` owners use `Align16`; DMA, SIF and IPU
   buffers use `Align64`.
@@ -175,11 +214,15 @@ public:
 - **Large tier.** TLSF carved up from the bottom of the arena, with a 16-byte granule and an
   8-byte header (16 bytes with tracking on). Alignment of 32 and up is honoured by splitting
   off the leading gap.
-- **Tracking builds** (`EMBER_ENABLE_MEM_TRACKING`). Per-tag ledgers live in the allocator's
-  own records. Freed memory is poisoned with `0xDEADBEEF` and fresh memory with `0xCDCDCDCD`,
-  and the poison is checked on reuse. Double free, foreign free and use from a thread other
-  than the heap's owner are all fatal. Stats: totals, per-tag, and arena stats (largest free
-  block, free pages).
+- **Tracking builds** (`EMBER_ENABLE_MEM_TRACKING`, Debug). Each allocation's tag and requested
+  size live in the allocator's own records (a `{tag, slack}` shadow per slot, a 16-byte block
+  header). Freed memory is poisoned with `0xDEADBEEF` and fresh memory with `0xCDCDCDCD`, and
+  the poison is checked on reuse. Double free, foreign free and use from a thread other than the
+  heap's owner (`sys::current_thread_id()`, D-37) are all fatal. A failed check goes through
+  the allocator's fault handler: `fatal_error` by default, a recording handler in unit tests, so
+  every check is tested on both platforms. Stats: totals, per tag, and arena stats.
+- **Ledgers.** Every test leaves the ledgers as it found them (the runner checks), and
+  `game::run` checks at exit that every ledger is back where `main` started.
 - Global `operator new` routes to `Tag::Untagged`, which logs a warning in tracking builds.
   Engine code allocates with an explicit tag.
 - `DeferredObject<T>` holds globals that would otherwise allocate before `mem::enter_main()`.

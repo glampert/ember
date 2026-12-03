@@ -2,7 +2,7 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: rules.rs
-// Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros.
+// Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros, raw allocation.
 // ================================================================================================
 
 //! The lint rules (see .claude/rules/cpp-style.md). Each finding is reported in GCC's
@@ -54,6 +54,23 @@ const BANNED_HEADERS: &[(&str, &str)] = &[
 /// Headers that only the PC `sys` layer may include (it implements ember::sys with them).
 const PC_SYS_ONLY: &[&str] = &["thread", "mutex", "condition_variable"];
 
+/// C allocation functions engine code must not call: allocation goes through mem:: with a tag.
+const RAW_ALLOCATORS: &[&str] = &[
+    "malloc",
+    "calloc",
+    "realloc",
+    "reallocf",
+    "free",
+    "aligned_alloc",
+    "posix_memalign",
+    "memalign",
+    "valloc",
+    "pvalloc",
+];
+
+/// The heap's own implementation: the only place that may allocate raw (D-34).
+const RAW_ALLOCATION_ALLOWED: &[&str] = &["engine/mem/", "engine/ps2/mem/", "engine/pc/mem/"];
+
 pub struct FileContext<'a> {
     /// Path relative to the repository root, with `/` separators.
     pub path: &'a str,
@@ -83,6 +100,12 @@ pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
         }
         check_config_macros(line, &mut report);
         check_double(line, &mut report);
+        if !RAW_ALLOCATION_ALLOWED
+            .iter()
+            .any(|dir| context.path.starts_with(dir))
+        {
+            check_raw_allocation(line, &mut report);
+        }
     }
     findings
 }
@@ -217,6 +240,87 @@ fn check_double(line: &str, report: &mut impl FnMut(usize, &'static str, String)
     }
 }
 
+/// Engine code allocates through mem::alloc/create with a tag (memory.md, D-34). Flags new and delete
+/// expressions, `operator new`/`operator delete` calls, and calls of the C allocation functions
+/// that are unqualified, `::` or `std::` qualified. Allowed: placement new (`new (ptr) T`), deleted
+/// functions (`= delete`), member calls (`pool.free(h)`), other namespaces (`mem::free(p)`) and
+/// declarations (`void free(Handle h);`, where a type precedes the name).
+fn check_raw_allocation(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if !(c.is_ascii_alphabetic() || c == b'_') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        let word = &line[start..i];
+        let before = line[..start].trim_end();
+        let after = line[i..].trim_start();
+        let after_operator = before.ends_with("operator")
+            && !before[..before.len() - "operator".len()]
+                .ends_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_');
+
+        match word {
+            "new" => {
+                let placement = after.starts_with('(') && !after_operator && {
+                    let inside = &after[1..after.find(')').unwrap_or(after.len())];
+                    !inside.contains("nothrow")
+                };
+                if !placement {
+                    report(
+                        start,
+                        "raw-allocation",
+                        "raw `new`: allocate with mem::create/make_unique and a mem::Tag"
+                            .to_string(),
+                    );
+                }
+            }
+            "delete" => {
+                if !before.ends_with('=') {
+                    report(
+                        start,
+                        "raw-allocation",
+                        "raw `delete`: free with mem::destroy (or a mem::UniquePtr)".to_string(),
+                    );
+                }
+            }
+            name if RAW_ALLOCATORS.contains(&name) && after.starts_with('(') => {
+                let unqualified_call = match before.strip_suffix("::") {
+                    // `::free(` or `std::free(`; any other namespace is someone else's function.
+                    Some(scope) => {
+                        let scope = scope.trim_end();
+                        scope.is_empty()
+                            || scope.ends_with("std")
+                                && !scope[..scope.len() - 3]
+                                    .ends_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_')
+                            || !scope.ends_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_')
+                    }
+                    // A call follows punctuation or `return`; a declaration follows its type.
+                    None => {
+                        !before.ends_with("->")
+                            && (before.is_empty()
+                                || before.ends_with("return")
+                                || before.ends_with(|ch: char| "(,=;{}!&|?:+-*/<>[".contains(ch)))
+                    }
+                };
+                if unqualified_call {
+                    report(
+                        start,
+                        "raw-allocation",
+                        format!("`{name}()`: allocate through mem::alloc/free with a mem::Tag"),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn preceded_by_identifier(bytes: &[u8], i: usize) -> bool {
     i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
 }
@@ -294,6 +398,45 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn raw_allocation() {
+        let flagged = |source: &str| lint("engine/renderer/a.cpp", source);
+        assert_eq!(flagged("auto* p = new Foo();\n"), ["raw-allocation"]);
+        assert_eq!(flagged("int* a = new int[4];\n"), ["raw-allocation"]);
+        assert_eq!(
+            flagged("auto* p = new (std::nothrow) Foo;\n"),
+            ["raw-allocation"]
+        );
+        assert_eq!(flagged("delete p;\n"), ["raw-allocation"]);
+        assert_eq!(flagged("delete[] a;\n"), ["raw-allocation"]);
+        assert_eq!(
+            flagged("void* raw = ::operator new(16);\n"),
+            ["raw-allocation"]
+        );
+        assert_eq!(flagged("void* b = malloc(16);\n"), ["raw-allocation"]);
+        assert_eq!(flagged("free(b);\n"), ["raw-allocation"]);
+        assert_eq!(flagged("std::free(b);\n"), ["raw-allocation"]);
+        assert_eq!(flagged("::free(b);\n"), ["raw-allocation"]);
+        assert_eq!(flagged("return calloc(1, 2);\n"), ["raw-allocation"]);
+        assert_eq!(flagged("f(realloc(p, 8));\n"), ["raw-allocation"]);
+
+        assert!(flagged("::new (static_cast<void*>(&object)) T();\n").is_empty());
+        assert!(flagged("T* t = new (memory) T(args);\n").is_empty());
+        assert!(flagged("Foo(const Foo&) = delete;\n").is_empty());
+        assert!(flagged("Foo& operator=(const Foo&) =delete;\n").is_empty());
+        assert!(flagged("mem::free(p); pool.free(h); pool->free(h);\n").is_empty());
+        assert!(flagged("void free(Handle handle);\n").is_empty());
+        assert!(flagged("Released free(void* pointer);\n").is_empty());
+        assert!(flagged("int renewal = free_slots + newest;\n").is_empty());
+        assert!(flagged("// delete this, new idea, free(p)\n").is_empty());
+        assert!(flagged("const char* s = \"new delete free(x)\";\n").is_empty());
+        assert!(flagged("delete p; // ember-lint: allow(raw-allocation)\n").is_empty());
+
+        // The heap itself may.
+        assert!(lint("engine/ps2/mem/heap.cpp", "void* p = malloc(8);\n").is_empty());
+        assert!(lint("engine/mem/heap.cpp", "delete p;\n").is_empty());
     }
 
     #[test]

@@ -93,7 +93,7 @@ public:
     bool boot(BootProfile profile);   // reset IOP (not on HostFs), sbv patches, start core set
     bool require(ModuleId id);        // starts id + its dependencies on demand
     bool is_loaded(ModuleId id) const;
-    void release_boot_data();         // returns .bootdata to the heap
+    void release_boot_data();         // returns .bootdata to the heap (calls mem::release_boot_data)
 };
 }
 ```

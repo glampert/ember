@@ -52,6 +52,17 @@ option(EMBER_SANITIZE "PC only: AddressSanitizer + UndefinedBehaviorSanitizer at
 option(EMBER_BUILD_TESTS "Build the engine unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(EMBER_BUILD_SAMPLES "Build the samples" ${PROJECT_IS_TOP_LEVEL})
 set(EMBER_MAIN_STACK_SIZE 262144 CACHE STRING "Default PS2 main thread stack size in bytes")
+# The general heap's arena cap in MiB (engine/mem/allocator.hpp). PS2: 32 (retail RAM); raise it for
+# an emulated 128 MB devkit (PCSX2 ExtraMemory). PC: the arena enter_main() reserves.
+if(EMBER_PLATFORM_PS2)
+    set(_ember_default_arena_mb 32)
+else()
+    set(_ember_default_arena_mb 128)
+endif()
+set(EMBER_MEM_ARENA_MB ${_ember_default_arena_mb} CACHE STRING "General heap arena cap in MiB (32-255)")
+if(EMBER_MEM_ARENA_MB LESS 32 OR EMBER_MEM_ARENA_MB GREATER 255)
+    message(FATAL_ERROR "EMBER_MEM_ARENA_MB must be 32 to 255 (got ${EMBER_MEM_ARENA_MB})")
+endif()
 
 if(EMBER_LTO AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     message(FATAL_ERROR "EMBER_LTO is only valid for Profile and Release builds")
@@ -77,6 +88,11 @@ elseif(EMBER_BUILD_PROFILE)
     set(_ember_features ASSERTS=0 LOG=1 PROFILER=1 IMGUI=1 MEM_TRACKING=0 DEBUG_LINK=1)
 else()
     set(_ember_features ASSERTS=0 LOG=0 PROFILER=0 IMGUI=0 MEM_TRACKING=0 DEBUG_LINK=0)
+endif()
+if(EMBER_SANITIZE)
+    list(APPEND _ember_features ASAN=1)
+else()
+    list(APPEND _ember_features ASAN=0)
 endif()
 if(EMBER_BUILD_TESTS AND NOT EMBER_BUILD_RELEASE)
     list(APPEND _ember_features TESTS=1)
@@ -110,7 +126,8 @@ set(_ember_defines
     EMBER_BUILD_DEBUG=${EMBER_BUILD_DEBUG}
     EMBER_BUILD_PROFILE=${EMBER_BUILD_PROFILE}
     EMBER_BUILD_RELEASE=${EMBER_BUILD_RELEASE}
-    EMBER_BUILD_LTO=${EMBER_BUILD_LTO})
+    EMBER_BUILD_LTO=${EMBER_BUILD_LTO}
+    EMBER_MEM_ARENA_MB=${EMBER_MEM_ARENA_MB})
 foreach(_feature IN LISTS _ember_features)
     list(APPEND _ember_defines EMBER_ENABLE_${_feature})
 endforeach()

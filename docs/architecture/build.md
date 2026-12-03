@@ -152,14 +152,23 @@ ember_add_vu_programs(TARGET ember_engine
   must never get linked.
 
 **IRX embedding.** `ember_embed_irx(ember_engine MODULES iomanX fileXio ... ember_audio)`
-generates an assembly file that `.incbin`s each module into the `.bootdata` section. After
-boot, `iop::ModuleManager::release_boot_data()` hands that memory back to the heap. Modules
+generates an assembly file that `.incbin`s each module into the `.bootdata` section, after a
+64-byte `.bootdata.header` that is spare for the heap's held-block header. The linker script puts
+`.bootdata` at the first page past `_end` in its own segment (D-35); the heap holds it as its
+first block, and after boot `mem::release_boot_data()` (called by the module manager) hands
+that memory back. `ember_add_test_executable` takes `IRX_MODULES` too: the unit tests embed
+`libsd.irx` to exercise the hold. Modules
 started later (e.g. the USB keyboard) are loose files that the EE reads into memory before
 starting; LOADFILE must never read an IRX straight from `mass:`.
 
 **Main thread stack size.** The cache variable `EMBER_MAIN_STACK_SIZE` (default 256 KiB) becomes
 `-Wl,--defsym=_stack_size=...`. Builds with memory tracking paint the stack and check its high
 water mark every frame.
+
+**Heap arena.** The cache variable `EMBER_MEM_ARENA_MB` (default 32 on PS2, 128 on PC; 32 to 255)
+becomes the `EMBER_MEM_ARENA_MB` define that caps the general heap's arena (D-36). The pc-asan
+preset (`EMBER_SANITIZE`) also defines `EMBER_ENABLE_ASAN=1`, which routes `mem::alloc` to the
+system allocator (D-33).
 
 **PC shaders.** GLSL is compiled to SPIR-V with `glslc` and embedded as `u32` arrays:
 `ember_add_shaders(<target> SOURCES a.vert a.frag)` writes `<bin>/shaders/a.vert.spv.inc` (the

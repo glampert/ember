@@ -25,9 +25,10 @@ proofs are in performance.md.
 - Output contract (`ember-run` parses it from stdout on PC, PCSX2's log, or ps2client):
   `[EMBER-TEST] PASS Suite.Name`, `[EMBER-TEST] FAIL Suite.Name (file:line: detail)`, and the final
   `EMBER_TESTS_DONE passed=N failed=M`. Keep the markers byte-exact; never print them from non-test code.
-- **Ledger check:** every test snapshots `mem::stats()` before/after and fails if any tag's ledger
-  changed. Smoketests unload the scene and assert `ledgers_at_baseline()`. Do not "fix" a leak failure
-  by excluding a tag; fix the owner. Warm lazily-created persistent state before the snapshot.
+- **Ledger check:** the runner snapshots `mem::ledger_snapshot()` before and after every test and
+  fails it (naming the tag) if any ledger changed (`mem::ledgers_equal`). Smoketests unload the
+  scene and assert `ledgers_at_baseline()`. Do not "fix" a leak failure by excluding a tag; fix
+  the owner. Warm lazily-created persistent state before the snapshot.
 - A pass requires: the matching run identity (same ELF/symbols), every required marker, the
   `EMBER_TESTS_DONE` line with `failed=0`, and a clean process. A crash, TLB/bus error, an unrelated
   first fatal, watchdog expiry or nonzero emulator exit fails the run **even if PASS was printed**.
@@ -46,6 +47,10 @@ proofs are in performance.md.
   captures. Compare whole captures with a tolerance and a stated pixel model (PSMCT16 stores five
   bits per channel: allow eight levels; PSMCT32 within two); point checks miss what lies between
   points (a whole-capture comparison found culled geometry every point check passed).
+- Allocation behaviour under test goes through `::operator new` or volatile function pointers:
+  GCC deletes a plain `new`/`delete` or `malloc`/`free` pair (a PS2 heap test passed vacuously
+  until it did). Heap-internal checks are tested through `mem::Allocator`'s fault handler, which
+  records instead of stopping.
 - Prove a test can fail: seed defects into a copy of the code under test (off-by-ones, over-long
   memmove, wrong tap, 32-bit overflow) and confirm the harness catches them.
 

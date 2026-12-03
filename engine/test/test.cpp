@@ -7,6 +7,7 @@
 
 #include "ember/engine/test/test.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/mem/mem.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -17,7 +18,7 @@ namespace
 {
 
 static TestCase* s_first = nullptr;
-static TestCase* s_last  = nullptr;
+static TestCase* s_last = nullptr;
 
 bool matches(const TestCase& test, const char* filter)
 {
@@ -167,7 +168,23 @@ RunResult run_all(const char* filter)
         }
 
         Context context{};
+        const mem::LedgerSnapshot before = mem::ledger_snapshot();
         test->fn(context);
+
+        // Every test leaves the heap as it found it (testing.md: the ledger check).
+        const mem::LedgerSnapshot after = mem::ledger_snapshot();
+        mem::Tag changed = mem::kInvalidTag;
+
+        if (!mem::ledgers_equal(before, after, &changed))
+        {
+            const mem::Stats& was = changed == mem::kInvalidTag ? before.total : before.tags[static_cast<u32>(changed)];
+            const mem::Stats& now = changed == mem::kInvalidTag ? after.total : after.tags[static_cast<u32>(changed)];
+            char what[192];
+            std::snprintf(what, sizeof(what), "heap ledger %s changed: %zu bytes in %zu allocations, was %zu in %zu",
+                          changed == mem::kInvalidTag ? "total" : mem::tag_name(changed), now.requested_bytes,
+                          now.count, was.requested_bytes, was.count);
+            context.fail(__FILE__, __LINE__, what);
+        }
 
         if (context.failures() == 0)
         {

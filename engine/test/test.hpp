@@ -95,12 +95,12 @@ class Context final
 public:
     bool check(bool ok, const char* expr, const char* file, int line);
 
-    template <typename A, typename B>
+    template<typename A, typename B>
     bool check_eq(const A& a, const B& b, const char* a_text, const char* b_text, const char* file, int line)
     {
         bool equal;
-        if constexpr (std::is_integral_v<A> && std::is_integral_v<B> &&
-                      !std::is_same_v<A, bool> && !std::is_same_v<B, bool>)
+        if constexpr (std::is_integral_v<A> && std::is_integral_v<B> && !std::is_same_v<A, bool> &&
+                      !std::is_same_v<B, bool>)
         {
             equal = std::cmp_equal(a, b); // No signed/unsigned surprises.
         }
@@ -123,14 +123,17 @@ public:
 
     bool check_near(f32 a, f32 b, f32 epsilon, const char* a_text, const char* b_text, const char* file, int line);
 
+    // A failure found outside the test body (the runner's heap ledger check).
+    bool fail(const char* file, int line, const char* what);
+
     u32 checks() const { return m_checks; }
     u32 failures() const { return m_failures; }
     const char* first_failure() const { return m_first_failure; } // "file:line: detail", or ""
 
 private:
     bool pass();
-    bool fail(const char* file, int line, const char* what);
-    bool fail_eq(const char* a_text, const char* b_text, const char* a_value, const char* b_value, const char* file, int line);
+    bool fail_eq(const char* a_text, const char* b_text, const char* a_value, const char* b_value, const char* file,
+                 int line);
 
     u32 m_checks = 0;
     u32 m_failures = 0;
@@ -149,9 +152,10 @@ RunResult run_all(const char* filter);
 
 } // namespace ember::test
 
-#define EMBER_TEST(suite, name)                                                                                            \
-    static void ember_test_##suite##_##name(::ember::test::Context& ember_ctx);                                            \
-    static const ::ember::test::Registrar ember_registrar_##suite##_##name{ #suite, #name, &ember_test_##suite##_##name }; \
+#define EMBER_TEST(suite, name)                                                                             \
+    static void ember_test_##suite##_##name(::ember::test::Context& ember_ctx);                             \
+    static const ::ember::test::Registrar ember_registrar_##suite##_##name{ #suite, #name,                  \
+                                                                            &ember_test_##suite##_##name }; \
     static void ember_test_##suite##_##name([[maybe_unused]] ::ember::test::Context& ember_ctx)
 
 #define EMBER_CHECK(cond) ember_ctx.check(static_cast<bool>(cond), #cond, __FILE__, __LINE__)

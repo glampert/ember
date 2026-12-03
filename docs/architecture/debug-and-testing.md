@@ -86,8 +86,8 @@ EMBER_TEST(HashMap, InsertFindErase) {
   cannot drop registrations.
 - **Failure handling.** `EMBER_CHECK` records the failure and continues. `EMBER_REQUIRE`
   returns from the test body, which is how a test aborts without exceptions.
-- **Leak check.** Each test snapshots `mem::stats()` before and after it runs, and fails if any
-  tag's ledger changed.
+- **Leak check.** The runner snapshots `mem::ledger_snapshot()` before and after each test and
+  fails the test, naming the tag, if any ledger changed.
 - **Runner.** It takes a suite/name filter and prints:
   ```
   [EMBER-TEST] PASS HashMap.InsertFindErase

@@ -1,7 +1,7 @@
 // ================================================================================================
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
-// File: irix.hpp
+// File: irx.hpp
 // Brief: Access to IOP modules embedded with ember_embed_irx() (cmake/EmberIrx.cmake).
 //
 //   EMBER_DECLARE_IRX(libsd);                  // at namespace scope, once per module

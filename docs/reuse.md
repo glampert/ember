@@ -31,8 +31,8 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 
 | Source | Ember destination | Notes |
 |---|---|---|
-| doom3-bfg-ps2: `docs/plans/HEAP_ALLOCATOR.md`, `src/ps2/system/heap.{h,cpp}`, `heap_allocator.{h,cpp}`, `heap_small.cpp`, `heap_large.cpp` | `engine/mem/` | small tier + TLSF + ledgers |
-| doom3-bfg-ps2: `src/ps2/deferred_object.h` | `engine/mem/deferred_object.hpp` | |
+| doom3-bfg-ps2: `docs/plans/HEAP_ALLOCATOR.md`, `src/ps2/system/heap.{h,cpp}`, `heap_allocator.{h,cpp}`, `heap_small.cpp`, `heap_large.cpp` | `engine/mem/allocator*.{hpp,cpp}`, `heap.cpp`, `ledger.cpp`, `engine/ps2/mem/heap.cpp` | ported in M1 from commit 38e200b; small tier + TLSF + ledgers; fault handler added |
+| doom3-bfg-ps2: `src/ps2/deferred_object.h` | `engine/mem/deferred_object.hpp` | ported in M1 from commit 38e200b |
 | doom3-bfg-ps2: `src/ps2/renderer/dma.h`, `dma_list.{h,cpp}`, `pipeline_wait.h` | `engine/ps2/gfx/dma/` | scratchpad display list, hang dump |
 | doom3-bfg-ps2: `src/ps2/renderer/vif.h` | `engine/ps2/gfx/vif/` | host-safe encoders |
 | doom3-bfg-ps2: `src/ps2/renderer/vu.{h,cpp}` | `engine/ps2/gfx/vu/` | program manager |

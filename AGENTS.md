@@ -82,6 +82,9 @@ tools/target/debug/ember-lint                                                 # 
   `<cmath>`, no allocating std containers.
 - **Asserts:** `EMBER_VERIFY` for load/init validation (every build); `EMBER_ASSERT` for per-frame
   checks (Debug only).
+- **Memory:** allocate with `mem::alloc/create/make_unique` and a `mem::Tag`
+  (`engine/mem/mem.hpp`); no raw `new`/`malloc` (ember-lint), nothing tagged before
+  `mem::enter_main()` (globals use `mem::DeferredObject`).
 - **Platform code:** `engine/ps2/` and `engine/pc/`, reached through dispatch headers
   (`engine/gfx.hpp`, ...). Same class and member names on both platforms; no virtuals or concepts
   for parity.

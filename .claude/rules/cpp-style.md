@@ -66,7 +66,8 @@ paths:
 ## Macros and configuration
 
 - Every `EMBER_*` configuration macro (`EMBER_PLATFORM_*`, `EMBER_BUILD_*`, `EMBER_ENABLE_*`) is
-  defined to 0 or 1 by CMake, never left undefined. Test with `#if`, never `#ifdef`/`defined()`;
+  defined to 0 or 1 by CMake, never left undefined. The one numeric setting, `EMBER_MEM_ARENA_MB`
+  (D-36), is always defined too. Test with `#if`, never `#ifdef`/`defined()`;
   `-Wundef` turns a misspelled macro into an error. `ember-lint` enforces it.
 - Platform dispatch headers (`engine/gfx.hpp`, `engine/sys.hpp`, ...) do `#if EMBER_PLATFORM_PS2` /
   `#elif EMBER_PLATFORM_PC` and include the platform header. Shared code includes the dispatch

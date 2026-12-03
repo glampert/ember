@@ -84,10 +84,11 @@ D-31). The renderer slice it needs is pulled forward from M3.
       (`engine/qword.hpp`, `engine/bits.hpp`).
 - [x] Assert, log (sinks, channels, runtime level/channel filters, compile-out), `fatal_error`.
       The log-file sink needs `fs` and the fatal screen is the M2 crash handler.
-- [ ] `mem`:
+- [x] `mem`:
   - small tier + TLSF, tags and ledgers, poison checks (port from doom3-bfg-ps2);
   - `Alignment`, `LinearArena`, `DeferredObject`, `enter_main`;
-  - the `_ps2sdk_memory_init` hook.
+  - the `_ps2sdk_memory_init` hook, libc and `operator new` overrides, `.bootdata` past `_end`
+    (D-33 to D-37); the stress test returns every ledger to baseline (PC and PCSX2).
 - [ ] Containers: `Array`, `FixedArray`, `RingBuffer`, `BitArray`, `FixedString`,
       `IntrusiveList`, `HashMap`, `Pool`/`Handle`.
 - [x] Hashing: FNV-1a 32/64, murmur fmix, `StringId` (Debug name table, collisions fatal).

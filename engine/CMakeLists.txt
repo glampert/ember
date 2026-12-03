@@ -8,6 +8,12 @@
 add_library(ember_engine STATIC
     assert.cpp
     log.cpp
+    mem/allocator.cpp
+    mem/allocator_large.cpp
+    mem/allocator_small.cpp
+    mem/heap.cpp
+    mem/ledger.cpp
+    mem/linear_arena.cpp
     string_id.cpp
     game/run.cpp
     renderer/renderer.cpp
@@ -21,7 +27,9 @@ target_link_libraries(ember_engine
 
 if(EMBER_PLATFORM_PS2)
     target_sources(ember_engine PRIVATE
+        ps2/mem/heap.cpp
         ps2/renderer/backend.cpp
+        ps2/sys/thread.cpp
         ps2/sys/window.cpp)
     ember_add_vu_programs(ember_engine SOURCES ps2/renderer/vu1progs/canvas_triangles.vusl)
     target_link_libraries(ember_engine PUBLIC draw graph packet2 dma)
@@ -29,7 +37,9 @@ else()
     target_sources(ember_engine PRIVATE
         pc/gfx/vk/context.cpp
         pc/gfx/vk/vulkan_loader.cpp
+        pc/mem/heap.cpp
         pc/renderer/backend.cpp
+        pc/sys/thread.cpp
         pc/sys/window.cpp)
     ember_add_shaders(ember_engine SOURCES pc/shaders/canvas.vert pc/shaders/canvas.frag)
     target_link_libraries(ember_engine PRIVATE glfw ember_volk)

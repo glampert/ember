@@ -9,40 +9,49 @@
 //   EMBER_PLATFORM_PS2  EMBER_PLATFORM_PC  EMBER_PLATFORM_WINDOWS  EMBER_PLATFORM_MACOS  EMBER_PLATFORM_LINUX
 //   EMBER_BUILD_DEBUG   EMBER_BUILD_PROFILE  EMBER_BUILD_RELEASE   EMBER_BUILD_LTO
 //   EMBER_ENABLE_ASSERTS  EMBER_ENABLE_LOG  EMBER_ENABLE_PROFILER  EMBER_ENABLE_IMGUI
-//   EMBER_ENABLE_MEM_TRACKING  EMBER_ENABLE_DEBUG_LINK  EMBER_ENABLE_TESTS
+//   EMBER_ENABLE_MEM_TRACKING  EMBER_ENABLE_DEBUG_LINK  EMBER_ENABLE_TESTS  EMBER_ENABLE_ASAN
+//
+// One numeric setting, also always defined by CMake:
+//   EMBER_MEM_ARENA_MB  the general heap's arena cap in MiB (32-255; D-36)
 // ================================================================================================
 #pragma once
 
 static_assert(EMBER_PLATFORM_PS2 + EMBER_PLATFORM_PC == 1, "define exactly one target platform");
-static_assert(EMBER_PLATFORM_PS2 + EMBER_PLATFORM_WINDOWS + EMBER_PLATFORM_MACOS + EMBER_PLATFORM_LINUX == 1, "define exactly one OS");
-static_assert(EMBER_BUILD_DEBUG + EMBER_BUILD_PROFILE + EMBER_BUILD_RELEASE == 1, "define exactly one build configuration");
+static_assert(EMBER_PLATFORM_PS2 + EMBER_PLATFORM_WINDOWS + EMBER_PLATFORM_MACOS + EMBER_PLATFORM_LINUX == 1,
+              "define exactly one OS");
+static_assert(EMBER_BUILD_DEBUG + EMBER_BUILD_PROFILE + EMBER_BUILD_RELEASE == 1,
+              "define exactly one build configuration");
 
 static_assert(!(EMBER_BUILD_DEBUG && EMBER_BUILD_LTO), "LTO is for Profile/Release only");
 static_assert(!(EMBER_BUILD_PROFILE && EMBER_ENABLE_ASSERTS), "Profile builds have no asserts");
 
 static_assert(EMBER_ENABLE_ASSERTS + EMBER_ENABLE_LOG + EMBER_ENABLE_PROFILER + EMBER_ENABLE_IMGUI +
-              EMBER_ENABLE_MEM_TRACKING + EMBER_ENABLE_DEBUG_LINK + EMBER_ENABLE_TESTS >= 0,
+                      EMBER_ENABLE_MEM_TRACKING + EMBER_ENABLE_DEBUG_LINK + EMBER_ENABLE_TESTS + EMBER_ENABLE_ASAN >=
+                  0,
               "every feature macro is defined");
+
+static_assert(!(EMBER_PLATFORM_PS2 && EMBER_ENABLE_ASAN), "ASan is PC only");
+static_assert(EMBER_MEM_ARENA_MB >= 32 && EMBER_MEM_ARENA_MB <= 255, "EMBER_MEM_ARENA_MB is 32 to 255");
 
 namespace ember
 {
 
 #if EMBER_BUILD_DEBUG
-    constexpr const char* kBuildConfigName = "Debug";
+constexpr const char* kBuildConfigName = "Debug";
 #elif EMBER_BUILD_PROFILE
-    constexpr const char* kBuildConfigName = "Profile";
+constexpr const char* kBuildConfigName = "Profile";
 #else
-    constexpr const char* kBuildConfigName = "Release";
+constexpr const char* kBuildConfigName = "Release";
 #endif
 
 #if EMBER_PLATFORM_PS2
-    constexpr const char* kPlatformName = "PS2";
+constexpr const char* kPlatformName = "PS2";
 #elif EMBER_PLATFORM_WINDOWS
-    constexpr const char* kPlatformName = "Windows";
+constexpr const char* kPlatformName = "Windows";
 #elif EMBER_PLATFORM_MACOS
-    constexpr const char* kPlatformName = "macOS";
+constexpr const char* kPlatformName = "macOS";
 #else
-    constexpr const char* kPlatformName = "Linux";
+constexpr const char* kPlatformName = "Linux";
 #endif
 
 } // namespace ember
