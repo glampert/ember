@@ -252,22 +252,36 @@ It is never fatal.
 
 ## 4. Containers and hashing
 
-No container grows implicitly. Capacity is fixed at `init()`, so allocation happens at known
-points.
+No container grows implicitly. Capacity is fixed at `init()` (or inline), so allocation happens at
+known points. The headers are in `engine/containers/`, namespace `ember`.
 
 ```cpp
 namespace ember {
-template <typename T> class Array;                       // heap storage, capacity fixed at init()
-template <typename T, u32 N> class FixedArray;           // inline storage
-template <typename T, u32 N> class RingBuffer;
-template <u32 N> class BitArray;
-template <u32 N> class FixedString;
-template <typename T> class IntrusiveList;
+// array.hpp: the same members on both. Array is move-only; FixedArray copies its live elements.
+template <typename T> class Array;            // heap storage: bool init(u32 capacity, mem::Tag tag),
+                                              // or Array(capacity, tag) (out of memory is fatal)
+template <typename T, u32 N> class FixedArray;  // inline storage, trivially destructible when T is
+//   push_back/emplace_back (Debug asserts when full), try_push_back -> bool, append(span) -> count,
+//   pop_back, erase (ordered), erase_swap (O(1)), insert(index, value), resize, clear, find,
+//   contains; operator[] asserts bounds; converts to std::span through begin()/end()/data()/size()
+template <typename T, u32 N> class RingBuffer;  // N pow2; push_back, try_push_back, push_overwrite
+                                                // (drops the oldest), pop_front/back, [i] from oldest
+template <u32 N> class BitArray;    // set/clear/toggle/test, set_all/clear_all, count, any/none/all,
+                                    // find_first_set/clear(from) -> N when none; tail bits stay 0
+template <u32 N> class FixedString; // N bytes with the NUL, u16 length; assign/append/format/
+                                    // append_format return false when cut (truncated() stays set)
+class IntrusiveListNode;            // embed one per list; a copy starts unlinked
+template <typename T, IntrusiveListNode T::*Member> class IntrusiveList;   // no allocation; validate()
 template <typename K, typename V, typename H = Hash<K>>
-class HashMap;            // open addressing, linear probing, pow2 capacity, backward-shift delete,
-                          // max load factor 0.75 asserted, storage from mem::alloc at init()
-template <typename T> struct Handle { u32 value; };      // index:20 | generation:12
-template <typename T> class Pool;   // fixed capacity, dynamically allocated storage, Handle<T> access
+class HashMap;            // open addressing, linear probing, pow2 slots, backward-shift erase;
+                          // init(max_elements, tag) keeps max_elements <= 3/4 of the slots;
+                          // insert (overwrites), try_insert -> nullptr when full, find, erase
+template <typename T> struct Handle { u32 value = 0; };   // index:20 | generation:12; 0 is invalid
+template <typename T> constexpr Handle<T> kInvalidHandle{};
+template <typename T> class Pool;   // fixed capacity from mem::alloc; create (asserts when full),
+                                    // try_create, destroy, get -> nullptr when stale, handle_of
+template <typename K> struct Hash;  // u32 hash: fmix for integers, enums, pointers; specialized for
+                                    // StringId and Handle<T>
 
 // engine/hash.hpp
 constexpr u32 fnv1a32(std::string_view text, u32 hash = kFnv1a32Basis);   // pass a result to continue
@@ -295,6 +309,23 @@ Hashing notes:
   `fatal_error`, so collisions surface in Debug rather than aliasing silently. A full table
   warns once and stops recording. Profile and Release keep no names. `_sid` literals are hashed
   at compile time and are known by name only once the same text is registered.
+
+Container notes:
+- **Full is a Debug assert** (D-38). `push_back`/`insert`/`create` on a full container assert in
+  Debug and are unchecked in Profile/Release, like every per-frame check (D-13). Callers that can
+  recover use `try_push_back`, `try_insert` or `try_create`. `init()` returns false when out of
+  memory; the `(capacity, tag)` constructors make that fatal, like `mem::alloc`.
+- **Trivial types take the cheap paths** at compile time: `memcpy`/`memmove` for trivially copyable
+  elements, no destructor loops for trivially destructible ones, and `resize()` leaves trivially
+  default-constructible elements uninitialized.
+- **HashMap** keeps each entry's 32-bit hash beside it (0 marks an empty slot; a key hashing to 0 is
+  stored as 1), so probes compare a word before the key and erase finds each entry's home slot
+  without rehashing. Hashes, keys and values are three arrays in one allocation.
+- **Pool** generations run 1 to 4095 per slot with a separate live flag, so no handle is ever 0. A
+  slot reused 4095 times wraps, and a handle that old would match again.
+- **IntrusiveList** checks the invariants each operation relies on in assert builds (the node is
+  unlinked or belongs to this list, its neighbours point back at it, the sentinel is consistent);
+  tracking builds also assert `validate()`, a full walk, after every change.
 
 Standard library policy:
 - **Allowed:** `<algorithm>`, `<span>`, `<string_view>`, `<array>`, `<type_traits>`,

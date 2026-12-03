@@ -86,3 +86,22 @@ EMBER_TEST(Hash, Fmix32SpreadsSequentialKeys)
         EMBER_CHECK(counts[bucket] >= 4 && counts[bucket] <= 32);
     }
 }
+
+EMBER_TEST(Hash, DefaultHasher)
+{
+    enum class Small : u8
+    {
+        A = 3,
+    };
+
+    const u32 objects[2] = {};
+
+    EMBER_CHECK_EQ(Hash<u32>{}(5u), hash_u32(5u));
+    EMBER_CHECK_EQ(Hash<s16>{}(static_cast<s16>(5)), hash_u32(5u));
+    EMBER_CHECK_EQ(Hash<Small>{}(Small::A), hash_u32(3u));
+
+    const u64 wide = hash_u64(0x123456789ull);
+    EMBER_CHECK_EQ(Hash<u64>{}(0x123456789ull), static_cast<u32>(wide ^ (wide >> 32)));
+
+    EMBER_CHECK(Hash<const u32*>{}(&objects[0]) != Hash<const u32*>{}(&objects[1]));
+}

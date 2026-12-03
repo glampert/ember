@@ -11,8 +11,6 @@
 #include "ember/engine/assert.hpp"
 #include "ember/engine/log.hpp"
 
-#include <cstring>
-
 namespace ember::renderer
 {
 
@@ -22,7 +20,7 @@ void Canvas::triangles(std::span<const CanvasVertex> vertices)
 {
     EMBER_ASSERT_MSG(vertices.size() % 3 == 0, "invalid triangle list of %zu vertices", vertices.size());
 
-    const u32 free_vertices = kMaxCanvasVertices - m_vertex_count;
+    const u32 free_vertices = m_vertices.capacity() - m_vertices.size();
     u32 count = static_cast<u32>(vertices.size());
 
     if (count > free_vertices)
@@ -37,18 +35,12 @@ void Canvas::triangles(std::span<const CanvasVertex> vertices)
         count = free_vertices - (free_vertices % 3);
     }
 
-    if (count == 0)
-    {
-        return;
-    }
-
-    std::memcpy(&m_vertices[m_vertex_count], vertices.data(), count * sizeof(CanvasVertex));
-    m_vertex_count += count;
+    m_vertices.append(vertices.first(count));
 }
 
 void Canvas::reset()
 {
-    m_vertex_count = 0;
+    m_vertices.clear();
     m_overflowed = false;
 }
 

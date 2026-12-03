@@ -13,6 +13,7 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/containers/array.hpp"
 #include "ember/engine/renderer/backend.hpp"
 #include "ember/engine/renderer/types.hpp"
 
@@ -33,15 +34,14 @@ public:
     // capacity (kMaxCanvasVertices) are dropped with one warning per frame.
     void triangles(std::span<const CanvasVertex> vertices);
 
-    std::span<const CanvasVertex> vertices() const { return { m_vertices, m_vertex_count }; }
+    std::span<const CanvasVertex> vertices() const { return m_vertices; }
     bool overflowed() const { return m_overflowed; }
 
     // Called by the renderer at the start of each frame.
     void reset();
 
 private:
-    CanvasVertex m_vertices[kMaxCanvasVertices];
-    u32 m_vertex_count = 0;
+    FixedArray<CanvasVertex, kMaxCanvasVertices> m_vertices;
     bool m_overflowed = false;
 };
 

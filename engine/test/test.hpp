@@ -92,6 +92,12 @@ void format_any(char* out, usize size, const T& value)
 
 class Context final
 {
+    // std::cmp_equal takes integers only: not bool or the character types.
+    template<typename T>
+    static constexpr bool is_plain_integer =
+        std::is_integral_v<T> && !std::is_same_v<T, bool> && !std::is_same_v<T, char> && !std::is_same_v<T, char8_t> &&
+        !std::is_same_v<T, char16_t> && !std::is_same_v<T, char32_t> && !std::is_same_v<T, wchar_t>;
+
 public:
     bool check(bool ok, const char* expr, const char* file, int line);
 
@@ -99,8 +105,7 @@ public:
     bool check_eq(const A& a, const B& b, const char* a_text, const char* b_text, const char* file, int line)
     {
         bool equal;
-        if constexpr (std::is_integral_v<A> && std::is_integral_v<B> && !std::is_same_v<A, bool> &&
-                      !std::is_same_v<B, bool>)
+        if constexpr (is_plain_integer<A> && is_plain_integer<B>)
         {
             equal = std::cmp_equal(a, b); // No signed/unsigned surprises.
         }

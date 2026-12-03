@@ -2,7 +2,7 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: bits.hpp
-// Brief: Bit counting that compiles to one instruction on the EE.
+// Brief: Bit counting that compiles to one instruction on the EE, and power-of-two helpers.
 //
 // __builtin_clz/__builtin_ctz (and so std::countl_zero/countr_zero) are libgcc calls on the EE.
 // count_leading_zeros() uses the R5900's plzcw instead. On PC these are the <bit> functions.
@@ -52,6 +52,33 @@ EMBER_FORCEINLINE u32 highest_bit_index(u32 value)
 {
     EMBER_ASSERT(value != 0);
     return 31 - count_leading_zeros(value);
+}
+
+// Set bits in `value`. The EE has no popcount instruction (__builtin_popcount is a libgcc call),
+// so it uses the branch-free SWAR sum instead.
+constexpr u32 population_count(u32 value)
+{
+#if EMBER_PLATFORM_PS2
+    value = value - ((value >> 1) & 0x55555555u);
+    value = (value & 0x33333333u) + ((value >> 2) & 0x33333333u);
+    value = (value + (value >> 4)) & 0x0F0F0F0Fu;
+    return (value * 0x01010101u) >> 24;
+#else  // EMBER_PLATFORM_PS2
+    return static_cast<u32>(std::popcount(value));
+#endif // EMBER_PLATFORM_PS2
+}
+
+// Exactly one bit set (zero is not a power of two).
+constexpr bool is_power_of_two(u32 value)
+{
+    return value != 0 && (value & (value - 1)) == 0;
+}
+
+// The smallest power of two >= `value` (1 for 0 and 1). `value` must be at most 2^31.
+EMBER_FORCEINLINE u32 next_power_of_two(u32 value)
+{
+    EMBER_ASSERT(value <= 0x80000000u);
+    return value <= 1 ? 1u : 1u << (32 - count_leading_zeros(value - 1));
 }
 
 } // namespace ember

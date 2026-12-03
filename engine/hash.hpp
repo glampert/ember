@@ -5,6 +5,10 @@
 // Brief: Non-cryptographic hashes: FNV-1a over bytes and strings, murmur3's fmix finalizers for
 //        integer keys. All constexpr, so string hashes can be computed at compile time.
 //
+// Hash<K> is the hasher HashMap uses by default: integer, enum and pointer keys go through fmix;
+// other key types specialize it next to their definition (StringId in string_id.hpp, Handle<T>
+// in containers/pool.hpp).
+//
 // FNV-1a 32 is also the checksum the cooked asset formats carry; the Rust tools must agree with
 // it bit for bit. The EE has no 64-bit multiply instruction (no dmult), so fnv1a64() and
 // hash_u64() go through a libgcc call there: prefer the 32-bit versions in per-frame EE code.
@@ -14,6 +18,7 @@
 #include "ember/engine/types.hpp"
 
 #include <string_view>
+#include <type_traits>
 
 namespace ember
 {
@@ -102,5 +107,36 @@ constexpr u64 hash_u64(u64 value)
     value ^= value >> 33;
     return value;
 }
+
+// The default hasher for hash-table keys: a 32-bit hash of `key`. Keys of 64 bits fold through
+// hash_u64 (a libgcc multiply on the EE). Specialize it for other key types.
+template<typename K>
+struct Hash
+{
+    u32 operator()(const K& key) const
+    {
+        if constexpr (std::is_integral_v<K> || std::is_enum_v<K>)
+        {
+            if constexpr (sizeof(K) <= sizeof(u32))
+            {
+                return hash_u32(static_cast<u32>(key));
+            }
+            else
+            {
+                const u64 hash = hash_u64(static_cast<u64>(key));
+                return static_cast<u32>(hash ^ (hash >> 32));
+            }
+        }
+        else if constexpr (std::is_pointer_v<K>)
+        {
+            return Hash<usize>{}(reinterpret_cast<usize>(key));
+        }
+        else
+        {
+            static_assert(sizeof(K) == 0, "no Hash<K> for this key type: specialize ember::Hash");
+            return 0;
+        }
+    }
+};
 
 } // namespace ember

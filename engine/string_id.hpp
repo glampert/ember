@@ -49,6 +49,13 @@ struct StringId final
 
 static_assert(sizeof(StringId) == sizeof(u32));
 
+// The id is already an FNV-1a hash; fmix spreads its low bits further for power-of-two tables.
+template<>
+struct Hash<StringId>
+{
+    u32 operator()(StringId id) const { return hash_u32(id.value); }
+};
+
 namespace literals
 {
 

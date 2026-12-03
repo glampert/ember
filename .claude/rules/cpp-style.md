@@ -91,7 +91,8 @@ paths:
   iostreams, `<cmath>` (use `ember::math`), `<functional>`, `<thread>`/`<mutex>`. Only the PC
   `sys` layer may use threading headers, behind `ember::sys`. `ember-lint` enforces the list.
 - Use Ember's containers (`Array`, `FixedArray`, `HashMap`, `Pool`, ...); capacity is fixed at
-  `init()`, nothing grows implicitly.
+  `init()`, nothing grows implicitly. A full container is a Debug assert (D-38): size capacity from
+  the real need, and use the `try_` variants where running out is expected.
 - Sized types are `u8..u64`, `s8..s64`, `f32`, `usize`, `isize` from `engine/types.hpp`. They are
   the fundamental types ps2sdk's `tamtypes.h` uses (`u32` = `unsigned int`, `u64` =
   `unsigned long long`) on every platform, so `ember::u32` *is* the SDK's `u32` and pointers pass

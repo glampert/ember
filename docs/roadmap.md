@@ -89,8 +89,9 @@ D-31). The renderer slice it needs is pulled forward from M3.
   - `Alignment`, `LinearArena`, `DeferredObject`, `enter_main`;
   - the `_ps2sdk_memory_init` hook, libc and `operator new` overrides, `.bootdata` past `_end`
     (D-33 to D-37); the stress test returns every ledger to baseline (PC and PCSX2).
-- [ ] Containers: `Array`, `FixedArray`, `RingBuffer`, `BitArray`, `FixedString`,
-      `IntrusiveList`, `HashMap`, `Pool`/`Handle`.
+- [x] Containers: `Array`, `FixedArray`, `RingBuffer`, `BitArray`, `FixedString`,
+      `IntrusiveList`, `HashMap`, `Pool`/`Handle` (`engine/containers/`; full is a Debug assert,
+      D-38).
 - [x] Hashing: FNV-1a 32/64, murmur fmix, `StringId` (Debug name table, collisions fatal).
 - [ ] Math: types, scalar replacements (same polynomials on both platforms), VU0 macro-mode
       routines with on-target tests.

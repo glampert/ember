@@ -100,9 +100,15 @@ pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
         }
         check_config_macros(line, &mut report);
         check_double(line, &mut report);
-        if !RAW_ALLOCATION_ALLOWED
-            .iter()
-            .any(|dir| context.path.starts_with(dir))
+        // `#include <new>` names a header, not an allocation; a `#define` is still checked.
+        let is_include = line
+            .trim_start()
+            .strip_prefix('#')
+            .is_some_and(|directive| directive.trim_start().starts_with("include"));
+        if !is_include
+            && !RAW_ALLOCATION_ALLOWED
+                .iter()
+                .any(|dir| context.path.starts_with(dir))
         {
             check_raw_allocation(line, &mut report);
         }
@@ -433,6 +439,9 @@ mod tests {
         assert!(flagged("// delete this, new idea, free(p)\n").is_empty());
         assert!(flagged("const char* s = \"new delete free(x)\";\n").is_empty());
         assert!(flagged("delete p; // ember-lint: allow(raw-allocation)\n").is_empty());
+        assert!(flagged("#include <new>\n").is_empty());
+        assert!(flagged("#  include <new>\n").is_empty());
+        assert_eq!(flagged("#define MAKE_FOO new Foo()\n"), ["raw-allocation"]);
 
         // The heap itself may.
         assert!(lint("engine/ps2/mem/heap.cpp", "void* p = malloc(8);\n").is_empty());

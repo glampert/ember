@@ -7,6 +7,7 @@
 
 add_library(ember_engine STATIC
     assert.cpp
+    containers/fixed_string.cpp
     log.cpp
     mem/allocator.cpp
     mem/allocator_large.cpp

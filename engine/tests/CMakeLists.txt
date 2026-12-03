@@ -11,6 +11,13 @@
 ember_add_test_executable(ember-unit-tests
     SOURCES
         unit/bits_tests.cpp
+        unit/containers/array_tests.cpp
+        unit/containers/bit_array_tests.cpp
+        unit/containers/fixed_string_tests.cpp
+        unit/containers/hash_map_tests.cpp
+        unit/containers/intrusive_list_tests.cpp
+        unit/containers/pool_tests.cpp
+        unit/containers/ring_buffer_tests.cpp
         unit/core_tests.cpp
         unit/game/game_tests.cpp
         unit/hash_tests.cpp
