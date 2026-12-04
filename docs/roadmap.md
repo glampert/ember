@@ -96,7 +96,8 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] Math: types, scalar replacements (same polynomials on both platforms), VU0 macro-mode
       routines with on-target tests (`engine/math/`, `engine/ps2/math/vu0.hpp`; projection
       convention D-39, `-ffp-contract=off` D-40). Hardware accuracy column pending the gate.
-- [ ] JSON reader/writer with its own float parsing.
+- [x] JSON reader/writer with its own float parsing (`engine/json/`, `engine/float_conv.hpp`;
+      exact and identical on both platforms, D-41).
 - [ ] Time, `EMBER_PROFILE_SCOPE`, `FrameProfiler`.
 
 **Gate**

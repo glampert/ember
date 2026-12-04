@@ -72,7 +72,7 @@ EMBER_TEST(TestFramework, FormatsValues)
     test::format_any(text, sizeof(text), 255u);
     EMBER_CHECK(std::strcmp(text, "255 (0xff)") == 0);
     test::format_any(text, sizeof(text), 1.5f);
-    EMBER_CHECK(std::strcmp(text, "1.500000 (0x3fc00000)") == 0);
+    EMBER_CHECK(std::strcmp(text, "1.5 (0x3fc00000)") == 0);
     test::format_any(text, sizeof(text), true);
     EMBER_CHECK(std::strcmp(text, "true") == 0);
 }

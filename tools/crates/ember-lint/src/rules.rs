@@ -3,7 +3,7 @@
 // License: MIT OR Apache-2.0
 // File: rules.rs
 // Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros, raw allocation,
-//        parenthesized constructor initializers.
+//        parenthesized constructor initializers, C float parsing.
 // ================================================================================================
 
 //! The lint rules (see .claude/rules/cpp-style.md). Each finding is reported in GCC's
@@ -69,6 +69,9 @@ const RAW_ALLOCATORS: &[&str] = &[
     "pvalloc",
 ];
 
+/// C library float parsing, which goes through `double`: use ember::parse_f32 (float_conv.hpp).
+const FLOAT_PARSERS: &[&str] = &["strtod", "strtof", "strtold", "atof"];
+
 /// The heap's own implementation: the only place that may allocate raw (D-34).
 const RAW_ALLOCATION_ALLOWED: &[&str] = &["engine/mem/", "engine/ps2/mem/", "engine/pc/mem/"];
 
@@ -102,6 +105,7 @@ pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
         }
         check_config_macros(line, &mut report);
         check_double(line, &mut report);
+        check_float_parsing(line, &mut report);
         initializer_lists.check(line, &mut report);
         // `#include <new>` names a header, not an allocation; a `#define` is still checked.
         let is_include = line
@@ -189,6 +193,36 @@ fn check_config_macros(line: &str, report: &mut impl FnMut(usize, &'static str, 
                 );
             }
             search = at + "defined".len();
+        }
+    }
+}
+
+/// strtod/strtof/strtold/atof calls: parse with ember::parse_f32, which is exact and needs no
+/// `double`. A member function of the same name (`.strtof(`, `->strtof(`) is someone else's.
+fn check_float_parsing(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        let word = &line[start..i];
+        let before = line[..start].trim_end();
+        if FLOAT_PARSERS.contains(&word)
+            && line[i..].trim_start().starts_with('(')
+            && !before.ends_with('.')
+            && !before.ends_with("->")
+        {
+            report(
+                start,
+                "float-conv",
+                format!("`{word}()` goes through double: use ember::parse_f32 (float_conv.hpp)"),
+            );
         }
     }
 }
@@ -570,6 +604,28 @@ mod tests {
             lint_cpp("Foo(T value)\n    : m_value(value) // ember-lint: allow(paren-init)\n{\n}\n")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn float_parsing() {
+        let flagged = |source: &str| lint("engine/json/a.cpp", source);
+        assert_eq!(flagged("f32 v = strtof(text, nullptr);\n"), ["float-conv"]);
+        assert_eq!(
+            flagged("auto v = std::strtof(text, &end);\n"),
+            ["float-conv"]
+        );
+        assert_eq!(
+            flagged("x = atof(s) + strtod (s, 0);\n"),
+            ["float-conv", "float-conv"]
+        );
+        assert_eq!(flagged("return ::strtold(s, 0);\n"), ["float-conv"]);
+
+        assert!(flagged("parse_f32(text, &value);\n").is_empty());
+        assert!(flagged("reader.strtof(text);\n").is_empty());
+        assert!(flagged("parser->atof(text);\n").is_empty());
+        assert!(flagged("int strtof_count = 0;\n").is_empty());
+        assert!(flagged("// strtof(text) would round through double\n").is_empty());
+        assert!(flagged("f32 v = strtof(t, 0); // ember-lint: allow(float-conv)\n").is_empty());
     }
 
     #[test]

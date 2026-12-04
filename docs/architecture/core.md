@@ -464,14 +464,116 @@ bool cull_back_facing(const Vec4& eye, const Vec4& v0, const Vec4& v1, const Vec
 | `sqrt` | 0 | 0 | | 1 |
 | `rsqrt` | 1 | 1 | | 2 |
 
-## 6. JSON (`ember::json`)
+## 6. JSON (`ember::json`) and float conversion
 
-- `Reader`: SAX-style, no allocation, callbacks on events.
-- `Document`: a DOM built in a `LinearArena`, for small files.
-- `Writer`: writes into a caller-supplied buffer.
-- Floats are parsed and formatted by Ember's own code. `strtod` and `%f` both go through
-  `double`.
-- Used for configuration files, debug-link messages, smoketest manifests and tool interchange.
+JSON carries configuration files, debug-link messages (JSON-RPC 2.0), smoketest manifests and tool
+interchange. The module is in `engine/json/` (`json.hpp` includes all of it). Its number text goes
+through the core float conversion in `engine/float_conv.hpp`.
+
+### 6.1 Float conversion (`engine/float_conv.hpp`)
+
+```cpp
+namespace ember {
+constexpr u32 kMaxFloatChars = 24;
+u32  format_f32(f32 value, char* out, u32 capacity);  // shortest text that parses back to the same bits
+bool parse_f32(std::string_view text, f32* out);      // correctly rounded (nearest, ties to even)
+bool parse_s64(std::string_view text, s64* out);      // JSON integers; false when malformed or out of range
+bool parse_u64(std::string_view text, u64* out);
+}
+```
+
+- **Why its own.** `strtod`, `strtof` and `printf("%f")` go through `double`, which the EE does in
+  software. ember-lint's `float-conv` rule flags the C parsers.
+- **How.** An exact decimal of up to 128 digits, shifted by powers of two with u32 arithmetic
+  only. This is the scheme Plan 9 and Go's `strconv` use, written fresh (D-41).
+  - Parsing rounds to nearest, ties to even.
+  - Formatting picks the shortest digits that parse back to the same bits, the nearer of the two
+    neighbours first. A saturated parse does not count as parsing back.
+- **The same bits on both platforms.** The result never touches the FPU, so a PC and the PS2 read
+  and write identical values. Float literals in source differ: the EE compiler rounds them toward
+  zero. A digest test checks 20,000 values against an exact model on both platforms.
+- **Syntax** is JSON's number grammar only: no `+`, no hex, no `inf` or `nan`, no leading zeros.
+- **Range** follows the EE on both platforms:
+  - above the IEEE maximum, parsing saturates to ±`math::kFloatMax`;
+  - below the smallest normal float, it gives zero, as the EE flushes denormals.
+- **Output.** Fixed notation for 1e-5 ≤ |x| < 1e9 (`0.1`, `1.5`, `16777216`, with no `.0` on
+  integers), scientific otherwise (`1e+30`, `2.5e-07`). `-0` keeps its sign.
+  - A PC's Inf and NaN print as `inf`, `-inf` and `nan`, for logs only.
+  - The test framework prints floats with it (`0.1 (0x3dcccccd)`).
+
+### 6.2 JSON
+
+```cpp
+namespace ember::json {
+constexpr u32 kMaxDepth = 128;
+enum class Event : u8 { BeginObject, EndObject, BeginArray, EndArray, Key, String, Number, Bool, Null, End, Error };
+struct Options { bool allow_comments = false; bool allow_trailing_commas = false; };
+struct Error { u32 line; u32 column; const char* message; };
+
+class Reader {                                     // pull parser: no allocation, no recursion
+    explicit Reader(std::string_view text, const Options& options = {});
+    Event next();
+    std::string_view raw() const;                  // a string's escaped text, or a number's text
+    bool has_escapes() const;  bool unescape(std::span<char> out, std::string_view* result) const;
+    bool boolean() const;
+    bool to_f32(f32*) const;  bool to_s32(s32*) const;  bool to_u32(u32*) const;  bool to_s64(s64*) const;  bool to_u64(u64*) const;
+    void skip();                                   // after Key or Begin*: past that value
+    u32 depth() const;  const Error& error() const;
+};
+
+class Value {                                      // a DOM node
+    Type type() const;  bool is_object() const; ...
+    bool as_bool(bool fallback) const;  f32 as_f32(f32 fallback) const;  u32 as_u32(u32 fallback) const; ...
+    std::string_view as_string(std::string_view fallback = {}) const;
+    const Value& operator[](std::string_view key) const;   // missing: the shared null Value
+    const Value& operator[](u32 index) const;
+    u32 size() const;  std::string_view key() const;  std::string_view text() const;
+    // range-for over children
+};
+class Document {
+    static usize required_bytes(std::string_view text, const Options& options = {});
+    bool parse(std::string_view text, mem::LinearArena* arena, const Options& options = {});
+    const Value& root() const;  const Error& error() const;
+};
+
+struct WriterOptions { bool pretty = false; u32 indent = 2; };
+class Writer {                                     // into a caller's buffer
+    explicit Writer(std::span<char> buffer, const WriterOptions& options = {});
+    void begin_object();  void end_object();  void begin_array();  void end_array();
+    void key(std::string_view);  void string(std::string_view);  void number(f32 / s32 / u32 / s64 / u64);
+    void boolean(bool);  void null();
+    bool ok() const;  bool overflowed() const;  std::string_view text() const;
+};
+}
+// config: document.root()["window"]["width"].as_u32(640): a missing key or wrong type gives the fallback
+```
+
+- **Reader** (D-41).
+  - Grammar: strict RFC 8259, with a top-level value of any type. `allow_comments` (`//` and
+    `/* */`) and `allow_trailing_commas` are for hand-edited configs; tools and the debug link stay
+    strict.
+  - Strings: bytes ≥ 0x20 pass through (UTF-8 is not validated). `\u` escapes and surrogate pairs
+    decode to UTF-8, and a lone surrogate is an error.
+  - Numbers keep their text, so 64-bit asset ids stay exact.
+  - Nesting deeper than 128 is an error, tracked in a `BitArray`.
+  - The first error is final, with its line and column. The input need not end in NUL: every read
+    is bounds-checked, and the pc-asan tests use exact-size heap blocks.
+- **Document.**
+  - Built on the Reader with an explicit parent stack.
+  - Strings, keys and number text are copied, unescaped, into the caller's `LinearArena`, so the
+    source can be freed after `parse`. `arena.reset()` frees the document.
+  - `required_bytes` repeats `parse`'s allocations, so the arena can be sized exactly (memory.md).
+    A too-small arena fails `parse` cleanly.
+  - Children are a linked list: lookups walk them, which suits config-sized files. Duplicate keys
+    keep the first.
+- **Writer.**
+  - Commas, colons and indentation are the writer's.
+  - Misuse (a value without a key, unbalanced ends, a second top-level value) is an
+    `EMBER_ASSERT`.
+  - Running out of buffer sets `overflowed()`, which stays set. The buffer always holds a
+    NUL-terminated prefix.
+  - Floats use `format_f32`; a non-finite float (PC only) asserts and writes `null`.
+  - Strings escape `"`, `\` and control characters.
 
 ## 7. Time and profiling
 

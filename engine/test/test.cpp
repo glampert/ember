@@ -6,6 +6,8 @@
 // ================================================================================================
 
 #include "ember/engine/test/test.hpp"
+#include "ember/engine/bits.hpp"
+#include "ember/engine/float_conv.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
 
@@ -65,22 +67,10 @@ void format_value(char* out, usize size, u64 value)
 
 void format_value(char* out, usize size, f32 value)
 {
-    // No %f: it goes through double. Integer and 6 fractional digits, plus the exact bits.
-    u32 bits = 0;
-    static_assert(sizeof(bits) == sizeof(value));
-    std::memcpy(&bits, &value, sizeof(bits));
-
-    const bool negative = value < 0.0f;
-    const f32 magnitude = negative ? -value : value;
-    if (magnitude >= 1.0e15f)
-    {
-        std::snprintf(out, size, "%s<large> (0x%08x)", negative ? "-" : "", bits);
-        return;
-    }
-
-    const auto whole = static_cast<u64>(magnitude);
-    const auto fraction = static_cast<u64>((magnitude - static_cast<f32>(whole)) * 1000000.0f);
-    std::snprintf(out, size, "%s%llu.%06llu (0x%08x)", negative ? "-" : "", whole, fraction, bits);
+    // No %f: it goes through double. The shortest text that parses back, plus the exact bits.
+    char text[kMaxFloatChars];
+    format_f32(value, text, sizeof(text));
+    std::snprintf(out, size, "%s (0x%08x)", text, bit_cast<u32>(value));
 }
 
 void format_value(char* out, usize size, const void* value)

@@ -8,6 +8,7 @@
 add_library(ember_engine STATIC
     assert.cpp
     containers/fixed_string.cpp
+    float_conv.cpp
     log.cpp
     math/geometry.cpp
     math/matrix.cpp
@@ -19,6 +20,9 @@ add_library(ember_engine STATIC
     mem/linear_arena.cpp
     string_id.cpp
     game/run.cpp
+    json/document.cpp
+    json/reader.cpp
+    json/writer.cpp
     renderer/renderer.cpp
     test/test.cpp)
 add_library(ember::engine ALIAS ember_engine)

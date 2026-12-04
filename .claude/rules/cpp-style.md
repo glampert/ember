@@ -117,8 +117,10 @@ paths:
 
 - **`double` is banned in engine code**: the EE does it in software, and it caused most dropped
   frames in quake2-ps2. Float literals take the `f` suffix; cast ints to `f32` explicitly;
-  `-Wdouble-promotion` and `ember-lint` enforce it. No `strtod`, `printf("%f")` paths in engine
-  code (they go through `double`); use Ember's own float parse/format.
+  `-Wdouble-promotion` and `ember-lint` enforce it. No `strtod`/`strtof`/`atof` or
+  `printf("%f")` in engine code (they go through `double`): use `ember::parse_f32` and
+  `format_f32` (`engine/float_conv.hpp`, exact and identical on both platforms, D-41). ember-lint's
+  `float-conv` rule flags the C parsers; `%f` inside a format string it cannot see.
 - No NaN/Inf, truncating rounding and constexpr folding differences: see ps2-platform.md (EE FPU).
 - `-fno-signed-zeros` is the flag that pays: it lets GCC emit branchless `min.s`/`max.s` for
   clamps. `sqrtf`, `fabsf` and `1/sqrtf` already compile to `sqrt.s`/`abs.s`/`rsqrt.s`; `floor`,
