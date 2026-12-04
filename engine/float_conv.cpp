@@ -13,9 +13,10 @@
 //
 //   Parsing: shift the decimal into [0.5, 1) while counting the shifts (the binary exponent),
 //   shift left by 24 more and round the integer part to nearest, ties to even.
-//   Formatting: the exact decimal of the float, then for 1 to 9 digits the two neighbours (round
-//   down, round up); the first length at which one of them parses back to the same bits is the
-//   shortest, and the nearer of the two wins. Correct by construction once parsing is.
+//   Formatting: the exact decimals of the float and of the two ends of its rounding interval
+//   (halfway to each neighbour: what parses back to it). One walk over their digits finds the
+//   first length at which truncating or rounding up the float's digits stays inside the
+//   interval; when both do, the nearer wins.
 // ================================================================================================
 
 #include "ember/engine/float_conv.hpp"
@@ -280,18 +281,9 @@ u32 rounded_integer(const Decimal& d)
 }
 
 // The float nearest to |d| (ties to even), as bits without the sign: kMaxBits when above the
-// IEEE range (and *overflow set, if given), zero when below the normal range. `d` is consumed.
-u32 to_float_bits(Decimal* d, bool* overflow = nullptr)
+// IEEE range, zero when below the normal range. `d` is consumed.
+u32 to_float_bits(Decimal* d)
 {
-    const auto saturate = [overflow]()
-    {
-        if (overflow != nullptr)
-        {
-            *overflow = true;
-        }
-        return kMaxBits;
-    };
-
     if (d->count == 0 || d->point < -45)
     {
         return 0; // Below 1e-46: smaller than any float.
@@ -299,7 +291,7 @@ u32 to_float_bits(Decimal* d, bool* overflow = nullptr)
 
     if (d->point > 40)
     {
-        return saturate(); // At least 1e39.
+        return kMaxBits; // At least 1e39.
     }
 
     // Shifts that move the point by about one place each without overshooting, by the point's
@@ -334,7 +326,7 @@ u32 to_float_bits(Decimal* d, bool* overflow = nullptr)
 
     if (exponent > 127)
     {
-        return saturate();
+        return kMaxBits;
     }
 
     // 1 + 23 significand bits, rounded.
@@ -348,7 +340,7 @@ u32 to_float_bits(Decimal* d, bool* overflow = nullptr)
 
         if (exponent > 127)
         {
-            return saturate();
+            return kMaxBits;
         }
     }
 
@@ -490,13 +482,85 @@ bool read_number(std::string_view text, Decimal* d, NumberText* info)
     return true;
 }
 
-// |d| parses back to `target` (without the sign). Saturation does not count: "4e+38" would
-// parse to the IEEE maximum, but its value is far past it, and other readers see that.
-bool round_trips(const Decimal& d, u32 target)
+// significand * 2^exponent, exactly: at most 113 significant digits for a float or the
+// midpoints beside it, well inside kMaxDigits.
+Decimal exact_decimal(u32 significand, s32 exponent)
 {
-    Decimal copy = d;
-    bool overflow = false;
-    return to_float_bits(&copy, &overflow) == target && !overflow;
+    Decimal d;
+    assign(&d, significand);
+    shift(&d, exponent);
+    return d;
+}
+
+// The digit at `index` (0 is the first), and 0 beyond either end.
+u32 digit_at(const Decimal& d, s32 index)
+{
+    return index >= 0 && index < static_cast<s32>(d.count) ? d.digits[index] : 0u;
+}
+
+// Cuts `exact` (a float's decimal) to the fewest digits that stay inside its rounding interval,
+// lower to upper, both ends included when `inclusive`. When rounding down and rounding up at that
+// length both do, the nearer wins (ties to even).
+//
+// One walk over the columns, from upper's first digit (the largest of the three). Going down a
+// column:
+// - Rounding down (truncating) stays inside once exact's digits so far are above lower's, or
+//   equal to all of lower's when inclusive.
+// - Rounding up adds one unit of the column. It stays inside while upper's digits so far are at
+//   least two units above exact's, or one unit with more of upper to come (or none, when
+//   inclusive). That difference only grows, so it is counted up to 2 and no further.
+// Exact itself is inside, so by its last digit rounding down always fits.
+void shortest(Decimal* exact, const Decimal& lower, const Decimal& upper, bool inclusive)
+{
+    const s32 exact_offset = upper.point - exact->point; // 0 or 1 columns behind upper
+    const s32 lower_offset = upper.point - lower.point;
+    const s32 exact_count = static_cast<s32>(exact->count);
+
+    bool above_lower = false;
+    u32 units_below_upper = 0;
+
+    for (s32 column = 0; column - exact_offset < exact_count; ++column)
+    {
+        const s32 index = column - exact_offset;
+        const u32 digit = digit_at(*exact, index);
+        const u32 lower_digit = digit_at(lower, column - lower_offset);
+        const u32 upper_digit = digit_at(upper, column);
+
+        above_lower = above_lower || digit != lower_digit;
+        const u32 units = units_below_upper * 10 + upper_digit - digit; // upper >= exact: never wraps
+        units_below_upper = units < 2 ? units : 2;
+
+        const bool lower_ends = column - lower_offset + 1 >= static_cast<s32>(lower.count);
+        const bool upper_ends = column + 1 >= static_cast<s32>(upper.count);
+        const bool down_fits = above_lower || (inclusive && lower_ends);
+        const bool up_fits = units_below_upper == 2 || (units_below_upper == 1 && (inclusive || !upper_ends));
+
+        const u32 keep = static_cast<u32>(index + 1);
+        if (down_fits && up_fits)
+        {
+            if (should_round_up(*exact, keep))
+            {
+                round_up(exact, keep);
+            }
+            else
+            {
+                round_down(exact, keep);
+            }
+            return;
+        }
+
+        if (down_fits)
+        {
+            round_down(exact, keep);
+            return;
+        }
+
+        if (up_fits)
+        {
+            round_up(exact, keep);
+            return;
+        }
+    }
 }
 
 [[maybe_unused]] u32 put_text(char* out, u32 length, const char* text) // PC only: inf, nan
@@ -645,61 +709,38 @@ u32 format_f32(f32 value, char* out, u32 capacity)
         return length;
     }
 
-    // value = significand * 2^(exponent - 150)
+    // value = significand * 2^exponent
     const u32 significand = biased_exponent == 0 ? fraction : (fraction | 0x800000u);
     const s32 exponent = static_cast<s32>(biased_exponent == 0 ? 1 : biased_exponent) - 150;
+    Decimal digits = exact_decimal(significand, exponent);
 
-    Decimal exact;
-    assign(&exact, significand);
-    shift(&exact, exponent);
-
-    Decimal chosen = exact;
-    bool found = false;
-
-    for (u32 keep = 1; keep <= 9 && !found; ++keep)
+    if (biased_exponent == 0 || biased_exponent == 255)
     {
-        if (exact.count <= keep)
+        // Nothing parses back to these: a PC denormal (parsing flushes it) or, on the EE, a value
+        // past the IEEE range (parsing saturates it). Nine digits, rounded to nearest.
+        if (should_round_up(digits, 9))
         {
-            chosen = exact; // Already this short, and exact.
-            found = true;
-            break;
-        }
-
-        Decimal down = exact;
-        Decimal up = exact;
-        round_down(&down, keep);
-        round_up(&up, keep);
-        const bool down_ok = round_trips(down, magnitude_bits);
-        const bool up_ok = round_trips(up, magnitude_bits);
-
-        if (down_ok && up_ok)
-        {
-            chosen = should_round_up(exact, keep) ? up : down;
-            found = true;
-        }
-        else if (down_ok || up_ok)
-        {
-            chosen = down_ok ? down : up;
-            found = true;
-        }
-    }
-
-    // Nothing short parses back: a PC denormal (parsing flushes it) or, on the EE, a value past
-    // the IEEE range (parsing saturates it). Print nine digits, rounded.
-    if (!found)
-    {
-        chosen = exact;
-        if (should_round_up(exact, 9))
-        {
-            round_up(&chosen, 9);
+            round_up(&digits, 9);
         }
         else
         {
-            round_down(&chosen, 9);
+            round_down(&digits, 9);
         }
     }
+    else
+    {
+        // What parses back: everything closer to this float than to its neighbours, the halfway
+        // points included when the significand is even (ties go to even). Below a power of two
+        // the neighbour is half as far, except below the smallest normal float, where parsing
+        // still rounds up from half a step below. Above the IEEE maximum, the upper end is where
+        // parsing starts to saturate, so the text never relies on saturation.
+        const Decimal upper = exact_decimal(2 * significand + 1, exponent - 1);
+        const Decimal lower = fraction == 0 && biased_exponent > 1 ? exact_decimal(4 * significand - 1, exponent - 2)
+                                                                   : exact_decimal(2 * significand - 1, exponent - 1);
+        shortest(&digits, lower, upper, (significand & 1) == 0);
+    }
 
-    length = put_digits(out, length, chosen);
+    length = put_digits(out, length, digits);
     out[length] = '\0';
     return length;
 }

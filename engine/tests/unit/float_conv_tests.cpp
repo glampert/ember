@@ -68,6 +68,10 @@ constexpr FormatCase kFormatCases[] = {
     { 0x3E99999Au, "0.3" },
     { 0x0082AB1Eu, "1.2e-38" },
     { 0x3649539Cu, "3e-06" },
+    // Powers of two: the float below is half as close, so the interval is narrower on that side
+    // ("33554430" is the float below 2^25).
+    { 0x4C000000u, "33554432" },
+    { 0x0F800000u, "1.2621775e-29" },
 };
 constexpr ParseCase kParseCases[] = {
     { "16777217", 0x4B800000u },

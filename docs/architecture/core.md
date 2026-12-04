@@ -488,7 +488,10 @@ bool parse_u64(std::string_view text, u64* out);
   only. This is the scheme Plan 9 and Go's `strconv` use, written fresh (D-41).
   - Parsing rounds to nearest, ties to even.
   - Formatting picks the shortest digits that parse back to the same bits, the nearer of the two
-    neighbours first. A saturated parse does not count as parsing back.
+    candidates first. It computes the float's rounding interval (halfway to each neighbour) once
+    as two more exact decimals and walks the three sets of digits in a single pass, so it never
+    parses to check. The interval ends where parsing starts to saturate or flush, so the text
+    never relies on either.
 - **The same bits on both platforms.** The result never touches the FPU, so a PC and the PS2 read
   and write identical values. Float literals in source differ: the EE compiler rounds them toward
   zero. A digest test checks 20,000 values against an exact model on both platforms.
