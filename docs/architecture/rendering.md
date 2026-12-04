@@ -221,8 +221,9 @@ qw 954..1023 clipper ping-pong buffers + saves
   a real console while PCSX2 shows nothing.
 
 **Clipping.**
-- The projection maps the screen to ±(width/4096, height/4096), so the GS's 4096-pixel window
-  acts as a guard band. The picture is centred at X = 2048.
+- The screen maps to ±(width/4096, height/4096) of clip space, so the GS's 4096-pixel window
+  acts as a guard band. The picture is centred at X = 2048. The scale is a frame constant ("clip
+  scale" above) applied after `math`'s `perspective()`, which knows no screen size (D-39).
 - A batch with every vertex inside the band takes the fast strip path.
 - Otherwise each triangle tests its vertices' clip flags: OR = 0 means emit as is, AND ≠ 0
   means reject, and anything else goes to the Sutherland-Hodgman clipper (near plane and band).

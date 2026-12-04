@@ -6,6 +6,7 @@
 //        stopping the test, using a private Context so the outer test still passes.
 // ================================================================================================
 
+#include "ember/engine/bits.hpp"
 #include "ember/engine/test/test.hpp"
 
 #include <cstdio>
@@ -34,6 +35,33 @@ EMBER_TEST(TestFramework, FailingChecksAreRecorded)
     EMBER_CHECK(!inner.check_near(1.0f, 2.0f, 0.5f, "a", "b", __FILE__, __LINE__));
     EMBER_CHECK_EQ(inner.checks(), 3u);
     EMBER_CHECK_EQ(inner.failures(), 3u);
+}
+
+EMBER_TEST(TestFramework, UlpDistance)
+{
+    // Bit patterns where exactness matters: the EE compiler rounds float literals toward zero.
+    const f32 smallest_normal = bit_cast<f32>(0x00800000u);
+    const f32 largest = bit_cast<f32>(0x7F7FFFFFu);
+
+    EMBER_CHECK_EQ(test::ulp_distance(1.0f, 1.0f), 0u);
+    EMBER_CHECK_EQ(test::ulp_distance(1.0f, bit_cast<f32>(0x3F800001u)), 1u); // The next float after 1.
+    EMBER_CHECK_EQ(test::ulp_distance(bit_cast<f32>(0x3F800001u), 1.0f), 1u);
+    EMBER_CHECK_EQ(test::ulp_distance(0.0f, -0.0f), 0u);
+    EMBER_CHECK_EQ(test::ulp_distance(smallest_normal, -smallest_normal), 0x01000000u); // Across zero.
+    EMBER_CHECK_EQ(test::ulp_distance(-2.0f, bit_cast<f32>(0xC0000001u)), 1u);
+    EMBER_CHECK_EQ(test::ulp_distance(-largest, largest), 0xFEFFFFFEu);
+}
+
+EMBER_TEST(TestFramework, UlpChecks)
+{
+    test::Context inner{};
+    const f32 two_ulps_up = bit_cast<f32>(0x3F800002u);
+    const f32 three_ulps_up = bit_cast<f32>(0x3F800003u);
+    EMBER_CHECK(inner.check_ulps(1.0f, two_ulps_up, 2, "a", "b", __FILE__, __LINE__));
+    EMBER_CHECK(inner.check_ulps(-8.742278e-8f, 0.0f, 2, "sin(pi)", "0", __FILE__, __LINE__)); // Absolute floor.
+    EMBER_CHECK(!inner.check_ulps(1.0f, three_ulps_up, 2, "a", "b", __FILE__, __LINE__));
+    EMBER_CHECK_EQ(inner.checks(), 3u);
+    EMBER_CHECK_EQ(inner.failures(), 1u);
 }
 
 EMBER_TEST(TestFramework, FormatsValues)

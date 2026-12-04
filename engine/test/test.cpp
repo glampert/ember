@@ -153,6 +153,45 @@ bool Context::check_near(f32 a, f32 b, f32 epsilon, const char* a_text, const ch
     return fail(file, line, what);
 }
 
+bool Context::check_ulps(f32 a, f32 b, u32 max_ulps, const char* a_text, const char* b_text, const char* file, int line)
+{
+    const u32 ulps = ulp_distance(a, b);
+    const f32 difference = a > b ? a - b : b - a;
+    const f32 floor = static_cast<f32>(max_ulps) * 5.9604645e-8f; // 2^-24
+
+    if (ulps <= max_ulps || difference <= floor)
+    {
+        return pass();
+    }
+
+    char a_value[48];
+    char b_value[48];
+    format_value(a_value, sizeof(a_value), a);
+    format_value(b_value, sizeof(b_value), b);
+
+    char what[192];
+    std::snprintf(what, sizeof(what), "%s ~ %s within %u ulps (%s vs %s: %u ulps)", a_text, b_text, max_ulps, a_value,
+                  b_value, ulps);
+
+    return fail(file, line, what);
+}
+
+u32 ulp_distance(f32 a, f32 b)
+{
+    // Sign-magnitude bits to a line of integers: -0 and +0 both map to 0.
+    const auto ordered = [](f32 value) -> s64
+    {
+        u32 bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        const s64 magnitude = static_cast<s64>(bits & 0x7FFFFFFFu);
+        return (bits & 0x80000000u) != 0 ? -magnitude : magnitude;
+    };
+
+    const s64 delta = ordered(a) - ordered(b);
+    const s64 distance = delta < 0 ? -delta : delta;
+    return distance > 0xFFFFFFFFll ? 0xFFFFFFFFu : static_cast<u32>(distance);
+}
+
 RunResult run_all(const char* filter)
 {
     const bool filtered = filter != nullptr && filter[0] != '\0';

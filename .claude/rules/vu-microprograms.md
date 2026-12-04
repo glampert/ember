@@ -160,5 +160,7 @@ rewrites lose (a run-length window helped one program 4% and cost another 9%).
   subtracts issue back to back; results stay bit-identical.
 - VU0 asm has no host fallback. Every routine is proven by an on-target test against a scalar
   reference before it replaces scalar code, and the test stays after any edit to an asm block or
-  constraint list (recipe in performance.md). Matrices are row-major with row vectors (D-4) so the
+  constraint list (recipe in performance.md; Ember's are `engine/tests/unit/math/vu0_tests.cpp`
+  against `engine/math/reference.hpp`). VU0 and the EE FPU do not round alike even in the same
+  operation order: compare arithmetic in ulps of the terms' magnitude, verdicts exactly. Matrices are row-major with row vectors (D-4) so the
   ported asm needs no change.

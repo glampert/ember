@@ -44,7 +44,7 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | doom3-bfg-ps2: `src/ps2/system/video_mode.h` | `engine/ps2/gfx/gs/` | display modes |
 | doom3-bfg-ps2: `src/ps2/system/frame_log.{h,cpp}` | `engine/profile/` | frame log, GPU sampler |
 | doom3-bfg-ps2: `src/ps2/debug/{crash_report, stack_trace, scr_print}.*` | `engine/ps2/sys/crash/` | fatal screen |
-| doom3-bfg-ps2: `src/ps2/math/vec_mat.{h,cpp}`, `math.h` | `engine/math/`, `engine/ps2/math/` | VU0 macro-mode routines |
+| doom3-bfg-ps2: `src/ps2/math/vec_mat.{h,cpp}`, `math.h` | `engine/math/scalar.hpp`, `matrix.cpp`, `engine/ps2/math/vu0.hpp` | ported in M1 from commit 7e4b4c9; trigonometry, floor/ceil, rotations, look_at and the VU0 routines (frustum_cull is new); polynomials after the Cephes Math Library |
 | doom3-bfg-ps2: `src/ps2/qwords.h` | `engine/qword.hpp` | ported in M1 from commit 38e200b; `lq`/`sq`/`pcpyld` copies and stores |
 | doom3-bfg-ps2: `src/ps2/common.h` (`CountLeadingZeros`, `CountTrailingZeros`) | `engine/bits.hpp` | ported in M1 from commit 38e200b; `plzcw` |
 | doom3-bfg-ps2: `src/tools/scripts/run_pcsx2_test.py` | `tools/crates/ember-run` | rewritten in Rust |

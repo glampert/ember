@@ -338,55 +338,131 @@ Standard library policy:
 
 ## 5. Math
 
+The math module is in `engine/math/`; `engine/math/math.hpp` includes all of it. Types and the
+vector, matrix and geometry operations are in `namespace ember`. The scalar functions that replace
+`<cmath>` are in `ember::math`.
+
 ```cpp
 namespace ember {
-struct Vec2 { f32 x, y; };
-struct Vec3 { f32 x, y, z; };                     // 12 B storage type, unaligned
-struct alignas(16) Vec4 { f32 x, y, z, w; };
-struct alignas(16) Quat { f32 x, y, z, w; };
-struct alignas(16) Mat4 { Vec4 rows[4]; };       // row-major, row vectors: v' = v * M
-struct Aabb { Vec3 min, max; };
+struct Vec2 { f32 x, y; };                        // operator[]
+struct Vec3 { f32 x, y, z; };                     // 12 B storage type, unaligned; operator[]
+struct alignas(16) Vec4 { f32 x, y, z, w; };      // one qword; operator[]
+struct alignas(16) Quat { f32 x, y, z, w; };      // Quat::identity(); operator[]
+struct alignas(16) Mat4 { Vec4 rows[4]; };        // row-major, row vectors: v' = v * M; Mat4::identity()
+struct Aabb { Vec3 min, max; };                   // Aabb::empty() is inside out
 struct Sphere { Vec3 center; f32 radius; };
-struct Plane { Vec3 normal; f32 d; };
-struct alignas(16) Frustum { Vec4 planes[6]; };
-struct Color { u8 r, g, b, a; };                 // alpha in the native scale: kColorAlphaOpaque is 0x80 (GS) / 0xFF (PC) (D-27)
+struct Plane { Vec3 normal; f32 d; };             // dot(normal, p) + d >= 0 is in front
+struct alignas(16) Frustum { Vec4 nx[2], ny[2], nz[2], d[2]; };   // six planes, transposed (below)
+struct Color { u8 r, g, b, a; };                  // alpha in the native scale: kColorAlphaOpaque is 0x80 (GS) / 0xFF (PC) (D-27)
 
-namespace math {
-constexpr f32 kPi = 3.14159265f;
-constexpr f32 kTwoPi = 6.28318531f;
-EMBER_FORCEINLINE f32 sqrt(f32 x);   // PS2: sqrt.s;  PC: __builtin_sqrtf
-EMBER_FORCEINLINE f32 rsqrt(f32 x);  // PS2: rsqrt.s
-EMBER_FORCEINLINE f32 abs(f32 x);    // PS2: abs.s
-EMBER_FORCEINLINE f32 min(f32 a, f32 b);  EMBER_FORCEINLINE f32 max(f32 a, f32 b);   // min.s / max.s
-EMBER_FORCEINLINE f32 clamp(f32 x, f32 lo, f32 hi);
-f32 floor(f32 x);  f32 ceil(f32 x);  f32 fmod(f32 x, f32 y);
-f32 sin(f32 x);  f32 cos(f32 x);  void sincos(f32 x, f32* s, f32* c);   // same polynomials on both platforms
-f32 tan(f32 x);  f32 atan(f32 x);  f32 atan2(f32 y, f32 x);  f32 asin(f32 x);  f32 acos(f32 x);
-f32 exp(f32 x);  f32 log(f32 x);  f32 pow(f32 x, f32 y);
+namespace math {                                   // scalar.hpp
+constexpr f32 kPi, kTwoPi, kHalfPi;                // bit patterns, rounded to nearest on both platforms
+constexpr f32 kFloatMax, kFloatMin;                // the IEEE limits (the EE's own maximum is 0x7FFFFFFF)
+f32 sqrt(f32 x);  f32 rsqrt(f32 x);  f32 abs(f32 x);  f32 min(f32, f32);  f32 max(f32, f32);   // sqrt.s rsqrt.s abs.s min.s max.s
+f32 clamp(f32 x, f32 lo, f32 hi);  f32 saturate(f32 x);  f32 lerp(f32 a, f32 b, f32 t);
+f32 floor(f32);  f32 ceil(f32);  f32 trunc(f32);  f32 round(f32);  f32 fmod(f32 x, f32 y);
+f32 sin(f32);  f32 cos(f32);  void sincos(f32 x, f32* s, f32* c);  f32 tan(f32);
+f32 atan(f32);  f32 atan2(f32 y, f32 x);  f32 asin(f32);  f32 acos(f32);
+f32 exp(f32);  f32 log(f32);  f32 pow(f32 x, f32 y);
+f32 deg_to_rad(f32);  f32 rad_to_deg(f32);  bool is_finite(f32);  u32 bits_of(f32);  f32 float_from_bits(u32);
 } // namespace math
+#define EMBER_ASSERT_FINITE(value)                 // PC Debug only; nothing on the PS2
 
-Mat4 operator*(const Mat4& a, const Mat4& b);    // PS2: VU0 macro mode (engine/ps2/math/vu0.hpp)
-Vec4 transform(const Vec4& v, const Mat4& m);
-Mat4 perspective(f32 fov_y, f32 aspect, f32 near_z, f32 far_z);   // PS2 variant scales NDC for the guard band
-bool frustum_cull(const Frustum& frustum, const Aabb& box);       // PS2: VU0, 8 corners + mask AND
+// vector.hpp: + - * / per component, dot, cross, length, distance, normalize, min/max/abs, to_vec4, xyz
+Vec3 lerp(const Vec3& a, const Vec3& b, f32 t);              // PS2: VU0
+void lerp_to(Vec4* out, const Vec4& a, const Vec4& b, f32 t); // PS2: VU0; out may alias a or b
+// quat.hpp: from_axis_angle, operator* (a, then b), conjugate, normalize, rotate, nlerp, slerp, to_mat4
+// matrix.hpp
+Mat4 operator*(const Mat4& a, const Mat4& b);    // a, then b. PS2: VU0
+Vec4 transform(const Vec4& v, const Mat4& m);    // PS2: VU0
+Vec4 project(const Vec3& p, const Mat4& m);      // { p, 1 } * m, w kept. PS2: VU0
+Vec3 transform_point(const Vec3& p, const Mat4& m);  Vec3 transform_direction(const Vec3& d, const Mat4& m);
+Mat4 translation(const Vec3&);  Mat4 scaling(const Vec3&);  Mat4 rotation_x/y/z(f32 radians);
+Mat4 trs(const Vec3& t, const Quat& r, const Vec3& s);  Mat4 transpose(const Mat4&);  Mat4 inverse_affine(const Mat4&);
+Mat4 look_at(const Vec3& eye, const Vec3& target, const Vec3& up);
+Mat4 perspective(f32 fov_y, f32 aspect, f32 near_z, f32 far_z);   // the platform's depth range (D-39)
+// geometry.hpp: expand, merge, center, extents, contains, overlaps, transform_aabb, signed_distance,
+// plane_from_points, plane_from_point_normal, extract_frustum, frustum_plane
+bool frustum_cull(const Frustum& frustum, const Aabb& box);       // true = outside. PS2: VU0
+bool frustum_cull(const Frustum& frustum, const Sphere& sphere);
+bool cull_back_facing(const Vec4& eye, const Vec4& v0, const Vec4& v1, const Vec4& v2);   // PS2: VU0
 } // namespace ember
 ```
 
-- **Conventions.** Matrices are row-major and vectors are rows: `v' = v * M`, so a transform
-  chain reads model × view × projection. This keeps the VU0 assembly ported from
-  doom3-bfg-ps2 and quake2-ps2 as it is (decision D-4). PC shaders declare `row_major`.
-- **VU0 macro mode.** Used for 4×4 matrix products, transforms, frustum and bounds tests,
-  joint matrix composition and back-face tests. GCC 15 syntax: `$vf` register prefixes, `"f"`
-  constraints for floats, and fused instruction blocks to hide FMAC latency. Each routine is
-  proven by an on-target test before it replaces scalar code.
-- **Same polynomials on both platforms.** `sin`, `cos`, `atan2` and friends use the same
-  approximations on PC and PS2, so host and target results stay close (decision D-5). Results
-  are still not bit-identical, because the EE rounds by truncation.
-- **EE FPU.** It has no NaN or Inf (`1/0` gives `FLT_MAX`), flushes denormals and truncates on
-  rounding. Engine code never relies on Inf or NaN. Host debug builds assert finiteness at API
-  boundaries, and tests compare with tolerances.
-- **Constant folding.** `constexpr` float values fold under the host compiler's rounding, not
-  the EE's. Golden values in tests come from target runs.
+- **Conventions.**
+  - Matrices are row-major and vectors are rows: `v' = v * M`, so `a * b` applies `a` first and a
+    transform chain reads model × view × projection. This keeps the VU0 assembly ported from
+    doom3-bfg-ps2 as it is (decision D-4). PC shaders declare `row_major`.
+  - Quaternions compose the same way: `to_mat4(a * b) == to_mat4(a) * to_mat4(b)`. That is the
+    reverse of the raw Hamilton product, which `operator*` computes as `hamilton(b, a)`.
+  - Rotations are right-handed: positive angles turn counter-clockwise looking down the axis.
+    View space looks down −z.
+- **Projection (D-39).** `perspective` maps to each platform's clip convention, with larger depth
+  meaning closer on both:
+  - PS2: z/w = +1 at the near plane and −1 at the far plane. This matches VCLIP's |w| tests and the
+    GS's GREATER_EQUAL depth test.
+  - PC: reversed-Z, z/w = 1 at near and 0 at far (Vulkan, GREATER).
+  - NDC +y points down the screen on both, as the GS's and Vulkan's origins are top-left.
+  - The GS guard band (the screen at ±width/4096) is a renderer frame constant (rendering.md), not
+    part of the matrix.
+- **VU0 macro mode.**
+  - Used for 4×4 products, transforms, the Vec3/Vec4 lerps, the box frustum test and the back-face
+    test.
+  - `math::backend` names the implementation: `engine/ps2/math/vu0.hpp` on the PS2, the scalar
+    `engine/math/reference.hpp` elsewhere.
+  - The reference performs VU0's operations in VU0's order (GCC never fuses `a*b + c` on the
+    EE), and the PS2 tests (`math/vu0_tests.cpp`) compare the two on seeded random inputs:
+    - the cull verdicts must agree exactly;
+    - arithmetic is compared in ulps of the sum of the terms' magnitudes, because VU0's and the
+      FPU's multipliers do not round alike. In PCSX2, 61-96% of results are bit-identical and the
+      worst is 2.1 such ulps (matrix product); the tolerance is 4. Each run logs these numbers, and
+      the hardware's are recorded at the M1 gate.
+  - Small vector operations stay scalar: GCC keeps them in FPU registers, and a VU0 round trip
+    through memory would lose that.
+- **Frustum.** `extract_frustum` takes a view-projection matrix (Gribb and Hartmann) and produces
+  unit normals facing inwards, in the order left, right, bottom, top, near, far.
+  - The planes are stored transposed, four per qword, so VU0 tests four at once with seven
+    multiply-accumulates. Planes 6 and 7 are padding that always passes.
+  - `frustum_cull(box)` is the center-extents test `n·c + d + |n|·e < 0` against each plane. It is
+    exact for the planes, so a box beyond a corner can survive.
+- **Same code on both platforms (D-5).**
+  - `sin`, `cos`, `atan2` and the rest are the Cephes single-precision schemes, ported from
+    doom3-bfg-ps2 or written to match. PC and PS2 run the same polynomials.
+  - Results are still not bit-identical:
+    - the EE rounds by truncation;
+    - the EE compiler also rounds decimal float literals toward zero (`0.1f` is `0x3DCCCCCC`
+      there). Constants that must match exactly are therefore bit patterns (`kPi`,
+      `math::float_from_bits`).
+  - `-ffp-contract=off` (D-40) keeps a PC from fusing `a*b + c`, so both platforms round the same
+    operations.
+- **EE FPU.**
+  - It has no Inf or NaN. Its format uses exponent 255 for ordinary numbers, so its largest float
+    is `0x7FFFFFFF`, about 6.8e38.
+  - Division by zero saturates to that maximum. Denormals flush to zero.
+  - The PC versions copy the edge cases that are cheap to copy:
+    - `sqrt(x)` is `sqrt(|x|)`;
+    - `rsqrt(0)` saturates;
+    - `exp` saturates to `kFloatMax` and flushes below `kFloatMin`;
+    - `log(0)` is `-kFloatMax`.
+  - So `normalize(zero)` is zero on both platforms. PC Debug builds assert finiteness at API
+    boundaries (`EMBER_ASSERT_FINITE`).
+- **Accuracy.** Error against the correctly rounded result, in ulps, or in units of 2^-24 near zero.
+  - The numbers are the worst over each function's golden table in `math/scalar_tests.cpp`. The PC
+    sweep against libm over 20,001 points agrees within one ulp more.
+  - Each run logs its worst errors; the hardware column is filled in at the M1 gate.
+  - `pow` is `exp(y·log x)`: log's error is multiplied by |y·ln x|, so its tolerance is
+    2 + 2·|y·ln x| ulps.
+
+| Function | PC | PCSX2 | Hardware | Tolerance |
+|---|---|---|---|---|
+| `sin`, `cos` | 1 | 1 | | 2 |
+| `tan` | 2 | 2 | | 4 |
+| `atan`, `atan2`, `asin`, `acos` | 1 | 1 | | 2 |
+| `exp` | 0 | 1 | | 2 |
+| `log` | 1 | 1 | | 2 |
+| `pow` | 8 | 14 | | 2 + 2·\|y·ln x\| |
+| `sqrt` | 0 | 0 | | 1 |
+| `rsqrt` | 1 | 1 | | 2 |
 
 ## 6. JSON (`ember::json`)
 

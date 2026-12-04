@@ -9,6 +9,8 @@ add_library(ember_engine STATIC
     assert.cpp
     containers/fixed_string.cpp
     log.cpp
+    math/geometry.cpp
+    math/matrix.cpp
     mem/allocator.cpp
     mem/allocator_large.cpp
     mem/allocator_small.cpp

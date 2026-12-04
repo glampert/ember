@@ -138,6 +138,8 @@ target_compile_options(ember_build_settings INTERFACE
     "$<$<COMPILE_LANGUAGE:CXX>:${_ember_cxx_only}>"
     -fno-strict-aliasing
     -fno-math-errno -fno-trapping-math -fno-signed-zeros
+    # The EE never fuses a*b + c; Clang would on arm64. Off, a PC rounds the same operations (D-40).
+    -ffp-contract=off
     -ffunction-sections -fdata-sections
     # __FILE__ in asserts and test failures reads "ember/engine/..." instead of an absolute path.
     "-fmacro-prefix-map=${EMBER_INCLUDE_ROOT}/=")

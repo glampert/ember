@@ -39,6 +39,17 @@ u32 opaque(u32 value)
 
 } // namespace
 
+EMBER_TEST(Bits, BitCast)
+{
+    // In constant expressions too: the bits of 1.0f, and back.
+    static_assert(bit_cast<u32>(1.0f) == 0x3F800000u);
+    static_assert(bit_cast<u32>(bit_cast<f32>(0xC0490FDBu)) == 0xC0490FDBu);
+
+    volatile u32 bits = 0x40000000u; // 2.0f, through memory the optimizer cannot see
+    EMBER_CHECK_EQ(bit_cast<f32>(static_cast<u32>(bits)), 2.0f);
+    EMBER_CHECK_EQ(bit_cast<s32>(0xFFFFFFFFu), -1);
+}
+
 EMBER_TEST(Bits, LeadingZerosEdges)
 {
     EMBER_CHECK_EQ(count_leading_zeros(opaque(0)), 32u);

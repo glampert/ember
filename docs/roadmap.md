@@ -93,8 +93,9 @@ D-31). The renderer slice it needs is pulled forward from M3.
       `IntrusiveList`, `HashMap`, `Pool`/`Handle` (`engine/containers/`; full is a Debug assert,
       D-38).
 - [x] Hashing: FNV-1a 32/64, murmur fmix, `StringId` (Debug name table, collisions fatal).
-- [ ] Math: types, scalar replacements (same polynomials on both platforms), VU0 macro-mode
-      routines with on-target tests.
+- [x] Math: types, scalar replacements (same polynomials on both platforms), VU0 macro-mode
+      routines with on-target tests (`engine/math/`, `engine/ps2/math/vu0.hpp`; projection
+      convention D-39, `-ffp-contract=off` D-40). Hardware accuracy column pending the gate.
 - [ ] JSON reader/writer with its own float parsing.
 - [ ] Time, `EMBER_PROFILE_SCOPE`, `FrameProfiler`.
 

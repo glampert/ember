@@ -16,16 +16,22 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
 
 ## EE FPU
 
-- **No IEEE Inf/NaN on COP1.** Divide by zero saturates to +-FLT_MAX, denormals flush to zero,
-  rounding is toward zero. `normalize(zero)` gives `(0,0,0)` on target and NaN on a host; this once
-  vetoed valid ears in a triangulator (714 faces with holes on target vs 4 on host). Guard
-  degenerate vectors explicitly; never rely on NaN propagation. Host debug builds assert
-  finiteness at API boundaries.
+- **No IEEE Inf/NaN on COP1.** Exponent 255 holds ordinary numbers, so the EE's largest float is
+  `0x7FFFFFFF` (about 6.8e38; the EE compiler's `__FLT_MAX__` is that, a NaN on a PC). Divide by
+  zero saturates to it, denormals flush to zero, rounding is toward zero. Saturated values are
+  not IEEE-representable: compare with `>= math::kFloatMax` (the IEEE maximum), not `==`.
+  `normalize(zero)` gives `(0,0,0)` on target and NaN on a host; this once vetoed valid ears in a
+  triangulator (714 faces with holes on target vs 4 on host). Guard degenerate vectors
+  explicitly; never rely on NaN propagation. Host debug builds assert finiteness at API
+  boundaries.
 - Host test harnesses must emulate the EE FPU (`1/sqrt(0)` gives FLT_MAX), or target-only bugs do
   not reproduce.
-- **`constexpr` float math folds under the host compiler's rounding, not the EE's**: `kPi` folds to
-  `0x40490FDA` on target, not `...DB`. Golden values come from target runs, or read the ELF's
-  `.rodata`; a host harness will not reproduce shipped constant bytes. (quake2-ps2 ps2-platform)
+- **The EE compiler rounds decimal float literals and constant folds toward zero**: `0.1f` is
+  `0x3DCCCCCC` on target (`0x3DCCCCCD` on a PC), pi is `0x40490FDA` (not `...DB`), and
+  `1.17549435e-38f` becomes a denormal (zero at run time). A constant that must be exact on both
+  platforms is a bit pattern (`math::float_from_bits`, `kPi`), and golden test values are stored as
+  bits. A host harness will not reproduce shipped constant bytes; read the ELF's `.rodata`.
+  (quake2-ps2 ps2-platform; measured with GCC 15 for the math module)
 - `double` is libgcc soft-float (banned in engine code, see cpp-style.md). Results are not
   bit-identical between PC and PS2 even with the same polynomials; tests compare with tolerances.
 

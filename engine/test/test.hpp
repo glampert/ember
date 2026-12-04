@@ -128,6 +128,11 @@ public:
 
     bool check_near(f32 a, f32 b, f32 epsilon, const char* a_text, const char* b_text, const char* file, int line);
 
+    // Within max_ulps units in the last place, or within max_ulps * 2^-24 absolutely: near zero
+    // the ulps shrink without bound, so a result such as sin(pi) is judged on the scale of the
+    // function's range instead.
+    bool check_ulps(f32 a, f32 b, u32 max_ulps, const char* a_text, const char* b_text, const char* file, int line);
+
     // A failure found outside the test body (the runner's heap ledger check).
     bool fail(const char* file, int line, const char* what);
 
@@ -155,6 +160,9 @@ struct RunResult
 // Runs every registered test whose "Suite.Name" contains `filter` (all when null or empty).
 RunResult run_all(const char* filter);
 
+// The number of floats between a and b (0 when equal; +0 and -0 are equal). Saturates.
+u32 ulp_distance(f32 a, f32 b);
+
 } // namespace ember::test
 
 #define EMBER_TEST(suite, name)                                                                             \
@@ -166,6 +174,7 @@ RunResult run_all(const char* filter);
 #define EMBER_CHECK(cond) ember_ctx.check(static_cast<bool>(cond), #cond, __FILE__, __LINE__)
 #define EMBER_CHECK_EQ(a, b) ember_ctx.check_eq((a), (b), #a, #b, __FILE__, __LINE__)
 #define EMBER_CHECK_NEAR(a, b, epsilon) ember_ctx.check_near((a), (b), (epsilon), #a, #b, __FILE__, __LINE__)
+#define EMBER_CHECK_ULPS(a, b, max_ulps) ember_ctx.check_ulps((a), (b), (max_ulps), #a, #b, __FILE__, __LINE__)
 
 #define EMBER_REQUIRE(cond)     \
     do                          \

@@ -2,7 +2,8 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: bits.hpp
-// Brief: Bit counting that compiles to one instruction on the EE, and power-of-two helpers.
+// Brief: bit_cast, bit counting that compiles to one instruction on the EE, and power-of-two
+//        helpers.
 //
 // __builtin_clz/__builtin_ctz (and so std::countl_zero/countr_zero) are libgcc calls on the EE.
 // count_leading_zeros() uses the R5900's plzcw instead. On PC these are the <bit> functions.
@@ -15,9 +16,22 @@
 #include "ember/engine/types.hpp"
 
 #include <bit>
+#include <type_traits>
 
 namespace ember
 {
+
+// The bits of `from` reinterpreted as a `To` of the same size, usable in constant expressions.
+// The one place Ember names the compiler builtin (GCC and Clang both have it), so another
+// compiler only needs this changed.
+template<typename To, typename From>
+EMBER_FORCEINLINE constexpr To bit_cast(const From& from)
+{
+    static_assert(sizeof(To) == sizeof(From), "bit_cast between types of different sizes");
+    static_assert(std::is_trivially_copyable_v<To> && std::is_trivially_copyable_v<From>,
+                  "bit_cast needs trivially copyable types");
+    return __builtin_bit_cast(To, from);
+}
 
 // Leading zero bits of `value`: 32 for zero, 0 when bit 31 is set.
 //

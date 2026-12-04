@@ -23,6 +23,12 @@ ember_add_test_executable(ember-unit-tests
         unit/hash_tests.cpp
         unit/log_tests.cpp
         unit/math/color_tests.cpp
+        unit/math/geometry_tests.cpp
+        unit/math/matrix_tests.cpp
+        unit/math/quat_tests.cpp
+        unit/math/scalar_tests.cpp
+        unit/math/vector_tests.cpp
+        unit/math/vu0_tests.cpp
         unit/mem/allocator_tests.cpp
         unit/mem/heap_tests.cpp
         unit/qword_tests.cpp

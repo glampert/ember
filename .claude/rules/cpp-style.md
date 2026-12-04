@@ -122,9 +122,11 @@ paths:
 - No NaN/Inf, truncating rounding and constexpr folding differences: see ps2-platform.md (EE FPU).
 - `-fno-signed-zeros` is the flag that pays: it lets GCC emit branchless `min.s`/`max.s` for
   clamps. `sqrtf`, `fabsf` and `1/sqrtf` already compile to `sqrt.s`/`abs.s`/`rsqrt.s`; `floor`,
-  `ceil`, `sin`, `cos`, `pow` stay libm calls, hence `ember::math`. Reassociation and reciprocal
-  math stay off so scalar code remains bit-exact against the VU0 paths. (doom3-bfg-ps2
-  performance, quake2-ps2 performance)
+  `ceil`, `sin`, `cos`, `pow` stay libm calls, hence `ember::math`. Reassociation, reciprocal math
+  and contraction (`-ffp-contract=off`, D-40) stay off so scalar code performs the operations the
+  VU0 paths perform, in their order; it still is not bit-exact against them (VU0's and the FPU's
+  multipliers round differently: math/vu0_tests.cpp). (doom3-bfg-ps2 performance, quake2-ps2
+  performance)
 
 ## Memory and allocation
 

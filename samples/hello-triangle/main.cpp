@@ -2,13 +2,14 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: main.cpp
-// Brief: hello-triangle: a Gouraud-shaded triangle over a slowly pulsing background, written once
-//        against the game framework and built unchanged for PS2 and PC.
+// Brief: hello-triangle: a Gouraud-shaded triangle turning over a slowly pulsing background,
+//        written once against the game framework and built unchanged for PS2 and PC.
 //        PC:  hello-triangle [--frames N]   (N = 0 runs until the window closes or Esc)
 // ================================================================================================
 
 #include "ember/engine/game/game.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/math/math.hpp"
 
 using namespace ember;
 
@@ -44,10 +45,21 @@ public:
         const f32 width = static_cast<f32>(renderer.width());
         const f32 height = static_cast<f32>(renderer.height());
 
+        // One turn every 600 frames (10 s at 60 Hz), about the triangle's centre.
+        f32 s;
+        f32 c;
+        math::sincos(static_cast<f32>(m_frame % 600) * (math::kTwoPi / 600.0f), &s, &c);
+        const Vec2 centre{ width * 0.5f, height * 0.5f };
+        const auto turned = [&](f32 x, f32 y)
+        {
+            const Vec2 offset{ width * x, height * y };
+            return centre + Vec2{ offset.x * c - offset.y * s, offset.x * s + offset.y * c };
+        };
+
         const renderer::CanvasVertex triangle[] = {
-            { { width * 0.50f, height * 0.10f }, Color::opaque(255, 0, 0) },
-            { { width * 0.85f, height * 0.80f }, Color::opaque(0, 255, 0) },
-            { { width * 0.15f, height * 0.80f }, Color::opaque(0, 0, 255) },
+            { turned(0.0f, -0.4f), Color::opaque(255, 0, 0) },
+            { turned(0.35f, 0.3f), Color::opaque(0, 255, 0) },
+            { turned(-0.35f, 0.3f), Color::opaque(0, 0, 255) },
         };
         renderer.canvas().triangles(triangle);
     }
