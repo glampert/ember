@@ -42,6 +42,7 @@ else()
         pc/renderer/backend.cpp
         pc/sys/thread.cpp
         pc/sys/window.cpp)
-    ember_add_shaders(ember_engine SOURCES pc/shaders/canvas.vert pc/shaders/canvas.frag)
+    ember_add_shaders(ember_engine
+        SOURCES pc/renderer/shaders/canvas.vert pc/renderer/shaders/canvas.frag)
     target_link_libraries(ember_engine PRIVATE glfw ember_volk)
 endif()

@@ -40,7 +40,7 @@ ember/
     │   ├── iop_modules/ember_audio/   # custom IRX sources (C, IOP toolchain)
     │   └── linkfile.ld  boot.cpp      # _ps2sdk_memory_init hook, main entry
     ├── pc/
-    │   ├── sys.hpp sys/  gfx.hpp gfx/vk/  renderer/ audio/ video/ net/  shaders/*.glsl
+    │   ├── sys.hpp sys/  gfx.hpp gfx/vk/  renderer/{shaders/*.glsl} audio/ video/ net/
     │   └── macos/ windows/ linux/
     └── tests/{unit/, smoke/, data/}
 ```

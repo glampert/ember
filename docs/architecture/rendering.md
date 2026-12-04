@@ -484,8 +484,8 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
   for), then a vsync wait. Alpha-blended with `(Cs - Cd) * As + Cd`. No pipelining or double
   buffering: that, and Ember's own `gs`/`dma`/`vif`/`vu` layer, are M3.
 - **PC** (`engine/pc/renderer/backend.cpp`): dynamic-rendering clear plus one pipeline
-  (`pc/shaders/canvas.{vert,frag}`, compiled by `ember_add_shaders` with `glslc`), a host-visible
-  vertex buffer per frame in flight, the same blend equation.
+  (`pc/renderer/shaders/canvas.{vert,frag}`, compiled by `ember_add_shaders` with `glslc`), a
+  host-visible vertex buffer per frame in flight, the same blend equation.
 - `Color` alpha is stored in the platform's native scale (`kColorAlphaOpaque`: 0x80 on the GS,
   0xFF on PC), built with `Color::opaque`/`Color::translucent`, so no backend converts it (D-27).
 - On macOS, Homebrew's validation layer manifest names its library without a path; run with
