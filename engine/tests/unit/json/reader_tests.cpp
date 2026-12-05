@@ -234,10 +234,11 @@ EMBER_TEST(JsonReader, Options)
     EMBER_CHECK(trace(kTrailing, trailing) == "{ k:a [ n:1 n:2 ] } $");
 
     EMBER_CHECK(accepts("/**/[1,]//", both));
-    EMBER_CHECK(!accepts("[1,,2]", trailing));    // one comma only
-    EMBER_CHECK(!accepts("[,]", trailing));       // not before the first element
-    EMBER_CHECK(!accepts("1 /* open", comments)); // unterminated
-    EMBER_CHECK(!accepts("1 / 2", comments));     // a lone slash is no comment
+    EMBER_CHECK(!accepts("[1,,2]", trailing));         // one comma only
+    EMBER_CHECK(!accepts("[,]", trailing));            // not before the first element
+    EMBER_CHECK(!accepts("1 /* open", comments));      // unterminated
+    EMBER_CHECK(!accepts("{\"a\" /* open", comments)); // unterminated between a key and its ':'
+    EMBER_CHECK(!accepts("1 / 2", comments));          // a lone slash is no comment
 }
 
 EMBER_TEST(JsonReader, Numbers)

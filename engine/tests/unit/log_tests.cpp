@@ -171,6 +171,59 @@ EMBER_TEST(Log, FiltersByLevel)
 #endif // EMBER_ENABLE_LOG
 }
 
+EMBER_TEST(Log, EveryLevelAndChannelIsNamed)
+{
+    const log::Level kLevels[] = { log::Level::Trace, log::Level::Info, log::Level::Warning, log::Level::Error,
+                                   log::Level::Fatal };
+    const char* const kLevelNames[] = { "trace", "info", "warning", "error", "FATAL" };
+
+    for (int i = 0; i < array_length(kLevels); ++i)
+    {
+        EMBER_CHECK(std::strcmp(log::level_name(kLevels[i]), kLevelNames[i]) == 0);
+    }
+
+    // Every channel has its own name: a missing case would print "?" (or a neighbour's name).
+    for (u32 i = 0; i < log::kChannelCount; ++i)
+    {
+        const char* name = log::channel_name(static_cast<log::Channel>(i));
+        EMBER_REQUIRE(name != nullptr);
+        EMBER_CHECK(std::strcmp(name, "?") != 0);
+
+        for (u32 j = 0; j < i; ++j)
+        {
+            EMBER_CHECK(std::strcmp(name, log::channel_name(static_cast<log::Channel>(j))) != 0);
+        }
+    }
+    EMBER_CHECK(std::strcmp(log::channel_name(log::Channel::Gfx), "gfx") == 0);
+}
+
+EMBER_TEST(Log, WriteAndTrace)
+{
+    CaptureSink sink;
+    {
+        SinkScope scope{ &sink };
+        EMBER_REQUIRE(scope.added());
+        log::set_min_level(log::Level::Trace);
+
+        log::trace(log::Channel::Physics, "step %d", 3);
+#if EMBER_ENABLE_LOG
+        EMBER_CHECK(std::strcmp(sink.last_line, "[EMBER] trace physics: step 3") == 0);
+#endif // EMBER_ENABLE_LOG
+
+        log::write(log::Level::Error, log::Channel::Net, "code %u", 7u);
+#if EMBER_ENABLE_LOG
+        EMBER_CHECK(sink.last_level == log::Level::Error);
+        EMBER_CHECK(std::strcmp(sink.last_line, "[EMBER] error net: code 7") == 0);
+#endif // EMBER_ENABLE_LOG
+    }
+
+#if EMBER_ENABLE_LOG
+    EMBER_CHECK_EQ(sink.count, 2u);
+#else  // EMBER_ENABLE_LOG
+    EMBER_CHECK_EQ(sink.count, 0u);
+#endif // EMBER_ENABLE_LOG
+}
+
 EMBER_TEST(Log, FiltersByChannel)
 {
     CaptureSink sink;

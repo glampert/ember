@@ -132,6 +132,7 @@ PCSX2 or from hardware captures.
 | Environment | What | Notes |
 |---|---|---|
 | PC `pc-asan` (`-O1`, ASan + UBSan) | all unit tests, smoketests | CI on every push |
+| PC `pc-coverage` (`-O0`, Clang source-based coverage) | unit tests; core's line coverage (§5.1) | CI on every push |
 | PC debug/release (Windows/macOS/Linux) | unit tests | CI |
 | PCSX2 `-batch -elf` with HostFs | unit tests, smoketests | CI once stable; models neither the EE cache nor GS/VU timing, and does not catch VU double-buffer overruns |
 | Real PS2 (ps2link/ps2client, or USB/HDD via wLaunchELF) | unit tests, smoketests, frame-time gates | required for milestone gates |
@@ -143,3 +144,21 @@ PCSX2 caveats from the earlier ports:
   stale.
 - A `TLB Miss` in `_request_end` during `host:` IO is a known flake; re-run before
   investigating.
+
+### 5.1 Coverage
+
+`cmake --workflow --preset pc-coverage` builds the unit tests with Clang's source-based coverage,
+runs them, and reports line coverage per file for core (D-43): the top level of `engine/`,
+`containers`, `json`, `math`, `mem`, `profile`, `test` and `time`, with their host backends
+`pc/mem` and `pc/time`. The run fails below `EMBER_COVERAGE_THRESHOLD` (90%). The table is printed,
+and per-line HTML goes to `build/pc-coverage/coverage/html/index.html`.
+
+What the figure cannot see:
+- **Fatal paths** (`fatal_error`, failed asserts) halt the process, so they count as uncovered.
+- **Folded constants.** A `constexpr` function called with constant operands is evaluated at compile
+  time, so its lines count as uncovered although a test checks the result. On the EE that check
+  then tests the compiler's arithmetic, not the target's: pass the operands through
+  `math_tests::opaque()`.
+- **Code no test instantiates** (a template, an inline function no test includes) has no coverage
+  records, so it neither counts against the figure nor shows in it.
+- Only the PC side of platform code runs; PS2 code is checked in PCSX2.

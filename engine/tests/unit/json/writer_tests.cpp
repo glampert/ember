@@ -118,6 +118,10 @@ EMBER_TEST(JsonWriter, ScalarsAndEscapes)
     EMBER_CHECK(text.ok());
     EMBER_CHECK(text.text() == R"("q\"b\\n\nt\tc\u0001\u001f é/")");
 
+    json::Writer controls{ buffer };
+    controls.string("\r\b\f\x7f");
+    EMBER_CHECK(controls.text() == "\"\\r\\b\\f\x7f\""); // DEL is not a JSON control character
+
     json::Writer numbers{ buffer };
     numbers.begin_array();
     numbers.number(-5);

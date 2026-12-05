@@ -33,6 +33,7 @@ the parent directory as the include root (decision D-7).
 cmake --workflow --preset ps2-debug          # configure + build: engine, tests, samples (PS2)
 cmake --workflow --preset pc-debug           # same for PC
 cmake --workflow --preset pc-asan            # PC + ASan/UBSan at -O1, and runs the unit tests
+cmake --workflow --preset pc-coverage        # PC unit tests with coverage: core lines >= 90%
 cargo build --manifest-path tools/Cargo.toml # ember-run, ember-lint
 
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf       # PCSX2 (Ctrl+C stops)
@@ -44,7 +45,7 @@ tools/target/debug/ember-lint                                                 # 
 ```
 
 - Presets: `ps2-{debug,profile,profile-lto,release,release-lto}` and
-  `pc-{debug,asan,profile,profile-lto,release,release-lto}`. Output goes to
+  `pc-{debug,asan,coverage,profile,profile-lto,release,release-lto}`. Output goes to
   `build/<preset>/bin/`; PCSX2 run artefacts go to `build/<preset>/runs/<name>-<time>/`.
 - VS Code: Shift+Cmd+B builds everything (tools, PS2 debug, PC debug). F5 runs the chosen sample in
   PCSX2, or under lldb on PC.

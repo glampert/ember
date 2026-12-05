@@ -103,6 +103,7 @@ D-31). The renderer slice it needs is pulled forward from M3.
 
 **Gate**
 - At least 90% line coverage of core on host.
+  *Done: 92.0% (5184/5633 lines) under `pc-coverage` (D-43), checked in CI.*
 - Every core test passes on PC (`pc-asan`), in PCSX2 and on hardware.
 - Math results match between EE and host within documented tolerances.
 - A heap stress test (random alloc/free, mixed sizes and alignments) returns all ledgers to

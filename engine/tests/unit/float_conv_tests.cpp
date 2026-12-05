@@ -102,6 +102,14 @@ constexpr ParseCase kParseCases[] = {
     { "1.00000005960464477539", 0x3F800000u },
     { "1.000000059604644775390625", 0x3F800000u },
     { "1.0000000596046447753906250000001", 0x3F800001u },
+    // The same halfway point with its deciding digit past the 128 digits kept: the dropped
+    // nonzero digit still breaks the tie upwards; dropped zeros leave it to even.
+    { "1.000000059604644775390625"
+      "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      "1", 0x3F800001u },
+    { "1.000000059604644775390625"
+      "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      "0", 0x3F800000u },
 };
 // clang-format on
 constexpr u64 kDigest = 0xF3A43F04B962993Eull; // 20000 values, seed 0xF10A7
@@ -155,6 +163,43 @@ EMBER_TEST(FloatConv, GoldenFormat)
         }
 
         EMBER_CHECK_EQ(std::strlen(text), result.size()); // NUL-terminated
+    }
+}
+
+// Floats no text parses back to print nine digits, rounded to nearest. On the EE exponent 0 reads
+// as zero and exponent 255 is a value past the IEEE maximum; on a PC they are denormals, and Inf
+// and NaN.
+EMBER_TEST(FloatConv, OutsideTheParseableRange)
+{
+    // clang-format off
+    const FormatCase kCases[] = {
+#if EMBER_PLATFORM_PS2
+        { 0x00000001u, "0" },
+        { 0x807FFFFFu, "-0" },
+        { 0x7F800000u, "3.40282367e+38" },
+        { 0x7FFFFFFFu, "6.80564693e+38" },
+        { 0xFF800001u, "-3.40282407e+38" },
+#else  // EMBER_PLATFORM_PS2
+        { 0x00000001u, "1.40129846e-45" },
+        { 0x00000002u, "2.80259693e-45" }, // rounds up
+        { 0x807FFFFFu, "-1.17549421e-38" },
+        { 0x7F800000u, "inf" },
+        { 0xFF800000u, "-inf" },
+        { 0x7FC00000u, "nan" },
+        { 0xFFC00001u, "nan" }, // no sign on a NaN
+#endif // EMBER_PLATFORM_PS2
+    };
+    // clang-format on
+
+    for (const FormatCase& entry : kCases)
+    {
+        char text[kMaxFloatChars];
+        const std::string_view result = format(bit_cast<f32>(entry.bits), text);
+
+        if (!EMBER_CHECK(result == std::string_view{ entry.text }))
+        {
+            log::error(log::Channel::Test, "  0x%08x formats as \"%s\", expected \"%s\"", entry.bits, text, entry.text);
+        }
     }
 }
 

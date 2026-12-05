@@ -80,6 +80,7 @@ only (decision D-2).
 | `ps2-release` / `ps2-release-lto` | ee-gcc | `-O3` (+`-flto`) | RELEASE only |
 | `pc-debug` | clang | `-O0 -g` | same as ps2-debug |
 | `pc-asan` | clang | `-O1 -g -fno-omit-frame-pointer` + ASan/UBSan | same as ps2-debug |
+| `pc-coverage` | clang | `-O0 -g` + source-based coverage | same as ps2-debug; builds the `coverage` target |
 | `pc-profile` / `pc-profile-lto` | clang | `-O3` (+`-flto`) | same as ps2-profile |
 | `pc-release` / `pc-release-lto` | clang | `-O3` (+`-flto`) | RELEASE only |
 | `iop` (sub-build) | iop-gcc | `-Os` | builds `ember_audio.irx` |
@@ -89,6 +90,10 @@ Notes:
 - Profile has **no asserts**, so its performance stays close to Release. It keeps logging, the
   profiler and the debug link.
 - ASan/UBSan builds use `-O1`, so they run fast enough for smoketests.
+- `pc-coverage` (`EMBER_COVERAGE`) instruments with `-fprofile-instr-generate -fcoverage-mapping`
+  and skips dead stripping. Its workflow builds the `coverage` target: the unit tests run, and
+  `cmake/EmberCoverage.cmake` reports core's line coverage and fails below
+  `EMBER_COVERAGE_THRESHOLD` (90, the M1 gate). See debug-and-testing.md §5.1.
 - doom3-bfg-ps2 measured `-O3` adding 0.7 MB of code for no gain over `-O2`. Ember uses `-O3`
   as specified and re-measures at milestone M5; cold code may move to `-Os` per file
   (decision D-9).
@@ -225,7 +230,7 @@ GitHub Actions. Changes that touch only documentation skip CI (`paths-ignore: do
 
 | Workflow | Jobs |
 |---|---|
-| `engine.yml` | **ps2**: builds all 5 PS2 presets plus the IOP sub-build, in the `ghcr.io/ps2dev/ps2sdk` image pinned by digest, with Rust installed for oxide-vusl. **pc-linux**: `pc-debug`, `pc-asan` (runs unit tests and smoketests), `pc-release`. **pc-macos**, **pc-windows**: debug and release builds plus unit tests. **ps2-tests**: runs the unit-test ELF in headless PCSX2 through `ember-run` once that is stable (milestone M1+) |
+| `engine.yml` | **ps2**: builds all 5 PS2 presets plus the IOP sub-build, in the `ghcr.io/ps2dev/ps2sdk` image pinned by digest, with Rust installed for oxide-vusl. **pc-linux**: `pc-debug`, `pc-asan` (runs unit tests and smoketests), `pc-coverage` (core line coverage, fails below 90%), `pc-release`. **pc-macos**, **pc-windows**: debug and release builds plus unit tests. **ps2-tests**: runs the unit-test ELF in headless PCSX2 through `ember-run` once that is stable (milestone M1+) |
 | `tools.yml` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; checks that generated format headers are up to date |
 
 Other rules:

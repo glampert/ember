@@ -60,6 +60,12 @@ proofs are in performance.md.
   debug/release run unit tests on Windows, macOS and Linux. Host tests check runtime logic only;
   the PS2 compile (`ps2-*` presets) stays the compile check (ps2sdk headers differ and GCC-only
   warnings are missed on Clang).
+- `pc-coverage` measures core's line coverage (debug-and-testing.md §5.1, D-43); new core code keeps it
+  at 90% or more. Read the HTML for the uncovered lines and test the behaviour behind them, not
+  the figure.
+- **Constant operands fold at compile time**: a `constexpr` math call with literal operands is
+  evaluated by the compiler (under host rounding, on the EE too), so the check never runs target
+  arithmetic and coverage shows the lines unrun. Pass operands through `math_tests::opaque()`.
 - **ASan cannot see an overrun that stays inside one object** (a member array reading into the next
   member). Heap-allocate the object under test so writes past its end hit the redzone, poison what
   must not be read (`ASAN_POISON_MEMORY_REGION`, unpoison after the call), give outputs exact-size

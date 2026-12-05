@@ -3,8 +3,8 @@
 // License: MIT OR Apache-2.0
 // File: math_test_support.hpp
 // Brief: Test support for the math tests: a seeded random generator for floats, per-component
-//        near checks for vectors, quaternions and matrices, and the error measure the accuracy
-//        tests report.
+//        near checks for vectors, quaternions and matrices, the error measure the accuracy tests
+//        report, and opaque() to keep an operation from folding at compile time.
 // ================================================================================================
 #pragma once
 
@@ -13,6 +13,17 @@
 
 namespace ember::math_tests
 {
+
+// Returns `value` unknown to the optimizer. The math types are constexpr: with constant operands
+// both compilers fold an operation at compile time (under host rounding, on the EE as well), so the
+// check never runs the code under test. Pass operands through opaque() to test the target's
+// arithmetic.
+template<typename T>
+T opaque(T value)
+{
+    asm volatile("" : "+m"(value));
+    return value;
+}
 
 // xorshift32: the same sequence on every platform for a given seed.
 class Random final

@@ -3,8 +3,8 @@
 // License: MIT OR Apache-2.0
 // File: frame_profiler_tests.cpp
 // Brief: FrameProfiler and EMBER_PROFILE_SCOPE: nesting and order, scopes outside a frame, the
-//        double buffer, the marker and depth limits, stats and the slowest frame, and the cost of
-//        a scope (logged). Release builds check that the stubs record nothing.
+//        double buffer, the marker and depth limits, stats and the slowest frame, the exit report,
+//        and the cost of a scope (logged). Release builds check that the stubs record nothing.
 //
 // Each test owns its profiler on the heap: three frames of markers are too big for a PS2 stack.
 // ================================================================================================
@@ -43,11 +43,48 @@ bool contains(const profile::Marker& outer, const profile::Marker& inner)
 void spin_us(u32 us)
 {
     const u32 start = time::cycles();
-    const u32 span = us * (time::kCyclesPerSecond / 1'000'000);
+    // Not us * (kCyclesPerSecond / 1'000'000): the EE's 294.912 cycles per microsecond would
+    // truncate to 294 and spin short.
+    const u32 span = static_cast<u32>(u64{ us } * time::kCyclesPerSecond / 1'000'000);
 
     while (time::cycles() - start < span)
     {
     }
+}
+
+// Keeps every line logged while it is installed (the report's lines).
+class ReportSink final : public log::Sink
+{
+public:
+    ReportSink() { m_added = log::add_sink(this); }
+    ~ReportSink() override { log::remove_sink(this); }
+    ReportSink(const ReportSink&) = delete;
+    ReportSink& operator=(const ReportSink&) = delete;
+
+    void write(log::Level, log::Channel channel, const char* line) override
+    {
+        if (channel == log::Channel::Core && count < kMaxLines)
+        {
+            // Past the "[EMBER] info core: " prefix.
+            const char* text = std::strstr(line, "core: ");
+            std::strncpy(lines[count], text != nullptr ? text + 6 : line, sizeof(lines[count]) - 1);
+            ++count;
+        }
+    }
+
+    bool added() const { return m_added; }
+
+    static constexpr u32 kMaxLines = 8;
+    char lines[kMaxLines][96] = {};
+    u32 count = 0;
+
+private:
+    bool m_added = false;
+};
+
+bool starts_with(const char* text, const char* prefix)
+{
+    return std::strncmp(text, prefix, std::strlen(prefix)) == 0;
 }
 
 void nest(profile::FrameProfiler& profiler, u32 levels)
@@ -220,6 +257,53 @@ EMBER_TEST(FrameProfiler, StatsAndSlowestFrame)
     profiler->reset_stats();
     EMBER_CHECK_EQ(profiler->stats().frames, 0u);
     EMBER_CHECK(profiler->slowest_frame().markers.empty());
+}
+
+EMBER_TEST(FrameProfiler, LogReport)
+{
+    const mem::UniquePtr<profile::FrameProfiler> profiler = make_profiler();
+
+    {
+        // Nothing measured: no report.
+        ReportSink sink;
+        EMBER_REQUIRE(sink.added());
+        profile::log_report(*profiler);
+        EMBER_CHECK_EQ(sink.count, 0u);
+    }
+
+    for (u32 index = 0; index < 2; ++index)
+    {
+        profiler->begin_frame(index);
+        {
+            const profile::Scope outer{ *profiler, "outer" };
+            const profile::Scope inner{ *profiler, "inner" };
+            spin_us(index == 1 ? 1000 : 0);
+        }
+        profiler->end_frame();
+    }
+
+    ReportSink sink;
+    EMBER_REQUIRE(sink.added());
+    profile::log_report(*profiler);
+
+    // The stats, the slowest frame, then its markers indented by depth.
+    EMBER_REQUIRE(sink.count == 4);
+    EMBER_CHECK(starts_with(sink.lines[0], "Frames: 2, mean "));
+    EMBER_CHECK(std::strstr(sink.lines[0], " (frame 1)") != nullptr);
+    EMBER_CHECK(starts_with(sink.lines[1], "Slowest frame 1: "));
+    EMBER_CHECK(std::strstr(sink.lines[1], " us, 2 markers, 0 dropped") != nullptr);
+    EMBER_CHECK(starts_with(sink.lines[2], "  outer "));
+    EMBER_CHECK(starts_with(sink.lines[3], "    inner "));
+
+    // The slowest frame spun 1000 us: its maximum reads at least that (whole microseconds).
+    const char* max = std::strstr(sink.lines[0], "max ");
+    EMBER_REQUIRE(max != nullptr);
+    u32 max_us = 0;
+    for (const char* c = max + 4; *c >= '0' && *c <= '9'; ++c)
+    {
+        max_us = max_us * 10 + static_cast<u32>(*c - '0');
+    }
+    EMBER_CHECK(max_us >= 1000);
 }
 
 EMBER_TEST(FrameProfiler, MacroRecordsIntoTheGlobalProfiler)

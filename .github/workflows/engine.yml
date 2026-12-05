@@ -48,12 +48,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [pc-debug, pc-asan, pc-release]
+        preset: [pc-debug, pc-asan, pc-coverage, pc-release]
     steps:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang ninja-build glslc xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+          sudo apt-get install -y clang llvm ninja-build glslc xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
       - uses: actions/checkout@v5
         with:
           submodules: recursive
@@ -62,7 +62,9 @@ jobs:
         working-directory: ember
         run: cmake --workflow --preset ${{ matrix.preset }}
       - name: Unit tests
-        if: matrix.preset != 'pc-asan'   # the pc-asan workflow preset already ran them
+        # The pc-asan workflow preset already ran them; pc-coverage's `coverage` target runs them and
+        # fails below the core line-coverage threshold.
+        if: matrix.preset != 'pc-asan' && matrix.preset != 'pc-coverage'
         working-directory: ember
         run: ./build/${{ matrix.preset }}/bin/ember-unit-tests
 

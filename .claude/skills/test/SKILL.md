@@ -10,6 +10,7 @@ description: Run Ember's unit tests on PC (ASan/UBSan) and on the PS2 build in P
 ```sh
 cmake --workflow --preset pc-asan                      # build + run unit tests under ASan/UBSan (-O1)
 tools/target/debug/ember-run test build/pc-asan/bin/ember-unit-tests -- Suite.Name   # filtered
+cmake --workflow --preset pc-coverage                  # core line coverage; fails below 90%
 cmake --workflow --preset ps2-debug && cargo build -q --manifest-path tools/Cargo.toml
 tools/target/debug/ember-run test build/ps2-debug/bin/ember-unit-tests.elf           # PCSX2
 ```

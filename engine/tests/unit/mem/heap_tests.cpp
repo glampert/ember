@@ -9,6 +9,7 @@
 // ================================================================================================
 
 #include "ember/engine/hash.hpp"
+#include "ember/engine/log.hpp"
 #include "ember/engine/mem/allocator.hpp"
 #include "ember/engine/mem/deferred_object.hpp"
 #include "ember/engine/mem/linear_arena.hpp"
@@ -104,6 +105,111 @@ EMBER_TEST(Heap, LedgersFollowAllocations)
     mem::free(block);
     EMBER_CHECK_EQ(mem::total_stats().count, total_before.count);
     EMBER_CHECK_EQ(mem::tag_stats(mem::Tag::Tests).count, tag_before.count);
+}
+
+EMBER_TEST(Heap, ResetPeaks)
+{
+    void* block = mem::alloc(4096, mem::Tag::Tests);
+    EMBER_REQUIRE(block != nullptr);
+    mem::free(block);
+
+    // The block is gone but the peaks remember it, until reset_peaks() brings them down to now.
+    const mem::Stats total = mem::total_stats();
+    EMBER_CHECK(total.peak_backing_bytes >= total.backing_bytes + 4096);
+#if EMBER_ENABLE_MEM_TRACKING
+    const mem::Stats tag = mem::tag_stats(mem::Tag::Tests);
+    EMBER_CHECK(tag.peak_requested_bytes >= tag.requested_bytes + 4096);
+#endif // EMBER_ENABLE_MEM_TRACKING
+
+    mem::reset_peaks();
+
+    const mem::Stats reset = mem::total_stats();
+    EMBER_CHECK_EQ(reset.peak_backing_bytes, reset.backing_bytes);
+    EMBER_CHECK_EQ(reset.peak_requested_bytes, reset.requested_bytes);
+#if EMBER_ENABLE_MEM_TRACKING
+    const mem::Stats reset_tag = mem::tag_stats(mem::Tag::Tests);
+    EMBER_CHECK_EQ(reset_tag.peak_backing_bytes, reset_tag.backing_bytes);
+    EMBER_CHECK_EQ(reset_tag.peak_requested_bytes, reset_tag.requested_bytes);
+#endif // EMBER_ENABLE_MEM_TRACKING
+}
+
+EMBER_TEST(Heap, LedgersEqualNamesTheChangedTag)
+{
+    const mem::LedgerSnapshot before = mem::ledger_snapshot();
+    mem::Tag changed = mem::Tag::Core;
+    EMBER_CHECK(mem::ledgers_equal(before, before, &changed));
+
+    // A tag and the total: the tag is named.
+    mem::LedgerSnapshot after = before;
+    after.total.count += 1;
+    after.tags[static_cast<u32>(mem::Tag::Audio)].count += 1;
+    EMBER_CHECK(!mem::ledgers_equal(before, after, &changed));
+    EMBER_CHECK(changed == mem::Tag::Audio);
+
+    // Only the total, as in builds without tracking.
+    after = before;
+    after.total.requested_bytes += 8;
+    EMBER_CHECK(!mem::ledgers_equal(before, after, &changed));
+    EMBER_CHECK(changed == mem::kInvalidTag);
+
+    // Peaks are not part of a snapshot's comparison.
+    after = before;
+    after.total.peak_backing_bytes += 64;
+    EMBER_CHECK(mem::ledgers_equal(before, after, &changed));
+}
+
+EMBER_TEST(Heap, TagNames)
+{
+    // Every tag has its own name: a missing case would print "?" (or a neighbour's name).
+    for (u32 i = 0; i < mem::kTagCount; ++i)
+    {
+        const char* name = mem::tag_name(static_cast<mem::Tag>(i));
+        EMBER_REQUIRE(name != nullptr);
+        EMBER_CHECK(std::strcmp(name, "?") != 0);
+
+        for (u32 j = 0; j < i; ++j)
+        {
+            EMBER_CHECK(std::strcmp(name, mem::tag_name(static_cast<mem::Tag>(j))) != 0);
+        }
+    }
+    EMBER_CHECK(std::strcmp(mem::tag_name(mem::Tag::Tests), "Tests") == 0);
+}
+
+EMBER_TEST(Heap, LogLedgers)
+{
+    // Counts the mem channel's lines and keeps the first.
+    class Sink final : public log::Sink
+    {
+    public:
+        void write(log::Level, log::Channel channel, const char* line) override
+        {
+            if (channel == log::Channel::Mem && count++ == 0)
+            {
+                std::strncpy(first, line, sizeof(first) - 1);
+            }
+        }
+
+        char first[log::kMaxLineLength] = {};
+        u32 count = 0;
+    };
+
+    Sink sink;
+    EMBER_REQUIRE(log::add_sink(&sink));
+    void* block = mem::alloc(32, mem::Tag::Tests); // at least one live tag to list
+    mem::log_ledgers("ledgers");
+    mem::free(block);
+    log::remove_sink(&sink);
+
+#if EMBER_ENABLE_LOG
+    EMBER_CHECK(std::strstr(sink.first, "mem: ledgers: total requested=") != nullptr);
+    #if EMBER_ENABLE_MEM_TRACKING
+    EMBER_CHECK(sink.count >= 2); // the total, then each live tag
+    #else                         // EMBER_ENABLE_MEM_TRACKING
+    EMBER_CHECK_EQ(sink.count, 1u);
+    #endif                        // EMBER_ENABLE_MEM_TRACKING
+#else                             // EMBER_ENABLE_LOG
+    EMBER_CHECK_EQ(sink.count, 0u);
+#endif                            // EMBER_ENABLE_LOG
 }
 
 EMBER_TEST(Heap, EveryAlignment)
