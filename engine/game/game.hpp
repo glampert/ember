@@ -72,7 +72,8 @@ int run(Game& game, int argc, char** argv);
 
 namespace detail
 {
-// The value of `--frames N` in the command line, or 0 (no limit).
+// The value of `--frames N` in the command line, or 0 (no limit). Scans from argv[0]: PCSX2's
+// -gameargs passes the arguments with no program name first.
 u32 parse_max_frames(int argc, const char* const* argv);
 } // namespace detail
 

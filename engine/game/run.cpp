@@ -36,7 +36,8 @@ u32 parse_max_frames(int argc, const char* const* argv)
 {
     u32 max_frames = 0;
 
-    for (int i = 1; i + 1 < argc; ++i)
+    // From argv[0]: PCSX2's -gameargs passes the arguments with no program name first.
+    for (int i = 0; i + 1 < argc; ++i)
     {
         if (std::strcmp(argv[i], "--frames") == 0)
         {

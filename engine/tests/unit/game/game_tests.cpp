@@ -47,9 +47,14 @@ EMBER_TEST(Game, ParsesMaxFrames)
     const char* frames[] = { "game", "--frames", "120" };
     const char* dangling[] = { "game", "--frames" };
     const char* other[] = { "game", "--fullscreen", "--frames", "7" };
+    const char* unnamed[] = { "--frames", "300" }; // PCSX2 -gameargs: no program name
+    const char* dangling_unnamed[] = { "--frames" };
 
+    EMBER_CHECK_EQ(game::detail::parse_max_frames(0, nullptr), 0u);
     EMBER_CHECK_EQ(game::detail::parse_max_frames(array_length(none), none), 0u);
     EMBER_CHECK_EQ(game::detail::parse_max_frames(array_length(frames), frames), 120u);
     EMBER_CHECK_EQ(game::detail::parse_max_frames(array_length(dangling), dangling), 0u);
     EMBER_CHECK_EQ(game::detail::parse_max_frames(array_length(other), other), 7u);
+    EMBER_CHECK_EQ(game::detail::parse_max_frames(array_length(unnamed), unnamed), 300u);
+    EMBER_CHECK_EQ(game::detail::parse_max_frames(array_length(dangling_unnamed), dangling_unnamed), 0u);
 }

@@ -47,6 +47,8 @@ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown
   the mean and maximum frame time and the slowest frame's scopes ([core.md §7](core.md#7-time-and-profiling)).
 - **Hooks are virtual** (one call per hook per frame), as `world::System` is (D-19, D-26).
 - **`--frames N`** ends the run after N frames (smoketests, CI); 0 or absent runs until quit.
+  The scan starts at `argv[0]`: PCSX2's `-gameargs "--frames N"` passes the arguments with no
+  program name first.
 - The log keeps the lines tools rely on: the start-up banner, `Ran N frames` and
   `Goodbye (exit code N)`.
 
