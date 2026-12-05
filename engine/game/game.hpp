@@ -34,7 +34,7 @@ struct Config
 struct FrameInfo
 {
     u32 index; // Frames since the loop started.
-    f32 dt;    // Seconds per frame: a fixed 1/60 until the time module (milestone M1).
+    f32 dt;    // Seconds per tick: fixed (1/60; 1/50 with PAL in M3), not measured: overview.md §3.
 };
 
 class Game

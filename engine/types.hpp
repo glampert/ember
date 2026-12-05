@@ -13,8 +13,8 @@
 
 #include "ember/engine/config.hpp"
 
-#include <cstddef>
 #include <climits>
+#include <cstddef>
 
 #if EMBER_PLATFORM_PS2
     #include <tamtypes.h>
@@ -23,25 +23,25 @@
 namespace ember
 {
 
-using u8  = unsigned char;
+using u8 = unsigned char;
 using u16 = unsigned short;
 using u32 = unsigned int;
 using u64 = unsigned long long;
 
-using s8  = signed char;
+using s8 = signed char;
 using s16 = short;
 using s32 = int;
 using s64 = long long;
 
-using f32   = float;
+using f32 = float;
 using usize = std::size_t;
 using isize = std::ptrdiff_t;
 
 #if EMBER_PLATFORM_PS2
-    using u128 = ::u128; // tamtypes.h: unsigned int __attribute__((mode(TI)))
-#else // EMBER_PLATFORM_PS2
-    using u128 = unsigned __int128;
-#endif // EMBER_PLATFORM_PS2
+using u128 = ::u128; // tamtypes.h: unsigned int __attribute__((mode(TI)))
+#else                // EMBER_PLATFORM_PS2
+using u128 = unsigned __int128;
+#endif               // EMBER_PLATFORM_PS2
 
 // The 128-bit DMA/VIF/GIF transfer unit. Same members and layout as ps2sdk's qword_t, but
 // 16-byte aligned: on the EE ABI qword_t (and u128) is only 8-byte aligned, and lq/sq silently
@@ -64,7 +64,8 @@ static_assert(sizeof(Qword) == 16 && alignof(Qword) == 16);
 
 #if EMBER_PLATFORM_PS2
 
-static_assert(__is_same(u32, ::u32) && __is_same(u64, ::u64) && __is_same(s32, ::s32), "ember types must match tamtypes.h");
+static_assert(__is_same(u32, ::u32) && __is_same(u64, ::u64) && __is_same(s32, ::s32),
+              "ember types must match tamtypes.h");
 static_assert(sizeof(Qword) == sizeof(::qword_t), "layout-compatible with qword_t");
 
 inline ::qword_t* to_sdk(Qword* qword)
@@ -93,6 +94,12 @@ constexpr int array_length(const T (&)[N])
 
 #define EMBER_PRINTF_FMT(fmt_index, first_arg) __attribute__((format(printf, fmt_index, first_arg)))
 #define EMBER_RESTRICT __restrict
+
+// Token pasting after expansion, and a name unique in the translation unit for a local a macro
+// declares (EMBER_PROFILE_SCOPE's RAII object).
+#define EMBER_CONCAT_IMPL(a, b) a##b
+#define EMBER_CONCAT(a, b) EMBER_CONCAT_IMPL(a, b)
+#define EMBER_UNIQUE_NAME(prefix) EMBER_CONCAT(prefix, __COUNTER__)
 
 #if defined(__clang__)
     #define EMBER_COLD_FN __attribute__((cold, noinline))

@@ -1,8 +1,8 @@
 # Core Library
 
 The core library sits at the top level of `engine/` and is shared by every platform. It lives
-in `namespace ember`, with a few sub-namespaces: `log`, `mem`, `math`, `json`, `profile` and
-`test`. See [overview.md](overview.md) for the layering.
+in `namespace ember`, with a few sub-namespaces: `log`, `mem`, `math`, `json`, `time`, `profile`
+and `test`. See [overview.md](overview.md) for the layering.
 
 ## 1. Types and attributes (`engine/types.hpp`)
 
@@ -580,27 +580,115 @@ class Writer {                                     // into a caller's buffer
 
 ## 7. Time and profiling
 
-```cpp
-namespace ember::sys {
-u64 ticks();                 // PS2: COP0 Count (EE cycles, 294.912 MHz); PC: steady clock
-f32 ticks_to_ms(u64 ticks);
-}
+### 7.1 Clocks (`engine/time/time.hpp`, `ember::time`)
 
-namespace ember::profile {
-#define EMBER_PROFILE_SCOPE(name)   /* stripped when !EMBER_ENABLE_PROFILER */
-struct Marker { u32 begin; u32 end; StringId name; u8 depth; u8 thread; };
-class FrameProfiler {        // per-frame marker ring, double-buffered
-public:
-    void begin_frame(u32 frame);
-    void end_frame();
-    std::span<const Marker> last_frame() const;
-};
-class FrameLog;              // FLOG rows kept in RAM, written to a file once (port of doom3 frame_log)
-class GpuSampler;            // PS2: splits GS/VU wait time from VIF1_STAT / GIF_STAT / VPU-STAT
+```cpp
+namespace ember::time {
+u64 now();                        // monotonic, never wraps
+constexpr u64 kTicksPerSecond;    // PS2 147,456,000 (bus clock); PC 1,000,000,000
+u32 cycles();                     // cheap, wraps: subtract as u32
+constexpr u32 kCyclesPerSecond;   // PS2 294,912,000 (EE clock); PC 1,000,000,000
+
+f32 ticks_to_seconds(u64);  f32 ticks_to_ms(u64);  u64 ms_to_ticks(u32 ms);
+f32 cycles_to_us(u32);      f32 cycles_to_ms(u32);
 }
 ```
 
-- Markers are shown live in the ImGui profiler window.
+There are two clocks because the PS2 has no single counter that is both cheap and wide (D-42):
+
+| | `now()` | `cycles()` |
+|---|---|---|
+| PS2 source | ps2sdk's T2 system time (`GetTimerSystemTime`) | COP0 Count (`mfc0 $9`), inline |
+| Resolution | 1.74 µs (T2 counts every 256th bus tick) | 3.4 ns |
+| Range | 64 bits, never wraps | wraps every 14.6 s |
+| Cost | interrupts off and on, uncached timer reads | one instruction |
+| Where | any thread; not an interrupt handler | anywhere, handlers included |
+| PC | nanoseconds (CLOCK_UPTIME_RAW, CLOCK_MONOTONIC, QPC) | the low 32 bits of `now()`, wraps every 4.29 s |
+
+- Use `now()` for wall time: frame pacing, timeouts, load times. Use `cycles()` for short spans:
+  profiler markers and waits under a few seconds.
+- The conversions divide by exact constants, so whole units convert exactly. They avoid the EE's
+  64-bit libgcc calls: a u64 becomes f32 through its two u32 halves (u64 to f32 is a libgcc call,
+  possibly through software `double`), and `ms_to_ticks` is a widening multiply. ps2sdk's
+  `TimerUSec2BusClock` overflows at 30 s; `ms_to_ticks` is exact for every u32.
+- ember-lint's `time-api` rule flags clock reads (`GetTimerSystemTime`, `clock_gettime`,
+  `mach_absolute_time`, `QueryPerformanceCounter`) and ps2sdk's timer conversions outside
+  `engine/ps2/time/` and `engine/pc/time/`; `<chrono>` and `<ctime>` are banned headers.
+- `FrameInfo::dt` is not measured: gameplay runs on a fixed tick (overview.md §3, game.md).
+
+### 7.2 Frame profiler (`engine/profile/frame_profiler.hpp`, `ember::profile`)
+
+```cpp
+namespace ember::profile {
+constexpr u32 kMaxMarkers = 512, kMaxDepth = 32;
+struct Marker { const char* name; u32 begin; u32 end; u8 depth; };   // cycles since the frame began
+struct FrameView { u32 index; u32 cycles; u32 dropped; std::span<const Marker> markers; };
+struct FrameStats { u32 frames; u64 total_cycles; u32 max_cycles; u32 max_index; };
+
+class FrameProfiler final {
+public:
+    void begin_frame(u32 index);
+    void end_frame();
+    FrameView last_frame() const;      // the previous complete frame
+    FrameView slowest_frame() const;   // a copy of the longest frame since reset_stats()
+    const FrameStats& stats() const;
+    void reset_stats();
+};
+FrameProfiler& frame_profiler();       // the one EMBER_PROFILE_SCOPE records into
+void log_report(const FrameProfiler&); // stats and the slowest frame's scopes
+
+#define EMBER_PROFILE_SCOPE(name)      // name: a string literal
+}
+```
+
+- **Markers.** `EMBER_PROFILE_SCOPE("render")` records when its scope began and ended, in
+  `time::cycles()` since `begin_frame`, and its nesting depth. Markers are kept in the order they
+  began, which with the depths is the call tree.
+- **Names are string literals**, not StringId: Profile builds keep no StringId names (D-32), and
+  a literal costs nothing. The macro rejects anything else at compile time (D-42).
+- **Double-buffered.** `last_frame()` is the previous complete frame and stays valid while the
+  next one records. The profiler also keeps frame-time stats and a copy of the slowest frame,
+  made only when the maximum moves. Call `reset_stats()` at the phase to measure (after loading).
+- **Limits.**
+  - Past `kMaxMarkers` markers in a frame, or `kMaxDepth` levels, markers are counted as
+    `dropped` and not recorded; the children of a dropped scope are dropped too.
+  - Scopes outside `begin_frame`/`end_frame` (init, loading) record nothing.
+  - A scope still open at `end_frame` is a Debug assert; otherwise it ends with the frame.
+  - A frame longer than `cycles()`'s wrap (4.29 s on a PC, as under a debugger; 14.6 s on the
+    PS2) reads short.
+- **Threads.** Main thread only until M2's threads: a Debug assert checks that markers come from
+  the thread that called `begin_frame`. M2 decides per-thread recording.
+- **Storage.** No allocation: the global profiler is a `constinit` object in .bss holding three
+  frames of markers (24 KiB on the PS2, 36 KiB on a PC).
+- **Cost.** A scope is two `cycles()` reads, a marker store and a stack push and pop, plus calls
+  GCC keeps out of line at `-O3`. Measured by `FrameProfiler.CostPerScope`: 19 ns on an
+  Apple-silicon Mac (pc-profile), most of it the two clock reads; 45 EE cycles (152 ns) in PCSX2
+  (ps2-profile), 471 ns in ps2-debug. PCSX2 charges per instruction and has no cache, so the
+  console figure is an M1 hardware-run item.
+- **Compile-out.** With `EMBER_ENABLE_PROFILER` 0 (Release) the classes are empty stubs and the
+  macro compiles to nothing; it still accepts only a string literal, so Release cannot break what
+  Profile builds.
+- **The game loop** opens a frame per iteration with `update`, `render` and `present` scopes, and
+  in profiler builds logs the report after `Ran N frames` (game.md):
+
+  ```
+  [EMBER] info game: Ran 120 frames
+  [EMBER] info core: Frames: 120, mean 16724 us, max 44431 us (frame 0)
+  [EMBER] info core: Slowest frame 0: 44431 us, 3 markers, 0 dropped
+  [EMBER] info core:   update 40561 us
+  [EMBER] info core:   render 1 us
+  [EMBER] info core:   present 3868 us
+  ```
+
+### 7.3 Later (M5)
+
+```cpp
+namespace ember::profile {
+class FrameLog;    // FLOG rows kept in RAM, written to a file once (port of doom3 frame_log)
+class GpuSampler;  // PS2: splits the EE's GPU waits into VU, GS, DIRECT, VIF and tail from
+                   // VPU-STAT, VIF1_STAT, GIF_STAT and D1_CHCR (doom3's renderer/dma.cpp)
+}
+```
+
+- The ImGui profiler window shows `last_frame()` live.
 - Frame logs are analysed offline by `ember-prof` ([tools.md](tools.md)).
-- `TimerUSec2BusClock` from ps2sdk overflows for intervals of 30 s or more; use the engine's own
-  conversion.

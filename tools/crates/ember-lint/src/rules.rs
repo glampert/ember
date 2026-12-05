@@ -3,7 +3,7 @@
 // License: MIT OR Apache-2.0
 // File: rules.rs
 // Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros, raw allocation,
-//        parenthesized constructor initializers, C float parsing.
+//        parenthesized constructor initializers, C float parsing, clock reads outside ember::time.
 // ================================================================================================
 
 //! The lint rules (see .claude/rules/cpp-style.md). Each finding is reported in GCC's
@@ -50,6 +50,8 @@ const BANNED_HEADERS: &[(&str, &str)] = &[
     ("mutex", "use ember::sys::Mutex"),
     ("condition_variable", "use ember::sys::Semaphore"),
     ("future", "use ember::sys threads and semaphores"),
+    ("chrono", "use ember::time"),
+    ("ctime", "use ember::time"),
 ];
 
 /// Headers that only the PC `sys` layer may include (it implements ember::sys with them).
@@ -71,6 +73,22 @@ const RAW_ALLOCATORS: &[&str] = &[
 
 /// C library float parsing, which goes through `double`: use ember::parse_f32 (float_conv.hpp).
 const FLOAT_PARSERS: &[&str] = &["strtod", "strtof", "strtold", "atof"];
+
+/// Clock reads and ps2sdk's timer conversions (TimerUSec2BusClock wraps at 30 s): engine code
+/// reads and converts time with ember::time.
+const CLOCK_FUNCTIONS: &[&str] = &[
+    "GetTimerSystemTime",
+    "iGetTimerSystemTime",
+    "TimerUSec2BusClock",
+    "TimerBusClock2USec",
+    "clock_gettime",
+    "clock_gettime_nsec_np",
+    "mach_absolute_time",
+    "QueryPerformanceCounter",
+];
+
+/// ember::time's platform sources: the only readers of the OS and ps2sdk clocks.
+const CLOCK_ALLOWED: &[&str] = &["engine/ps2/time/", "engine/pc/time/"];
 
 /// The heap's own implementation: the only place that may allocate raw (D-34).
 const RAW_ALLOCATION_ALLOWED: &[&str] = &["engine/mem/", "engine/ps2/mem/", "engine/pc/mem/"];
@@ -106,6 +124,12 @@ pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
         check_config_macros(line, &mut report);
         check_double(line, &mut report);
         check_float_parsing(line, &mut report);
+        if !CLOCK_ALLOWED
+            .iter()
+            .any(|dir| context.path.starts_with(dir))
+        {
+            check_clock_calls(line, &mut report);
+        }
         initializer_lists.check(line, &mut report);
         // `#include <new>` names a header, not an allocation; a `#define` is still checked.
         let is_include = line
@@ -197,9 +221,9 @@ fn check_config_macros(line: &str, report: &mut impl FnMut(usize, &'static str, 
     }
 }
 
-/// strtod/strtof/strtold/atof calls: parse with ember::parse_f32, which is exact and needs no
-/// `double`. A member function of the same name (`.strtof(`, `->strtof(`) is someone else's.
-fn check_float_parsing(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+/// Calls to any of `names` as free functions (`f(`, `::f(`, `std::f (`). A member function of the
+/// same name (`.f(`, `->f(`) is someone else's.
+fn find_calls<'a>(line: &'a str, names: &[&str], mut found: impl FnMut(usize, &'a str)) {
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -213,18 +237,37 @@ fn check_float_parsing(line: &str, report: &mut impl FnMut(usize, &'static str, 
         }
         let word = &line[start..i];
         let before = line[..start].trim_end();
-        if FLOAT_PARSERS.contains(&word)
+        if names.contains(&word)
             && line[i..].trim_start().starts_with('(')
             && !before.ends_with('.')
             && !before.ends_with("->")
         {
-            report(
-                start,
-                "float-conv",
-                format!("`{word}()` goes through double: use ember::parse_f32 (float_conv.hpp)"),
-            );
+            found(start, word);
         }
     }
+}
+
+/// strtod/strtof/strtold/atof calls: parse with ember::parse_f32, which is exact and needs no
+/// `double`.
+fn check_float_parsing(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+    find_calls(line, FLOAT_PARSERS, |start, word| {
+        report(
+            start,
+            "float-conv",
+            format!("`{word}()` goes through double: use ember::parse_f32 (float_conv.hpp)"),
+        );
+    });
+}
+
+/// Clock reads and ps2sdk timer conversions outside ember::time's platform sources.
+fn check_clock_calls(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+    find_calls(line, CLOCK_FUNCTIONS, |start, word| {
+        report(
+            start,
+            "time-api",
+            format!("`{word}()`: read and convert time with ember::time (time/time.hpp)"),
+        );
+    });
 }
 
 /// Constructor initializer lists use braces, which reject narrowing conversions. clang-format
@@ -626,6 +669,35 @@ mod tests {
         assert!(flagged("int strtof_count = 0;\n").is_empty());
         assert!(flagged("// strtof(text) would round through double\n").is_empty());
         assert!(flagged("f32 v = strtof(t, 0); // ember-lint: allow(float-conv)\n").is_empty());
+    }
+
+    #[test]
+    fn clock_calls() {
+        let flagged = |source: &str| lint("engine/game/a.cpp", source);
+        assert_eq!(flagged("u64 t = GetTimerSystemTime();\n"), ["time-api"]);
+        assert_eq!(
+            flagged("u64 t = TimerUSec2BusClock(90, 0);\n"),
+            ["time-api"]
+        );
+        assert_eq!(
+            flagged("clock_gettime(CLOCK_MONOTONIC, &a); ::mach_absolute_time();\n"),
+            ["time-api", "time-api"]
+        );
+        assert_eq!(flagged("#include <chrono>\n"), ["banned-header"]);
+        assert_eq!(flagged("#include <ctime>\n"), ["banned-header"]);
+
+        assert!(flagged("u64 t = time::now();\n").is_empty());
+        assert!(flagged("u64 t = timer.GetTimerSystemTime();\n").is_empty());
+        assert!(flagged("u32 GetTimerSystemTime_calls = 0;\n").is_empty());
+        assert!(flagged("// GetTimerSystemTime() is ps2sdk's T2 clock\n").is_empty());
+        assert!(lint("engine/ps2/time/time.cpp", "return GetTimerSystemTime();\n").is_empty());
+        assert!(
+            lint(
+                "engine/pc/time/time.cpp",
+                "clock_gettime(CLOCK_MONOTONIC, &now);\n"
+            )
+            .is_empty()
+        );
     }
 
     #[test]

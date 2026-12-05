@@ -49,6 +49,12 @@ docs/architecture/core.md section 7. Code generation facts for the EE are in cpp
   the run; markers (`EMBER_PROFILE_SCOPE`) are stripped when `EMBER_ENABLE_PROFILER` is 0. New timing
   code goes behind the instrumentation defines with no-op stubs where callers would need `#if`, so
   Profile keeps it and Release drops it.
+- Time spans with `time::cycles()` (COP0 Count on the PS2: one instruction, 3.4 ns, wraps every
+  14.6 s) and wall time with `time::now()` (T2: 1.74 µs steps). Sum u32 span deltas into u64
+  totals rather than extending Count. Convert to microseconds only when reporting.
+- `FrameProfiler` (core.md §7.2) records `EMBER_PROFILE_SCOPE` markers per frame and keeps the slowest
+  frame; the game loop logs its report at exit in Debug and Profile. Its markers are nested, not
+  additive (a parent includes its children). Call `reset_stats()` at the phase to measure.
 - `ember-prof` analyses logs (per-stage timings, comparisons between runs, VU cost fits). Fit a stage's
   column against counters by least squares to price a cost (it found a per-eviction cost at R^2 0.989
   and priced per-vertex, per-list-entry and per-clipper-call VU1 cycles from one console capture).

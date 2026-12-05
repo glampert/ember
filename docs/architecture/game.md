@@ -38,8 +38,13 @@ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown
 ```
 
 - **Pacing.** `end_frame()` waits for vsync on PS2 and presents through a FIFO swapchain on PC,
-  so both run at the display rate. `FrameInfo::dt` is a fixed 1/60 s until the time module
-  (milestone M1) and the fixed-tick design in [overview.md §3](overview.md#3-frame-timeline).
+  so both run at the display rate. `FrameInfo::dt` is the fixed tick, 1/60 s (1/50 s once PAL
+  arrives in M3), never a measured frame time: gameplay runs on a fixed tick
+  ([overview.md §3](overview.md#3-frame-timeline)).
+- **Profiling.** Each frame is a `profile::FrameProfiler` frame with three scopes: `update`
+  (input poll and `Game::update`), `render` and `present` (`end_frame()`, which holds the PS2's
+  vsync wait). In profiler builds (Debug, Profile) the loop logs a report after `Ran N frames`:
+  the mean and maximum frame time and the slowest frame's scopes ([core.md §7](core.md#7-time-and-profiling)).
 - **Hooks are virtual** (one call per hook per frame), as `world::System` is (D-19, D-26).
 - **`--frames N`** ends the run after N frames (smoketests, CI); 0 or absent runs until quit.
 - The log keeps the lines tools rely on: the start-up banner, `Ran N frames` and

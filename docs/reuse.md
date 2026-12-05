@@ -42,7 +42,8 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | doom3-bfg-ps2: `src/ps2/system/aio.{h,cpp}` | `engine/ps2/sys/fs/` | AsyncReader |
 | doom3-bfg-ps2: `src/ps2/system/iop_boot.cpp`, `iop_modules.S` | `engine/ps2/sys/iop/` | module manager, `.bootdata` |
 | doom3-bfg-ps2: `src/ps2/system/video_mode.h` | `engine/ps2/gfx/gs/` | display modes |
-| doom3-bfg-ps2: `src/ps2/system/frame_log.{h,cpp}` | `engine/profile/` | frame log, GPU sampler |
+| doom3-bfg-ps2: `src/ps2/system/frame_log.{h,cpp}`, `src/ps2/renderer/dma.cpp` (GPU sampler) | `engine/profile/` | frame log, GPU sampler (M5) |
+| quake2-ps2: `src/ps2/debug/profile.{h,cpp}`; doom3-bfg-ps2: `src/ps2/renderer/pipeline_wait.h` | `engine/time/`, `engine/profile/` | design reference only, no code: COP0 Count for spans, T2 for wall time, u32 deltas summed into u64 |
 | doom3-bfg-ps2: `src/ps2/debug/{crash_report, stack_trace, scr_print}.*` | `engine/ps2/sys/crash/` | fatal screen |
 | doom3-bfg-ps2: `src/ps2/math/vec_mat.{h,cpp}`, `math.h` | `engine/math/scalar.hpp`, `matrix.cpp`, `engine/ps2/math/vu0.hpp` | ported in M1 from commit 7e4b4c9; trigonometry, floor/ceil, rotations, look_at and the VU0 routines (frustum_cull is new); polynomials after the Cephes Math Library |
 | doom3-bfg-ps2: `src/ps2/qwords.h` | `engine/qword.hpp` | ported in M1 from commit 38e200b; `lq`/`sq`/`pcpyld` copies and stores |

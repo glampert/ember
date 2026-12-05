@@ -98,7 +98,8 @@ D-31). The renderer slice it needs is pulled forward from M3.
       convention D-39, `-ffp-contract=off` D-40). Hardware accuracy column pending the gate.
 - [x] JSON reader/writer with its own float parsing (`engine/json/`, `engine/float_conv.hpp`;
       exact and identical on both platforms, D-41).
-- [ ] Time, `EMBER_PROFILE_SCOPE`, `FrameProfiler`.
+- [x] Time (`engine/time/`: `now()` and `cycles()`, D-42), `EMBER_PROFILE_SCOPE` and
+      `FrameProfiler` (`engine/profile/`), with the game loop's scopes and exit report.
 
 **Gate**
 - At least 90% line coverage of core on host.

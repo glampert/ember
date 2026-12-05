@@ -64,6 +64,14 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
   occurred, not that blanking is active when it is handled.
 - ps2sdk uses timers T2 and T3. T0 and T1 are free; T1 clocked by H-blank counts hi-res lines far
   cheaper than an HSINT per line (which cost a quarter of the EE).
+- **Clocks** (`ember::time`, core.md §7, D-42):
+  - COP0 Count (`mfc0 $9`, `time::cycles()`) counts EE cycles at 294.912 MHz. It is one
+    instruction, safe in interrupt handlers, and wraps every 14.6 s, so subtract readings as u32.
+  - ps2sdk's T2 system time (`GetTimerSystemTime`, `time::now()`) is 64-bit bus-clock ticks
+    (147.456 MHz) that never wrap. ps2sdk runs T2 at BUSCLK/256, so it moves in 1.74 µs steps. It
+    disables and re-enables interrupts, so handlers use `iGetTimerSystemTime`. Linking it links
+    the startup hook that runs `InitTimer(2)`.
+  - Engine code reads time only through `ember::time` (ember-lint `time-api`).
 - A watchdog that names a wedge: latch a checkpoint colour, and let a vblank handler (it still
   fires while main is parked) stamp it into BGCOLOR after the frame counter stalls, blinking
   against a colour read from DMA/VIF/GS status. Never paint BGCOLOR per checkpoint on a shipping

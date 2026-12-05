@@ -11,6 +11,7 @@
 #include "ember/engine/config.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
+#include "ember/engine/profile/frame_profiler.hpp"
 #include "ember/engine/sys/window.hpp"
 
 #include <cstdlib>
@@ -83,23 +84,37 @@ int run(Game& game, int argc, char** argv)
 
     int exit_code = 0;
     u32 frame_index = 0;
+    profile::FrameProfiler& profiler = profile::frame_profiler();
 
     if (game.init())
     {
         while (!game.quit_requested() && !s_window.close_requested() && (max_frames == 0 || frame_index < max_frames))
         {
-            mem::check_stack();
-            s_window.poll_events();
+            profiler.begin_frame(frame_index);
 
-            FrameInfo frame;
-            frame.index = frame_index;
-            frame.dt = kFixedFrameSeconds;
-            game.update(frame);
+            {
+                EMBER_PROFILE_SCOPE("update");
+                mem::check_stack();
+                s_window.poll_events();
 
-            s_renderer.begin_frame();
-            game.render(s_renderer);
-            s_renderer.end_frame();
+                FrameInfo frame;
+                frame.index = frame_index;
+                frame.dt = kFixedFrameSeconds;
+                game.update(frame);
+            }
 
+            {
+                EMBER_PROFILE_SCOPE("render");
+                s_renderer.begin_frame();
+                game.render(s_renderer);
+            }
+
+            {
+                EMBER_PROFILE_SCOPE("present"); // the PS2 waits for vsync in here
+                s_renderer.end_frame();
+            }
+
+            profiler.end_frame();
             ++frame_index;
         }
 
@@ -111,7 +126,9 @@ int run(Game& game, int argc, char** argv)
         exit_code = 1;
     }
 
+    // Tools rely on this line (game.md); the profiler report follows it in profiler builds.
     log::info(log::Channel::Game, "Ran %u frames", frame_index);
+    profile::log_report(profiler);
 
     s_renderer.shutdown();
     s_window.shutdown();

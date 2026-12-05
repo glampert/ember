@@ -195,6 +195,12 @@ Only implicit conversions warn; an explicit `static_cast` fixes most. (quake2-ps
   instead of faulting; `ld`/`sd` fault if not 8-aligned. Check alignment of anything that reaches
   them (embedded blobs need `.balign 16` before **each** blob, not once per file).
   (LESSONS_LEARNED ch. 10, ch. 34)
+- **64-bit integer arithmetic is partly libgcc.** The R5900 has no 64-bit multiply or divide:
+  u64 `/` and `%` call `__udivdi3`/`__umoddi3`, and a u64 product of two values that are not both
+  u32 calls `__muldi3` (u32 × u32 widened is one `multu`). **u64 to `f32` calls `__floatundisf`**,
+  which libgcc may route through software `double`; convert the two u32 halves instead
+  (`time::detail::u64_to_f32`). u32 to `f32` is inline (`cvt.s.w` plus a fix-up). Keep these off
+  hot paths; a cold report may divide once.
 - `__builtin_clz`/`__builtin_ctz` are libgcc calls (no count-zeros instruction beyond `plzcw`).
   Use `count_leading_zeros()` (`engine/bits.hpp`, compiles to `plzcw`) or plain compares in hot
   code.
