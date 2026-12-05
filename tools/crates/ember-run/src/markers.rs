@@ -49,6 +49,18 @@ pub fn is_engine_line(line: &str) -> bool {
     line.contains("[EMBER") || line.contains(SUMMARY_MARKER)
 }
 
+const GOODBYE_MARKER: &str = "Goodbye (exit code ";
+
+/// The game loop's last line, `Goodbye (exit code N)` (game.md): the program has ended. In PCSX2
+/// the VM keeps running after it, so the runner stops the emulator here.
+pub fn parse_goodbye(line: &str) -> Option<i32> {
+    if !is_engine_line(line) {
+        return None;
+    }
+    let rest = &line[line.find(GOODBYE_MARKER)? + GOODBYE_MARKER.len()..];
+    rest.strip_suffix(')')?.parse().ok()
+}
+
 /// PCSX2 reports a bad EE access as a TLB miss. A few of them inside `_request_end` during
 /// `host:` IO are a known emulator flake (see .claude/rules/testing.md): re-run before debugging.
 pub fn is_emulator_fault(line: &str) -> bool {
@@ -91,6 +103,24 @@ mod tests {
         assert_eq!(parse_summary("EMBER_TESTS_DONE passed=3"), None);
         assert_eq!(parse_summary("EMBER_TESTS_DONE passed=x failed=0"), None);
         assert_eq!(parse_summary("[EMBER-TEST] PASS A.B"), None);
+    }
+
+    #[test]
+    fn parses_goodbye() {
+        assert_eq!(
+            parse_goodbye("[    6.7307] [EMBER] info game: Goodbye (exit code 0)"),
+            Some(0)
+        );
+        assert_eq!(
+            parse_goodbye("[EMBER] info game: Goodbye (exit code -3)"),
+            Some(-3)
+        );
+        assert_eq!(parse_goodbye("Goodbye (exit code 0)"), None); // not an engine line
+        assert_eq!(
+            parse_goodbye("[EMBER] info game: Goodbye (exit code x)"),
+            None
+        );
+        assert_eq!(parse_goodbye("[EMBER] info game: Ran 300 frames"), None);
     }
 
     #[test]

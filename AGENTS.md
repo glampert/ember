@@ -36,6 +36,7 @@ cmake --workflow --preset pc-asan            # PC + ASan/UBSan at -O1, and runs 
 cargo build --manifest-path tools/Cargo.toml # ember-run, ember-lint
 
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf       # PCSX2 (Ctrl+C stops)
+tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 300  # stops at exit
 tools/target/debug/ember-run run  build/pc-debug/bin/hello-triangle -- --frames 120
 tools/target/debug/ember-run test build/ps2-debug/bin/ember-unit-tests.elf    # PCSX2, stops at summary
 tools/target/debug/ember-run test build/pc-asan/bin/ember-unit-tests [-- Filter]

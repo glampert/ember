@@ -39,7 +39,7 @@ tools/
 | `ember-video` | drives an external ffmpeg to produce MPEG-1 elementary streams, interleaves `.emv` with ADPCM audio |
 | `ember-pack` | `.epk` builder (sorted TOC, 2048-B alignment, access-order layout, per-entry miniz decision), ISO image mastering |
 | `ember-cook` | CLI driver. Content-hash incremental cache in `build/cache/` (a no-op re-cook takes under a second), dependency tracking between assets, parallel cooking, deterministic output |
-| `ember-run` | launches PC builds, PCSX2 (`-batch -elf`, HostFs) or a console via ps2client. Collects logs and captures, parses `[EMBER-TEST]` markers, compares captures, symbolizes crash addresses. Replaces doom3-bfg-ps2's `run_pcsx2_test.py` |
+| `ember-run` | launches PC builds, PCSX2 (`-batch -elf`, HostFs; program arguments via `-gameargs`; stops at the summary, a FATAL line or `Goodbye (exit code N)`) or a console via ps2client. Collects logs and captures, parses `[EMBER-TEST]` markers, compares captures, symbolizes crash addresses. Replaces doom3-bfg-ps2's `run_pcsx2_test.py` |
 | `ember-mcp` | MCP server for coding agents ([debug-and-testing.md §2](debug-and-testing.md#2-debug-link-and-mcp)) |
 | `ember-prof` | frame log analysis: per-stage timings, comparisons between runs, VU cost fits |
 | `ember-lint` | checks engine C++ for banned headers, `double` literals, untagged `new`, side effects in log arguments, and `#ifdef` on `EMBER_*` macros |

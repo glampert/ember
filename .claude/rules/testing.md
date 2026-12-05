@@ -73,6 +73,10 @@ proofs are in performance.md.
 
 - Command: `PCSX2 -batch -elf <elf> -logfile <path>`. `host:` maps to the ELF's directory; EE
   stdout comes through IOP fio, so the log is the test's output stream.
+- `-gameargs "--frames 300"` passes arguments to the ELF, with no program name first
+  (`argv[0]` is `--frames`; the engine's parser scans from `argv[0]`). After the game ends PCSX2
+  keeps running: `ember-run run x.elf -- --frames 300` passes the arguments this way and stops its
+  session at `Goodbye (exit code N)`.
 - **Never modify the user's emulator settings.** The run needs `[EmuCore] HostFs = true`,
   `[Logging] EnableIOPConsole = true` and `EnableFileLogging = true` already set in the user's
   `PCSX2.ini`; verify them read-only and stop with a clear message if they are not. PCSX2 rewrites the

@@ -8,11 +8,14 @@
 //! ember-run: runs Ember executables and unit tests, natively or in PCSX2.
 //!
 //!   ember-run run  build/ps2-debug/bin/hello-triangle.elf   # PCSX2 until you close it (Ctrl+C stops)
+//!   ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 300  # stops at the exit line
 //!   ember-run run  build/pc-debug/bin/hello-triangle -- --frames 120
 //!   ember-run test build/ps2-debug/bin/ember-unit-tests.elf # stops at EMBER_TESTS_DONE
 //!   ember-run test build/pc-asan/bin/ember-unit-tests
 //!
-//! `.elf` files run in PCSX2, anything else natively. Exit status: 0 success, 1 test failure or
+//! `.elf` files run in PCSX2, anything else natively. Arguments after `--` go to the program (in
+//! PCSX2 through `-gameargs`, which allows no whitespace inside an argument). A PCSX2 run stops when
+//! the engine logs `Goodbye (exit code N)`. Exit status: 0 success, 1 test failure or
 //! engine fatal error, 2 tool or environment error.
 
 mod markers;
@@ -40,7 +43,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Mode {
-    /// Run a program until it exits (PCSX2: until the window is closed or Ctrl+C).
+    /// Run a program until it exits (PCSX2: until it logs its exit line, the window is closed or Ctrl+C).
     Run(RunArgs),
     /// Run a unit-test executable and check its `EMBER_TESTS_DONE` summary.
     Test(TestArgs),
@@ -65,7 +68,7 @@ struct Common {
     /// Print the whole emulator log instead of only the engine's lines.
     #[arg(long)]
     full_log: bool,
-    /// Arguments for a native executable (after `--`).
+    /// Arguments for the program (after `--`). PCSX2 gets them through `-gameargs`.
     #[arg(last = true)]
     args: Vec<String>,
 }
@@ -144,6 +147,7 @@ fn execute(cli: Cli) -> Result<bool> {
                 runs_dir: common.runs_dir,
                 full_log: common.full_log,
                 timeout: timeout.map(Duration::from_secs_f64),
+                args: common.args,
                 test,
             };
             let outcome = pcsx2::run(&common.executable, &options, interrupted)?;
@@ -159,7 +163,12 @@ fn execute(cli: Cli) -> Result<bool> {
                         .then_some(options.timeout.unwrap_or_default()),
                 ))
             } else {
-                Ok(!outcome.fatal)
+                if let Some(code) = outcome.exit_code
+                    && code != 0
+                {
+                    println!("ember-run: the program exited with code {code}");
+                }
+                Ok(!outcome.fatal && outcome.exit_code.is_none_or(|code| code == 0))
             }
         }
         _ if test => native::test(&common.executable, &common.args),

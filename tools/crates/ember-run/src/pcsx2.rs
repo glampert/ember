@@ -27,6 +27,8 @@ pub struct Options {
     pub runs_dir: Option<PathBuf>,
     pub full_log: bool,
     pub timeout: Option<Duration>,
+    /// Arguments for the ELF, passed with PCSX2's `-gameargs`.
+    pub args: Vec<String>,
     /// Test mode: stop at the summary line (or the first FATAL) and judge the run.
     pub test: bool,
 }
@@ -37,6 +39,8 @@ pub struct Outcome {
     pub fatal: bool,
     pub emulator_fault: bool,
     pub timed_out: bool,
+    /// The exit code from the engine's `Goodbye (exit code N)` line, if the program ended.
+    pub exit_code: Option<i32>,
     pub run_dir: PathBuf,
 }
 
@@ -66,6 +70,7 @@ pub fn run(elf: &Path, options: &Options, interrupted: Arc<AtomicBool>) -> Resul
         ),
     }
 
+    let game_args = game_args(&options.args)?;
     let run_dir = stage(elf, options.runs_dir.as_deref())?;
     let staged_elf = run_dir.join(elf.file_name().context("ELF path has no file name")?);
     let log_path = run_dir.join("emulog.txt");
@@ -76,12 +81,17 @@ pub fn run(elf: &Path, options: &Options, interrupted: Arc<AtomicBool>) -> Resul
         elf.display(),
         run_dir.display()
     );
-    let mut child = Command::new(&emulator)
+    let mut command = Command::new(&emulator);
+    command
         .arg("-batch")
         .arg("-elf")
         .arg(&staged_elf)
         .arg("-logfile")
-        .arg(&log_path)
+        .arg(&log_path);
+    if let Some(game_args) = &game_args {
+        command.arg("-gameargs").arg(game_args);
+    }
+    let mut child = command
         .current_dir(&run_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout_log.try_clone()?))
@@ -94,6 +104,7 @@ pub fn run(elf: &Path, options: &Options, interrupted: Arc<AtomicBool>) -> Resul
         fatal: false,
         emulator_fault: false,
         timed_out: false,
+        exit_code: None,
         run_dir: run_dir.clone(),
     };
     let mut tail = LogTail::new(log_path);
@@ -107,7 +118,11 @@ pub fn run(elf: &Path, options: &Options, interrupted: Arc<AtomicBool>) -> Resul
         if child.try_wait()?.is_some() {
             break;
         }
-        let done = options.test && (outcome.summary.is_some() || outcome.fatal);
+        // A test run ends at its summary; any run ends at a FATAL line or when the program says
+        // goodbye (PCSX2 -batch would otherwise idle for 30-90 s before quitting).
+        let done = outcome.fatal
+            || outcome.exit_code.is_some()
+            || (options.test && outcome.summary.is_some());
         let timed_out = options
             .timeout
             .is_some_and(|limit| started.elapsed() >= limit);
@@ -146,6 +161,27 @@ fn observe(line: &str, full_log: bool, outcome: &mut Outcome) {
     if let Some(summary) = markers::parse_summary(line) {
         outcome.summary = Some(summary);
     }
+    if let Some(code) = markers::parse_goodbye(line) {
+        outcome.exit_code = Some(code);
+    }
+}
+
+/// The `-gameargs` string for the ELF's arguments, or None without arguments. PCSX2 splits the
+/// string at spaces and passes no program name, so the ELF's argv[0] is the first argument (the
+/// engine's parser scans from argv[0]). An argument PCSX2 would split or drop is an error.
+fn game_args(args: &[String]) -> Result<Option<String>> {
+    if args.is_empty() {
+        return Ok(None);
+    }
+    if let Some(bad) = args
+        .iter()
+        .find(|a| a.is_empty() || a.contains(char::is_whitespace) || a.contains('"'))
+    {
+        bail!(
+            "PCSX2 passes ELF arguments as one space-separated string: {bad:?} cannot be passed (no empty arguments, whitespace or quotes)"
+        );
+    }
+    Ok(Some(args.join(" ")))
 }
 
 /// Copies the ELF into a fresh run directory: `host:` maps to the ELF's directory, and the
@@ -327,6 +363,29 @@ fn running_emulator() -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn joins_game_args() {
+        assert_eq!(game_args(&[]).unwrap(), None);
+        assert_eq!(
+            game_args(&strings(&["--frames", "300"]))
+                .unwrap()
+                .as_deref(),
+            Some("--frames 300")
+        );
+    }
+
+    #[test]
+    fn rejects_game_args_pcsx2_would_split() {
+        assert!(game_args(&strings(&["--name", "two words"])).is_err());
+        assert!(game_args(&strings(&["--name", ""])).is_err());
+        assert!(game_args(&strings(&["\"quoted\""])).is_err());
+        assert!(game_args(&strings(&["tab\there"])).is_err());
+    }
 
     #[test]
     fn reads_ini_values_by_section() {

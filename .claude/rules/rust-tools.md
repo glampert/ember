@@ -75,9 +75,10 @@ conventions.
 - Behaviour that needs local (untracked) data is marked with an ignore attribute that names the
   requirement and reads files at run time (never `include_str!`); every behaviour also has a test that
   runs without local data (an inline program or a small fixture).
-- `ember-run` follows testing.md: it launches PCSX2 only with `-batch -elf ... -logfile ...`, checks
-  the user's settings read-only, never edits them, stops its own child with SIGINT and refuses to
-  touch other PCSX2 processes. It parses `[EMBER-TEST]` markers and `EMBER_TESTS_DONE`, rejects a run
+- `ember-run` follows testing.md: it launches PCSX2 only with `-batch -elf ... -logfile ...` (plus
+  `-gameargs` for the program's arguments), checks the user's settings read-only, never edits them,
+  stops its own child with SIGINT (at the test summary, a FATAL line or `Goodbye (exit code N)`) and
+  refuses to touch other PCSX2 processes. It parses `[EMBER-TEST]` markers and `EMBER_TESTS_DONE`, rejects a run
   with a crash/TLB/bus error even if PASS was printed, and symbolizes addresses against the same
   build's ELF.
 - `ember-lint` implements the banned-API list from cpp-style.md; a new banned item needs a lint test
