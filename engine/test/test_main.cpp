@@ -6,10 +6,11 @@
 //        `--filter X` runs the tests whose "Suite.Name" contains X, on both platforms
 //        (`ember-run test x.elf -- --filter X` passes it to PCSX2 through -gameargs). PC also
 //        takes the filter as the first argument: `ember-unit-tests X`.
-//        PS2: ember-run reads the markers from PCSX2's log.
+//        PS2: ember-run reads the markers from PCSX2's log. `--boot-profile` works as for games.
 // ================================================================================================
 
 #include "ember/engine/mem/mem.hpp"
+#include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/thread.hpp"
 #include "ember/engine/test/test.hpp"
 
@@ -44,6 +45,13 @@ const char* parse_filter(int argc, char** argv)
 int main(int argc, char** argv)
 {
     ember::mem::enter_main();
+
+    // The IOP boot, as a game's (HostFs under PCSX2). The boot data stays held: the IOP tests
+    // start embedded modules and release it themselves.
+    if (!ember::sys::boot(argc, argv))
+    {
+        return 1;
+    }
 
     const auto result = ember::test::run_all(parse_filter(argc, argv));
 

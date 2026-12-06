@@ -4,7 +4,8 @@
 // File: rules.rs
 // Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros, raw allocation,
 //        parenthesized constructor initializers, C float parsing, clock reads outside ember::time,
-//        EE kernel thread/semaphore/interrupt calls outside ember::sys.
+//        EE kernel thread/semaphore/interrupt calls outside ember::sys, IOP module loading outside
+//        the module manager.
 // ================================================================================================
 
 //! The lint rules (see .claude/rules/cpp-style.md). Each finding is reported in GCC's
@@ -135,6 +136,27 @@ const THREAD_FUNCTIONS: &[&str] = &[
 ];
 const THREAD_ALLOWED: &[&str] = &["engine/ps2/sys/"];
 
+/// IOP resets, module loading, loader patches and the module list: only the module manager
+/// (iop.md, D-46). Subsystems ask it for drivers with `require()`.
+const IOP_FUNCTIONS: &[&str] = &[
+    "SifIopReset",
+    "SifIopReboot",
+    "SifIopRebootBuffer",
+    "SifIopSync",
+    "SifExecModuleBuffer",
+    "SifLoadStartModule",
+    "SifLoadModule",
+    "SifLoadModuleBuffer",
+    "sbv_patch_enable_lmb",
+    "sbv_patch_disable_prefix_check",
+    "sbv_patch_fileio",
+    "sbv_patch_user_mem_clear",
+    "smod_get_next_mod",
+    "smod_get_mod_by_name",
+    "fileXioSetRWBufferSize",
+];
+const IOP_ALLOWED: &[&str] = &["engine/ps2/sys/iop/"];
+
 /// The heap's own implementation: the only place that may allocate raw (D-34).
 const RAW_ALLOCATION_ALLOWED: &[&str] = &["engine/mem/", "engine/ps2/mem/", "engine/pc/mem/"];
 
@@ -180,6 +202,9 @@ pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
             .any(|dir| context.path.starts_with(dir))
         {
             check_thread_calls(line, &mut report);
+        }
+        if !IOP_ALLOWED.iter().any(|dir| context.path.starts_with(dir)) {
+            check_iop_calls(line, &mut report);
         }
         initializer_lists.check(line, &mut report);
         // `#include <new>` names a header, not an allocation; a `#define` is still checked.
@@ -333,6 +358,19 @@ fn check_thread_calls(line: &str, report: &mut impl FnMut(usize, &'static str, S
             "thread-api",
             format!(
                 "`{word}()`: use ember::sys (sys/thread.hpp, ps2/sys/interrupt.hpp) for threads, semaphores, interrupts, alarms and waits"
+            ),
+        );
+    });
+}
+
+/// IOP resets, module loads and loader patches outside the module manager.
+fn check_iop_calls(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+    find_calls(line, IOP_FUNCTIONS, |start, word| {
+        report(
+            start,
+            "iop-api",
+            format!(
+                "`{word}()`: IOP modules are started by sys::iop::ModuleManager (require()); nothing else resets, patches or loads"
             ),
         );
     });
@@ -801,6 +839,33 @@ mod tests {
         assert!(flagged("graph_wait_vsync(); // ember-lint: allow(thread-api)\n").is_empty());
         assert!(lint("engine/ps2/sys/thread.cpp", "WaitSema(m_id);\n").is_empty());
         assert!(lint("engine/ps2/sys/interrupt.cpp", "EnableIntc(cause);\n").is_empty());
+    }
+
+    #[test]
+    fn iop_calls() {
+        let flagged = |source: &str| lint("engine/ps2/sys/fs/usb.cpp", source);
+        assert_eq!(flagged("while (!SifIopReset(\"\", 0)) {}\n"), ["iop-api"]);
+        assert_eq!(
+            flagged("SifExecModuleBuffer(image, size, 0, nullptr, &result);\n"),
+            ["iop-api"]
+        );
+        assert_eq!(
+            flagged("sbv_patch_enable_lmb(); sbv_patch_fileio();\n"),
+            ["iop-api", "iop-api"]
+        );
+        assert_eq!(flagged("fileXioSetRWBufferSize(65536);\n"), ["iop-api"]);
+        assert_eq!(
+            lint(
+                "engine/game/run.cpp",
+                "SifLoadStartModule(path, 0, 0, &r);\n"
+            ),
+            ["iop-api"]
+        );
+
+        assert!(flagged("iop::module_manager().require(ModuleId::Padman);\n").is_empty());
+        assert!(flagged("fileXioInit();\n").is_empty());
+        assert!(flagged("// SifIopReset() drops host:\n").is_empty());
+        assert!(lint("engine/ps2/sys/iop/module_manager.cpp", "SifIopSync();\n").is_empty());
     }
 
     #[test]

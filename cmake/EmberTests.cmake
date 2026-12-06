@@ -4,7 +4,8 @@
 # File: EmberTests.cmake
 # Brief: ember_add_test_executable(): a unit-test runner for host and target.
 #
-#   ember_add_test_executable(<target> SOURCES <test sources> [IRX_MODULES <IOP modules to embed>])
+#   ember_add_test_executable(<target> SOURCES <test sources>
+#                             [IRX_MODULES <IOP modules to embed, besides EMBER_BOOT_IRX_MODULES>])
 #
 # Test sources are compiled straight into the executable (not a static library), so the linker
 # can't drop the static EMBER_TEST registrations. The runner's main() comes from
@@ -23,9 +24,7 @@ function(ember_add_test_executable target)
         set_target_properties(${target} PROPERTIES SUFFIX ".elf")
         target_link_options(${target} PRIVATE "-Wl,--defsym=_stack_size=${EMBER_MAIN_STACK_SIZE}")
         set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${EMBER_PS2_LINKFILE}")
-        if(ARG_IRX_MODULES)
-            ember_embed_irx(${target} MODULES ${ARG_IRX_MODULES})
-        endif()
+        ember_embed_irx(${target} MODULES ${EMBER_BOOT_IRX_MODULES} ${ARG_IRX_MODULES})
     else()
         add_test(NAME ${target} COMMAND ${target})
         set_tests_properties(${target} PROPERTIES

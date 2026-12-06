@@ -123,46 +123,100 @@ Other rules carried over:
   `GsGetIMR`: `GsPutIMR` returns the new mask, not the old one.
 - ps2sdk uses timers T2 and T3. T0 and T1 are free for Ember; T1 is the hi-res H-blank counter.
 
-## 2. IOP modules (`ember::sys::iop`)
+## 2. Boot and IOP modules (`ember::sys::boot`, `ember::sys::iop`)
+
+`game::run` and the unit-test runner call `sys::boot(argc, argv)` right after
+`mem::enter_main()` (`engine/sys/boot.hpp`, D-46). On the PS2 it picks a boot profile and boots
+the IOP with it; on PC it always records `HostFs`, the executable's own file system.
 
 ```cpp
-namespace ember::sys::iop {
-enum class ModuleId : u8 { Sio2man, Padman, Mcman, Mcserv, Iomanx, Filexio, Dev9, Atad, Hdd, Pfs,
-                           Bdm, BdmFatfs, Usbd, UsbmassBd, Ps2kbd, Libsd, EmberAudio,
-                           Netman, Smap, Ps2ip, Count };
-enum class Source : u8 { Rom, Embedded, File };
-struct ModuleDesc {
-    ModuleId id;
-    const char* name;
-    Source source;
-    std::span<const u8> image;      // Embedded: .bootdata blob
-    const char* args;               // e.g. ps2hdd "-o 4 -n 20"
-    const char* resident_library;   // reuse an already-resident module (smod/slib probe)
-    u32 depends_mask;
+namespace ember::sys {
+enum class BootProfile : u8 { HostFs, Usb, Hdd, Disc };   // PC: always HostFs
+struct LaunchPath {
+    BootProfile profile;              // from argv[0]'s device prefix
+    bool recognised;                  // false: no device prefix (PCSX2 -gameargs, argc 0)
+    FixedString<38> hdd_partition;    // "hdd0:+GAME" from an hdd0:/hdd1: path
+    FixedString<128> executable_folder; // "/APPS/GAME": after the last ':', separators normalised
 };
-enum class BootProfile : u8 { HostFs, Usb, Hdd, Disc };
-class ModuleManager {
+bool parse_launch_path(const char* argv0, LaunchPath& out);   // shared, tested on both platforms
+bool boot(int argc, char** argv);
+const LaunchPath& launch_path();
+BootProfile boot_profile();
+usize release_boot_data();            // game::run calls it after Game::init
+}
+
+namespace ember::sys::iop {           // PS2 only: engine/ps2/sys/iop/module_manager.hpp
+enum class ModuleId : u8 { Iomanx, Filexio, Bdm, BdmFatfs, Usbd, UsbmassBd, Dev9, Atad, Hdd, Pfs,
+                           Sio2man, Padman, Mcman, Mcserv, Libsd, Count };
+enum class ModuleState : u8 { NotTried, Up, Failed };
+struct ModuleStatus { ModuleState state; bool was_resident; s32 id; s32 result; u32 start_us; };
+class ModuleManager {                 // one instance: iop::module_manager()
 public:
-    bool boot(BootProfile profile);   // reset IOP (not on HostFs), sbv patches, start core set
-    bool require(ModuleId id);        // starts id + its dependencies on demand
+    bool boot(BootProfile profile);   // reset (not HostFs), loader patches, the profile's drivers
+    bool require(ModuleId id);        // the module and its dependencies, each once
     bool is_loaded(ModuleId id) const;
-    void release_boot_data();         // returns .bootdata to the heap (calls mem::release_boot_data)
+    const ModuleStatus& status(ModuleId id) const;
+    bool is_resident(const char* irx_name) const;   // the IOP's module list (smod), exact name
+    u32 resident_count() const;
+    usize release_boot_data();        // mem::release_boot_data(); embedded starts end
+    void log_report() const;
 };
 }
 ```
 
-### 2.1 Boot sequence (ported from doom3-bfg-ps2 / quake2-ps2 `iop_boot.cpp`)
+### 2.1 Choosing the profile
+
+- **The device prefix of argv[0]**, parsed before any reset (the reset drops the launcher's
+  mounts): `host:` → HostFs, `mass:`/`massN:` → Usb, `hdd0:`/`hdd1:`/`pfsN:` → Hdd,
+  `cdrom0:`/`cdrom:` → Disc. The executable's folder is what follows the last `:` (loaders spell
+  the device their own way, and a reset renumbers USB units); the browser form
+  `hdd0:/+GAME/dir/x.elf` keeps its partition out of the folder.
+- **No device prefix:** PCSX2 passes `host:` and the ELF's absolute path, but with `-gameargs`
+  (ember-run's program arguments) argv[0] is the first argument, and some launchers pass no argv.
+  The boot then opens `host:`: it answers under PCSX2 and ps2link, and fails at once on a
+  console, which boots Usb.
+- **`--boot-profile host|usb|hdd|disc`** (scanned from argv[0], like `--frames`) overrides both,
+  so PCSX2 can run the console paths. PC ignores it.
+
+### 2.2 Boot sequence (ported from doom3-bfg-ps2 `iop_boot.cpp`)
 
 ```
-detect boot device from argv[0]
- ├─ host: (PCSX2 / ps2link) → no IOP reset; sbv_patch_enable_lmb + sbv_patch_fileio
- └─ otherwise → SifIopReset("", 0) + SifIopSync; sbv patches (LMB, prefix check)
-                ├─ iomanX → fileXio (buffer raised from 16 to 64 KiB)
-                ├─ Hdd profile:  dev9 → atad → ps2hdd "-o 4 -n 20" → ps2fs "-m 1 -o 16 -n 40" → mount pfs0:
-                ├─ Usb profile:  bdm → bdmfs_fatfs → usbd → usbmass_bd → poll mass0..9: (≤ 10 s)
-                └─ Disc profile: libcdvd (own ISO9660 reader, see §3)
-then on demand: SIO2MAN/PADMAN (ROM), MCMAN/MCSERV (ROM), libsd + ember_audio, usbd + ps2kbd, netman + smap + ps2ip
+HostFs (PCSX2, ps2link): no reset (it would drop host: and kill ps2link's network)
+    SifInitRpc; sbv_patch_enable_lmb + sbv_patch_disable_prefix_check; sbv_patch_fileio
+    nothing started: subsystems require() what they need
+Usb, Hdd, Disc: SifInitRpc; SifIopReset("", 0) until accepted; SifIopSync; SifInitRpc
+    sbv_patch_enable_lmb + sbv_patch_disable_prefix_check (fatal on failure)
+    ├─ Disc: nothing more (the ROM's CDVDMAN serves the disc; fs reads it, §3)
+    └─ iomanX → fileXio → fileXioInit
+       ├─ Hdd: dev9 → atad → ps2hdd "-o 4 -n 20" → ps2fs "-m 1 -o 16 -n 40"; a failure falls through to USB
+       ├─ Usb (or an Hdd boot whose drivers failed): bdm → bdmfs_fatfs → usbd → usbmass_bd
+       └─ fileXio buffer 16 → 64 KiB
+then on demand: rom0:SIO2MAN/PADMAN, rom0:MCMAN/MCSERV, libsd (embedded when a game asks)
 ```
+
+- **USB on an HDD boot is optional.** An HDD boot whose drivers start leaves the USB drivers
+  embedded but stopped; a subsystem that wants `mass:` too (a log or capture stick) requires
+  `BdmFatfs` and `UsbmassBd` during init, before the boot data is released.
+
+- **The boundary with fs.** The manager only starts drivers. Waiting for a `massN:` unit to
+  mount, searching HDD partitions, mounting `pfs0:` and finding the game's data root are fs's
+  (§3), which reads `launch_path()`.
+- **Embedded modules.** Every game and test executable embeds the storage set
+  (`EMBER_BOOT_IRX_MODULES`, about 190 KB) in `.bootdata` (build.md). The symbols are weak, so a
+  module a game leaves out has an empty image and fails to start with a message.
+  `release_boot_data()` hands the memory to the heap after `Game::init`, so subsystems that start
+  embedded modules in `init` still can.
+- **Start checks.** A buffer start fails on a negative id, a negative result or result 1
+  (NO_RESIDENT_END: the module unloaded itself, though the id is positive). A ROM start fails on
+  a negative id or result 1. If `sbv_patch_enable_lmb` answered 1 (a LOADFILE it did not patch),
+  the next buffer start is also checked against the IOP's module list.
+- **Resident modules.** On an IOP that was not reset, a module already running (by IRX_ID name,
+  or iomanX by its export library) counts as started and is not loaded again: a second ROM
+  SIO2MAN must never load.
+- **Report.** `log_report()` logs the profile, the reset time, each module's id, result and
+  start time, the fileXio buffer, the module count and the largest free IOP block.
+- Loose-file modules (`<root>/irx/*.irx`: ps2kbd, the network stack) arrive with fs, which gives
+  the reader and the root. ember_audio arrives in M7.
 
 Rules:
 - **Always reset the IOP on console boots.** A launcher's leftover modules (e.g. `usbhdfsd`)
@@ -171,6 +225,7 @@ Rules:
   the two families cannot be mixed. Each ROM module loads once.
 - **Never** LOADFILE an IRX straight off `mass:`; that overflowed a 2 KB IOP stack. The EE
   reads the file and calls `SifExecModuleBuffer`.
+- Nothing else resets the IOP, loads modules or patches the loader (ember-lint `iop-api`).
 - A launcher can leave a pad port open that keeps DMAing into EE memory. Pad init closes both
   ports first.
 

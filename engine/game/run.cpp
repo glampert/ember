@@ -12,6 +12,7 @@
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/profile/frame_profiler.hpp"
+#include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/window.hpp"
 
 #include <cstdlib>
@@ -57,6 +58,13 @@ int run(Game& game, int argc, char** argv)
     const mem::LedgerSnapshot baseline = mem::ledger_snapshot();
     const u32 max_frames = detail::parse_max_frames(argc, argv);
 
+    // The IOP on the PS2: its drivers before anything reads a file.
+    if (!sys::boot(argc, argv))
+    {
+        log::error(log::Channel::Game, "Boot failed");
+        return 1;
+    }
+
     log::info(log::Channel::Game, "Hello from Ember! (%s, %s)", kPlatformName, kBuildConfigName);
 
     {
@@ -89,6 +97,9 @@ int run(Game& game, int argc, char** argv)
 
     if (game.init())
     {
+        // Subsystems started their embedded IOP modules in init.
+        sys::release_boot_data();
+
         while (!game.quit_requested() && !s_window.close_requested() && (max_frames == 0 || frame_index < max_frames))
         {
             profiler.begin_frame(frame_index);

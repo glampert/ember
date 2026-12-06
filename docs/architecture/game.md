@@ -31,9 +31,10 @@ ember_add_game_executable(hello-triangle SOURCES main.cpp)
 static (off the 256 KiB main stack) and calls `ember::game::run(game, argc, argv)`:
 
 ```
-config() ─▶ sys::Window::init ─▶ renderer::Renderer::init ─▶ Game::init
+sys::boot ─▶ config() ─▶ sys::Window::init ─▶ renderer::Renderer::init ─▶ Game::init
     loop:  window.poll_events ─▶ Game::update ─▶ begin_frame ─▶ Game::render ─▶ end_frame
            until request_quit(), the window closes (PC: close button or Esc) or --frames N
+      (after Game::init: sys::release_boot_data)
 Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown
 ```
 
@@ -49,6 +50,10 @@ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown
 - **`--frames N`** ends the run after N frames (smoketests, CI); 0 or absent runs until quit.
   The scan starts at `argv[0]`: PCSX2's `-gameargs "--frames N"` passes the arguments with no
   program name first.
+- **Boot.** `sys::boot(argc, argv)` runs first: on the PS2 it boots the IOP for the profile the
+  launch path gives, and `--boot-profile host|usb|hdd|disc` overrides it (system.md §2). After
+  `Game::init` returns, `sys::release_boot_data()` hands the embedded IOP modules' memory to the
+  heap.
 - The log keeps the lines tools rely on: the start-up banner, `Ran N frames` and
   `Goodbye (exit code N)`.
 

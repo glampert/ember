@@ -41,10 +41,12 @@ EE-side DMA and cache rules are in ps2-platform.md.
 - After a reset no drive is readable until the storage drivers run, so the boot IRX set is embedded
   (`.bootdata`, `ember_embed_irx`) at the first page past `_end`; the heap holds it as its first block
   until `release_boot_data()`. Later drivers are loose files the EE reads and starts.
-- All module loading and sbv patches live in the module manager. Subsystems ask for a driver
-  (`require(ModuleId)`) and set up only their EE library; each driver comes up once. Track module
-  loader readiness separately from device presence (HDD success has reset/patched the IOP without
-  starting usbd).
+- All module loading and sbv patches live in the module manager (ember-lint `iop-api`). Subsystems
+  ask for a driver (`require(ModuleId)`) and set up only their EE library; each driver comes up
+  once. `SifExecModuleBuffer` returns a positive id even when the module's start returned
+  NO_RESIDENT_END (1) and it was unloaded again: check the result too. In PCSX2 without DEV9,
+  `ps2dev9` does exactly that. Track module loader readiness separately from device presence (HDD
+  success has reset/patched the IOP without starting usbd).
 - libpad's `padInit` binds PADMAN in an endless loop and `mcInit` spins forever if MCSERV is not
   running: start the modules, wait for the server yourself (3 s at most), then init.
   `mcInit` calls `SifInitRpc(0)` unconditionally; do it in the owned boot sequence, not late.
@@ -74,12 +76,14 @@ EE-side DMA and cache rules are in ps2-platform.md.
   (own ISO9660), MemoryCard. Always device-prefixed paths. Console boot finds the ELF's folder from
   `argv[0]`: loaders spell it differently (`mass:/dir/x.elf`, `mass:dir/x.elf`,
   `hdd0:__common:pfs:/...`) and the IOP reset renumbers USB drives. PCSX2 passes `host:` plus the
-  ELF's absolute host path. Keep the path-length caps in mind (device + folder + names).
-- **USB (BDM stack):** `iomanX`, `usbd`, `usbmass_bd`, `bdm`, `bdmfs_fatfs`, in that order (not legacy
-  `usbhdfsd`, whose `mass:` is a different interface; with BDM `mass:` is `mass0:`, and bdmfs_fatfs
-  serves `massN:` with N < 10, one per FAT/exFAT partition in mount order, GPT EFI/MS-reserved skipped). Probe all ten
-  units and retry within a bounded deadline: a failed open at startup can mean mounting is not
-  finished. If the EE reads through iomanX add `fileXio.irx` and `fileXioInit()`; do not mix
+  ELF's absolute host path, except with `-gameargs`: argv[0] is then the first argument, so a
+  path without a device prefix makes the boot open `host:` to decide (`sys::boot`, system.md
+  §2.1). Keep the path-length caps in mind (device + folder + names).
+- **USB (BDM stack):** `iomanX`, `fileXio`, then `bdm`, `bdmfs_fatfs`, `usbd`, `usbmass_bd`, in that
+  order, as both earlier ports load it (not legacy `usbhdfsd`, whose `mass:` is a different
+  interface; with BDM `mass:` is `mass0:`, and bdmfs_fatfs serves `massN:` with N < 10, one per
+  FAT/exFAT partition in mount order, GPT EFI/MS-reserved skipped). Probe all ten units and retry
+  within a bounded deadline: a failed open at startup can mean mounting is not finished. If the EE reads through iomanX add `fileXio.irx` and `fileXioInit()`; do not mix
   fileXio and newlib descriptors.
 - **Only `close()` puts a file on a FAT drive**: FatFs keeps the last partial sector in its own buffer
   and updates the directory size on `f_sync`/`f_close`; bdmfs_fatfs `sync` returns EIO and `fsync()`

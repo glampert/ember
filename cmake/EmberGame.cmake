@@ -8,7 +8,8 @@
 #       SOURCES      <common sources>
 #       PS2_SOURCES  <PS2-only sources>          PC_SOURCES  <PC-only sources>
 #       VU_PROGRAMS  <*.vusl>                    VU_DEPENDS  <*.vush shared by the programs>
-#       IRX_MODULES  <IOP modules to embed>      PS2_LIBS    <ps2sdk libs, e.g. graph draw>
+#       IRX_MODULES  <IOP modules to embed, besides EMBER_BOOT_IRX_MODULES>
+#       PS2_LIBS     <ps2sdk libs, e.g. graph draw>
 #       PC_LIBS      <PC link targets>
 #       STACK_SIZE   <PS2 main thread stack bytes, default EMBER_MAIN_STACK_SIZE>)
 #
@@ -39,9 +40,7 @@ function(ember_add_game_executable target)
         if(ARG_VU_PROGRAMS)
             ember_add_vu_programs(${target} SOURCES ${ARG_VU_PROGRAMS} DEPENDS ${ARG_VU_DEPENDS})
         endif()
-        if(ARG_IRX_MODULES)
-            ember_embed_irx(${target} MODULES ${ARG_IRX_MODULES})
-        endif()
+        ember_embed_irx(${target} MODULES ${EMBER_BOOT_IRX_MODULES} ${ARG_IRX_MODULES})
     else()
         target_sources(${target} PRIVATE ${ARG_PC_SOURCES})
         target_link_libraries(${target} PRIVATE ${ARG_PC_LIBS})

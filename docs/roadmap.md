@@ -114,8 +114,9 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] Thread, Semaphore, Mutex, ScopedLock, InterruptHandler, Alarm (RAII); thread priority
       contract (`engine/sys/thread.hpp`, `engine/ps2/sys/interrupt.hpp`, D-44). The minimal
       renderer's vsync wait sleeps on a VBLANK semaphore.
-- [ ] `iop::ModuleManager`: boot profiles (HostFs, Usb, Hdd, Disc), sbv patches, resident
-      module probe, `release_boot_data`.
+- [x] `iop::ModuleManager`: boot profiles (HostFs, Usb, Hdd, Disc), sbv patches, resident
+      module probe, `release_boot_data` (`engine/sys/boot.hpp`, `engine/ps2/sys/iop/`, D-46).
+      Drivers only: finding data on a drive is `fs`'s.
 - [ ] `fs`:
   - mounts; devices for host, USB, HDD, disc (own ISO9660 + `sceCdRead`) and memory card;
   - `ReadFile`/`WriteFile`;

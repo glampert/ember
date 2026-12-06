@@ -108,8 +108,10 @@ proofs are in performance.md.
   (`gs::Device::capture`, `capture.screenshot` on the debug link) from VRAM; Read the converted PNG.
   Anything outside what the engine draws (BIOS, emulator UI, memory card browser) needs the user's eyes.
 - Inspect captures as well as logs. Back up and restore any config files a scripted run rewrites.
-- The console-storage boot (IOP reset, HDD/USB search) has no HostFs gate: run it by hand on an
-  emulated USB or HDD image. A PCSX2 disc-image boot loads the ROM's CDVDMAN and sets `host:` to the
+- The console boot's IOP side runs in PCSX2 with `--boot-profile usb|hdd|disc`
+  (`ember-run run x.elf -- --boot-profile usb --frames 120`): it resets the IOP and starts the
+  drivers, and logging survives the reset. With no DEV9 in PCSX2 `hdd` falls through to USB.
+  Finding data on a drive has no HostFs gate: run it by hand on an emulated USB or HDD image. A PCSX2 disc-image boot loads the ROM's CDVDMAN and sets `host:` to the
   image's directory.
 
 ## Crash triage

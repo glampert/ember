@@ -39,9 +39,12 @@ ember_add_test_executable(ember-unit-tests
         unit/qword_tests.cpp
         unit/renderer/canvas_tests.cpp
         unit/string_id_tests.cpp
+        unit/sys/boot_tests.cpp
         unit/sys/interrupt_tests.cpp
+        unit/sys/iop_tests.cpp
         unit/sys/thread_tests.cpp
         unit/time/time_tests.cpp
         unit/test_framework_tests.cpp
-    # One embedded module exercises the heap's boot-data hold and release on PS2.
+    # Embedded besides the storage set and never started: the IOP tests check that releasing the
+    # boot data ends embedded starts (unit/sys/iop_tests.cpp).
     IRX_MODULES libsd)

@@ -17,7 +17,6 @@
 #include "ember/engine/test/test.hpp"
 
 #if EMBER_PLATFORM_PS2
-    #include "ember/engine/ps2/sys/irx.hpp"
 
     #include <cstdlib>
 #endif // EMBER_PLATFORM_PS2
@@ -393,8 +392,6 @@ EMBER_TEST(Heap, ArenaStats)
 
 #if EMBER_PLATFORM_PS2
 
-EMBER_DECLARE_IRX(libsd);
-
 // GCC may delete a malloc/free (or new/delete) pair outright, so the calls go through volatile
 // function pointers and ::operator new (ps2-platform.md).
 static void* (*volatile s_malloc)(usize) = &std::malloc;          // ember-lint: allow(raw-allocation)
@@ -440,35 +437,8 @@ EMBER_TEST(Heap, UntaggedNew)
     EMBER_CHECK_EQ(mem::tag_stats(mem::Tag::Untagged).count, before.count);
 }
 
-// The embedded libsd.irx is the arena's first block until released: the heap never touched it.
-EMBER_TEST(Heap, BootDataHeldThenReleased)
-{
-    const sys::iop::IrxImage image = EMBER_IRX_IMAGE(libsd);
-    EMBER_REQUIRE(image.size > 1024);
-    EMBER_CHECK(image.data[0] == 0x7F && image.data[1] == 'E' && image.data[2] == 'L' && image.data[3] == 'F');
-    EMBER_CHECK(is_aligned(image.data, 64));
-
-    // Hash it, churn the heap, hash again.
-    const u32 hash = fnv1a32_bytes(image.data, image.size);
-    void* blocks[32];
-
-    for (u32 i = 0; i < 32; ++i)
-    {
-        blocks[i] = mem::alloc(i % 2 == 0 ? 64 : 9000, mem::Tag::Tests);
-        std::memset(blocks[i], 0xEE, i % 2 == 0 ? 64 : 9000);
-    }
-
-    for (void* block : blocks)
-    {
-        mem::free(block);
-    }
-
-    EMBER_CHECK_EQ(fnv1a32_bytes(image.data, image.size), hash);
-
-    const usize released = mem::release_boot_data();
-    EMBER_CHECK(released >= image.size);
-    EMBER_CHECK_EQ(mem::release_boot_data(), 0u);
-}
+// The heap's hold on the boot data (the embedded IOP modules) is checked by Iop.ReleaseBootData
+// (unit/sys/iop_tests.cpp), which owns the release: tests do not run in file order.
 
     #if EMBER_ENABLE_MEM_TRACKING
 EMBER_TEST(Heap, StackPaint)

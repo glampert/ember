@@ -160,13 +160,17 @@ ember_add_vu_programs(TARGET ember_engine
 - A failed VU build must fail the whole build: stale `.vsm`/`.o` files from an earlier build
   must never get linked.
 
-**IRX embedding.** `ember_embed_irx(ember_engine MODULES iomanX fileXio ... ember_audio)`
+**IRX embedding.** Every game and test executable embeds the storage set
+`EMBER_BOOT_IRX_MODULES` (`iomanX fileXio bdm bdmfs_fatfs usbd usbmass_bd ps2dev9 ps2atad ps2hdd
+ps2fs`, about 190 KB, D-46) plus its own `IRX_MODULES`, through one `ember_embed_irx` call, which
 generates an assembly file that `.incbin`s each module into the `.bootdata` section, after a
 64-byte `.bootdata.header` that is spare for the heap's held-block header. The linker script puts
 `.bootdata` at the first page past `_end` in its own segment (D-35); the heap holds it as its
 first block, and after boot `mem::release_boot_data()` (called by the module manager) hands
-that memory back. `ember_add_test_executable` takes `IRX_MODULES` too: the unit tests embed
-`libsd.irx` to exercise the hold. Modules
+that memory back. `EMBER_DECLARE_IRX` (`engine/ps2/sys/iop/irx.hpp`) declares the symbols weak,
+so a module an executable leaves out has an empty image. `ember_add_test_executable` takes
+`IRX_MODULES` too: the unit tests add `libsd.irx`, which they never start, to check that releasing
+the boot data ends embedded starts. Modules
 started later (e.g. the USB keyboard) are loose files that the EE reads into memory before
 starting; LOADFILE must never read an IRX straight from `mass:`.
 

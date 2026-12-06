@@ -20,6 +20,7 @@ add_library(ember_engine STATIC
     mem/linear_arena.cpp
     profile/frame_profiler.cpp
     string_id.cpp
+    sys/boot.cpp
     game/run.cpp
     json/document.cpp
     json/reader.cpp
@@ -37,15 +38,18 @@ if(EMBER_PLATFORM_PS2)
     target_sources(ember_engine PRIVATE
         ps2/mem/heap.cpp
         ps2/renderer/backend.cpp
+        ps2/sys/boot.cpp
         ps2/sys/interrupt.cpp
+        ps2/sys/iop/module_manager.cpp
         ps2/sys/thread.cpp
         ps2/sys/window.cpp
         ps2/time/time.cpp)
     ember_add_vu_programs(ember_engine SOURCES ps2/renderer/vu1progs/canvas_triangles.vusl)
-    target_link_libraries(ember_engine PUBLIC draw graph packet2 dma)
+    target_link_libraries(ember_engine PUBLIC draw graph packet2 dma fileXio patches)
 else()
     target_sources(ember_engine PRIVATE
         pc/mem/heap.cpp
+        pc/sys/boot.cpp
         pc/sys/thread.cpp
         pc/sys/window.cpp
         pc/time/time.cpp)

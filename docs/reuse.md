@@ -40,7 +40,7 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | doom3-bfg-ps2: `src/ps2/renderer/vram.{h,cpp}`, `world_textures.{h,cpp}` | `engine/ps2/gfx/vram/` | allocator + Belady texture cache |
 | doom3-bfg-ps2: `src/ps2/renderer/texture_format.{h,cpp}`, `src/tools/assets/gs_memory.cpp` | `engine/assets/`, `tools/crates/ember-gs` | GSTX v2 lineage → `.etex` |
 | doom3-bfg-ps2: `src/ps2/system/aio.{h,cpp}` | `engine/ps2/sys/fs/` | AsyncReader |
-| doom3-bfg-ps2: `src/ps2/system/iop_boot.cpp`, `iop_modules.S` | `engine/ps2/sys/iop/` | module manager, `.bootdata` |
+| doom3-bfg-ps2: `src/ps2/system/iop_boot.cpp`, `iop_modules.S` | `engine/sys/boot.cpp`, `engine/ps2/sys/iop/module_manager.cpp` | ported in M2 from commit eb0e004: launch path parsing, IOP reset, loader patches, module starts, fileXio buffer; quake2-ps2's (same author) check of the first load after an unpatched LOADFILE, its resident inventory and free IOP memory probe. The data search and `pfs0:` mount go to `fs` |
 | doom3-bfg-ps2: `src/ps2/system/video_mode.h` | `engine/ps2/gfx/gs/` | display modes |
 | doom3-bfg-ps2: `src/ps2/system/frame_log.{h,cpp}`, `src/ps2/renderer/dma.cpp` (GPU sampler) | `engine/profile/` | frame log, GPU sampler (M5) |
 | quake2-ps2: `src/ps2/debug/profile.{h,cpp}`; doom3-bfg-ps2: `src/ps2/renderer/pipeline_wait.h` | `engine/time/`, `engine/profile/` | design reference only, no code: COP0 Count for spans, T2 for wall time, u32 deltas summed into u64 |

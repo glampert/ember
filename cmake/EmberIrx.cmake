@@ -9,8 +9,9 @@
 # Each module becomes the symbols ember_irx_<name> / ember_irx_<name>_end (64-byte aligned, as
 # SifExecModuleBuffer DMAs whole cache lines). The section is the first page past _end
 # (engine/ps2/linkfile.ld); a 64-byte .bootdata.header comes first, spare for the heap's held-block
-# header (engine/ps2/mem/heap.cpp), so the modules themselves are never touched. Declare them in C++ with EMBER_DECLARE_IRX(<name>)
-# from engine/ps2/sys/irx.hpp. Modules are searched in SEARCH_DIRS, then $PS2SDK/iop/irx.
+# header (engine/ps2/mem/heap.cpp), so the modules themselves are never touched. Declare them in
+# C++ with EMBER_DECLARE_IRX(<name>) from engine/ps2/sys/iop/irx.hpp (weak symbols). Modules are
+# searched in SEARCH_DIRS, then $PS2SDK/iop/irx; a module listed twice is embedded once.
 #
 # The data is emitted by a generated C++ file holding a top-level asm .incbin, so consumers don't
 # need to enable the ASM language in their own CMake project.
@@ -18,12 +19,20 @@
 
 include_guard(GLOBAL)
 
+# The storage set every game and test executable embeds (D-46): what sys::iop::ModuleManager starts
+# for the Usb and Hdd boot profiles. About 190 KB, handed to the heap after boot.
+set(EMBER_BOOT_IRX_MODULES
+    iomanX fileXio
+    bdm bdmfs_fatfs usbd usbmass_bd
+    ps2dev9 ps2atad ps2hdd ps2fs)
+
 function(ember_embed_irx target)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "MODULES;SEARCH_DIRS")
     if(NOT EMBER_PLATFORM_PS2 OR NOT ARG_MODULES)
         return()
     endif()
 
+    list(REMOVE_DUPLICATES ARG_MODULES)
     set(search_dirs ${ARG_SEARCH_DIRS} "${PS2SDK}/iop/irx")
     set(asm_body "")
     set(irx_files "")
