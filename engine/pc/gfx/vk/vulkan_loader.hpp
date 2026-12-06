@@ -18,4 +18,9 @@ namespace ember::gfx::vk
 // call more than once; returns false if no loader was found.
 bool load_vulkan_loader();
 
+// Loads the Vulkan loader and hands it to glfw, which otherwise searches by bare name only. Call
+// before glfwInit (sys::Window does). Without a loader glfw keeps its own search and the context
+// reports the failure later.
+void prepare_glfw();
+
 } // namespace ember::gfx::vk

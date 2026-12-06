@@ -2,16 +2,18 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: window.cpp
-// Brief: sys::Window on PC: a fixed-size glfw window with no client API (the renderer draws
-//        through Vulkan). Closing it or pressing Esc requests the game to quit.
+// Brief: sys::Window on PC: a fixed-size glfw window with no client API (the renderer creates
+//        its own surface in engine/pc/gfx/<api>/). Closing it or pressing Esc requests the game
+//        to quit.
 // ================================================================================================
 
 #include "ember/engine/sys/window.hpp"
 
 #include "ember/engine/log.hpp"
-#include "ember/engine/pc/gfx/vk/vulkan_loader.hpp"
 
-#include <volk.h>
+#if EMBER_PC_RENDERER_VK
+    #include "ember/engine/pc/gfx/vk/vulkan_loader.hpp"
+#endif // EMBER_PC_RENDERER_VK
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -45,12 +47,10 @@ bool Window::init(const WindowConfig& config)
 {
     glfwSetErrorCallback(&on_glfw_error);
 
-    // glfw looks for the Vulkan loader by bare name only, which misses Homebrew's on macOS; give
-    // it the one volk found. Must happen before glfwInit.
-    if (gfx::vk::load_vulkan_loader())
-    {
-        glfwInitVulkanLoader(vkGetInstanceProcAddr);
-    }
+    // The rendering API may need to set glfw up before glfwInit: Vulkan hands it the loader.
+#if EMBER_PC_RENDERER_VK
+    gfx::vk::prepare_glfw();
+#endif // EMBER_PC_RENDERER_VK
 
     if (glfwInit() != GLFW_TRUE)
     {

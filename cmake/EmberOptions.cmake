@@ -37,6 +37,10 @@ if(EMBER_PLATFORM_PC)
     endif()
 endif()
 
+# The PC rendering API (D-45): exactly one EMBER_PC_RENDERER_* is 1 on PC, all are 0 on PS2. Its
+# code lives in engine/pc/gfx/<api>/ and engine/pc/renderer/<api>/. Vulkan is the only one so far.
+set(EMBER_PC_RENDERER_VK ${EMBER_PLATFORM_PC})
+
 # ---- Build configuration ---------------------------------------------------------------------
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -130,6 +134,7 @@ set(_ember_defines
     EMBER_PLATFORM_WINDOWS=${EMBER_PLATFORM_WINDOWS}
     EMBER_PLATFORM_MACOS=${EMBER_PLATFORM_MACOS}
     EMBER_PLATFORM_LINUX=${EMBER_PLATFORM_LINUX}
+    EMBER_PC_RENDERER_VK=${EMBER_PC_RENDERER_VK}
     EMBER_BUILD_DEBUG=${EMBER_BUILD_DEBUG}
     EMBER_BUILD_PROFILE=${EMBER_BUILD_PROFILE}
     EMBER_BUILD_RELEASE=${EMBER_BUILD_RELEASE}

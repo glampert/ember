@@ -82,6 +82,10 @@ paths:
 - A platform class whose state can stay private may instead have one shared declaration
   (`engine/sys/window.hpp`, `engine/renderer/backend.hpp`) and a definition per platform `.cpp`
   that keeps its state there, so SDK/Vulkan headers never reach game code (decision D-31).
+- Code specific to a PC rendering API lives only in `engine/pc/gfx/<api>/` and
+  `engine/pc/renderer/<api>/` (Vulkan: `gfx/vk/`, `renderer/vk/`, shaders in
+  `renderer/vk/shaders/`). Shared PC code reaches it under `#if EMBER_PC_RENDERER_VK`, the build's
+  one selected API (decision D-45); no `<volk.h>` or `vk*` calls elsewhere.
 - Prefer `constexpr` and templates to function-like macros. If a macro takes arguments,
   parenthesize every use of every parameter (ps2sdk's own macros bite on this; see
   ps2-platform.md).

@@ -7,6 +7,7 @@
 //        -Wundef turns a misspelled or missing macro into a compile error.
 //
 //   EMBER_PLATFORM_PS2  EMBER_PLATFORM_PC  EMBER_PLATFORM_WINDOWS  EMBER_PLATFORM_MACOS  EMBER_PLATFORM_LINUX
+//   EMBER_PC_RENDERER_VK  (the PC rendering API, D-45: one is 1 on PC, all are 0 on PS2)
 //   EMBER_BUILD_DEBUG   EMBER_BUILD_PROFILE  EMBER_BUILD_RELEASE   EMBER_BUILD_LTO
 //   EMBER_ENABLE_ASSERTS  EMBER_ENABLE_LOG  EMBER_ENABLE_PROFILER  EMBER_ENABLE_IMGUI
 //   EMBER_ENABLE_MEM_TRACKING  EMBER_ENABLE_DEBUG_LINK  EMBER_ENABLE_TESTS  EMBER_ENABLE_ASAN
@@ -19,6 +20,8 @@
 static_assert(EMBER_PLATFORM_PS2 + EMBER_PLATFORM_PC == 1, "define exactly one target platform");
 static_assert(EMBER_PLATFORM_PS2 + EMBER_PLATFORM_WINDOWS + EMBER_PLATFORM_MACOS + EMBER_PLATFORM_LINUX == 1,
               "define exactly one OS");
+static_assert(EMBER_PC_RENDERER_VK == EMBER_PLATFORM_PC,
+              "a PC build selects exactly one rendering API, a PS2 build none");
 static_assert(EMBER_BUILD_DEBUG + EMBER_BUILD_PROFILE + EMBER_BUILD_RELEASE == 1,
               "define exactly one build configuration");
 

@@ -3,13 +3,16 @@
 // License: MIT OR Apache-2.0
 // File: vulkan_loader.cpp
 // Brief: Finds the Vulkan loader: volk's default search first, then the install locations it
-//        misses (Homebrew and the Vulkan SDK on macOS).
+//        misses (Homebrew and the Vulkan SDK on macOS). Hands the result to volk and glfw.
 // ================================================================================================
 
 #include "ember/engine/pc/gfx/vk/vulkan_loader.hpp"
 #include "ember/engine/log.hpp"
 
 #include <volk.h>
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 
 #if EMBER_PLATFORM_MACOS || EMBER_PLATFORM_LINUX
     #include <dlfcn.h>
@@ -96,6 +99,14 @@ bool load_vulkan_loader()
     }
 
     return s_loaded;
+}
+
+void prepare_glfw()
+{
+    if (load_vulkan_loader())
+    {
+        glfwInitVulkanLoader(vkGetInstanceProcAddr);
+    }
 }
 
 } // namespace ember::gfx::vk

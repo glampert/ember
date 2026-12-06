@@ -4,7 +4,7 @@
 // File: backend.hpp
 // Brief: The platform renderer backend: one declaration, one definition per platform
 //        (engine/ps2/renderer/backend.cpp: packet2/graph/draw/dma and VU1;
-//        engine/pc/renderer/backend.cpp: Vulkan). Same class and members everywhere.
+//        engine/pc/renderer/vk/backend.cpp: Vulkan, D-45). Same class and members everywhere.
 //
 // The backends keep their state in their own .cpp, so neither the SDK headers nor Vulkan's leak
 // into code that includes the renderer. There is one renderer per process.

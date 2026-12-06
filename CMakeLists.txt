@@ -36,7 +36,7 @@ include(EmberGame)
 include(EmberTests)
 
 foreach(_var EMBER_PLATFORM_PS2 EMBER_PLATFORM_PC EMBER_PLATFORM_WINDOWS EMBER_PLATFORM_MACOS EMBER_PLATFORM_LINUX
-             EMBER_PS2_LINKFILE)
+             EMBER_PC_RENDERER_VK EMBER_PS2_LINKFILE)
     set(${_var} "${${_var}}" CACHE INTERNAL "")
 endforeach()
 
@@ -52,7 +52,7 @@ endif()
 
 # volk loads Vulkan at runtime (no link against a Vulkan SDK); the headers come from the
 # Vulkan-Headers submodule. Built without Ember's warning set.
-if(EMBER_PLATFORM_PC AND NOT TARGET ember_volk)
+if(EMBER_PC_RENDERER_VK AND NOT TARGET ember_volk)
     add_library(ember_volk STATIC "${EMBER_ROOT}/external/volk/volk.c")
     target_include_directories(ember_volk SYSTEM PUBLIC
         "${EMBER_ROOT}/external/volk"

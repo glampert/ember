@@ -45,14 +45,22 @@ if(EMBER_PLATFORM_PS2)
     target_link_libraries(ember_engine PUBLIC draw graph packet2 dma)
 else()
     target_sources(ember_engine PRIVATE
-        pc/gfx/vk/context.cpp
-        pc/gfx/vk/vulkan_loader.cpp
         pc/mem/heap.cpp
-        pc/renderer/backend.cpp
         pc/sys/thread.cpp
         pc/sys/window.cpp
         pc/time/time.cpp)
-    ember_add_shaders(ember_engine
-        SOURCES pc/renderer/shaders/canvas.vert pc/renderer/shaders/canvas.frag)
-    target_link_libraries(ember_engine PRIVATE glfw ember_volk)
+    target_link_libraries(ember_engine PRIVATE glfw)
+
+    # One PC rendering API per build (D-45); its code lives in pc/gfx/<api>/ and pc/renderer/<api>/.
+    if(EMBER_PC_RENDERER_VK)
+        target_sources(ember_engine PRIVATE
+            pc/gfx/vk/context.cpp
+            pc/gfx/vk/vulkan_loader.cpp
+            pc/renderer/vk/backend.cpp)
+        ember_add_shaders(ember_engine
+            SOURCES pc/renderer/vk/shaders/canvas.vert pc/renderer/vk/shaders/canvas.frag)
+        target_link_libraries(ember_engine PRIVATE ember_volk)
+    else()
+        message(FATAL_ERROR "No PC rendering API selected (EMBER_PC_RENDERER_*)")
+    endif()
 endif()

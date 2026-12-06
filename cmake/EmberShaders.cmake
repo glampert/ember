@@ -4,7 +4,9 @@
 # File: EmberShaders.cmake
 # Brief: ember_add_shaders(): compiles GLSL shaders to SPIR-V for the PC Vulkan backend.
 #
-#   ember_add_shaders(<target> SOURCES shaders/a.vert shaders/a.frag)
+#   ember_add_shaders(<target> SOURCES renderer/vk/shaders/a.vert renderer/vk/shaders/a.frag)
+#
+# Does nothing unless the PC renderer is Vulkan (EMBER_PC_RENDERER_VK).
 #
 # Per shader:  glslc --target-env=vulkan1.2 -O -Werror -mfmt=num -o <bin>/shaders/a.vert.spv.inc a.vert
 # The output is the SPIR-V words as a comma-separated list; embed it in C++ with
@@ -18,7 +20,7 @@ include_guard(GLOBAL)
 
 function(ember_add_shaders target)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES")
-    if(NOT EMBER_PLATFORM_PC)
+    if(NOT EMBER_PC_RENDERER_VK)
         return()
     endif()
 

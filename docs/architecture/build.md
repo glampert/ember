@@ -40,7 +40,7 @@ ember/
     │   ├── iop_modules/ember_audio/   # custom IRX sources (C, IOP toolchain)
     │   └── linkfile.ld  boot.cpp      # _ps2sdk_memory_init hook, main entry
     ├── pc/
-    │   ├── sys.hpp sys/  gfx.hpp gfx/vk/  renderer/{shaders/*.glsl} audio/ video/ net/
+    │   ├── sys.hpp sys/  gfx.hpp gfx/vk/  renderer/vk/{backend.cpp, shaders/}  audio/ video/ net/
     │   └── macos/ windows/ linux/
     └── tests/{unit/, smoke/, data/}
 ```
@@ -49,7 +49,9 @@ Each module lives in a folder named after its namespace, without the platform pa
 example, `ember::gfx::dma` lives in `engine/ps2/gfx/dma/` and `ember::sys::fs` in
 `engine/sys/fs/` (shared) plus `engine/ps2/sys/fs/` and `engine/pc/sys/fs/` (platform).
 `engine/ps2/sys/iop/` is the EE-side module manager. `engine/ps2/iop_modules/` holds the
-sources of the IRX modules that run on the IOP itself.
+sources of the IRX modules that run on the IOP itself. Code specific to a PC rendering API lives
+only in `engine/pc/gfx/<api>/` and `engine/pc/renderer/<api>/` (Vulkan: `vk/`), selected by
+`EMBER_PC_RENDERER_<API>` (D-45).
 
 `samples/` is a top-level directory added to the layout in [design.md](../design.md); it holds
 game code built on Ember (decision D-6).
@@ -129,10 +131,12 @@ All configuration macros are defined to 0 or 1, never left undefined. Code tests
 ```cpp
 // Set by EmberOptions.cmake. Never #ifdef these.
 // EMBER_PLATFORM_PS2  EMBER_PLATFORM_PC  EMBER_PLATFORM_WINDOWS  EMBER_PLATFORM_MACOS  EMBER_PLATFORM_LINUX
+// EMBER_PC_RENDERER_VK  (one PC rendering API is 1 on PC, all are 0 on PS2; D-45)
 // EMBER_BUILD_DEBUG   EMBER_BUILD_PROFILE  EMBER_BUILD_RELEASE   EMBER_BUILD_LTO
 // EMBER_ENABLE_ASSERTS  EMBER_ENABLE_LOG  EMBER_ENABLE_PROFILER  EMBER_ENABLE_IMGUI
 // EMBER_ENABLE_MEM_TRACKING  EMBER_ENABLE_DEBUG_LINK  EMBER_ENABLE_TESTS
 static_assert(EMBER_PLATFORM_PS2 + EMBER_PLATFORM_PC == 1);
+static_assert(EMBER_PC_RENDERER_VK == EMBER_PLATFORM_PC);
 static_assert(EMBER_BUILD_DEBUG + EMBER_BUILD_PROFILE + EMBER_BUILD_RELEASE == 1);
 ```
 
@@ -175,12 +179,13 @@ becomes the `EMBER_MEM_ARENA_MB` define that caps the general heap's arena (D-36
 preset (`EMBER_SANITIZE`) also defines `EMBER_ENABLE_ASAN=1`, which routes `mem::alloc` to the
 system allocator (D-33).
 
-**PC shaders.** GLSL is compiled to SPIR-V with `glslc` and embedded as `u32` arrays:
+**PC shaders.** Vulkan builds (`EMBER_PC_RENDERER_VK`) compile GLSL from `renderer/vk/shaders/`
+to SPIR-V with `glslc` and embed it as `u32` arrays:
 `ember_add_shaders(<target> SOURCES a.vert a.frag)` writes `<bin>/shaders/a.vert.spv.inc` (the
 words as a comma-separated list, `glslc -mfmt=num`), included inside a `constexpr u32` array
 initializer. `glslc` comes from shaderc (Homebrew) or the Vulkan SDK (`$VULKAN_SDK/bin`). Vulkan
 itself is loaded at runtime by volk (`ember_volk`, built from `external/volk` with the
-Vulkan-Headers submodule), so nothing links against a Vulkan SDK.
+Vulkan-Headers submodule, in Vulkan builds only), so nothing links against a Vulkan SDK.
 
 **Asset cooking.** `ember_cook_assets(TARGET game SOURCE assets/ OUTPUT build/cooked/)` runs
 `ember-cook` incrementally ([tools.md](tools.md)).

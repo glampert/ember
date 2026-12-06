@@ -352,8 +352,9 @@ falls back to 480p after repeated late strips. This is milestone M10.
 - Validation layers are on in `pc-debug` when installed (see §2.5 for macOS/Homebrew).
 - **Already in place** (pulled forward by the game framework, D-28): `engine/pc/gfx/vk/context.*`
   holds the instance, surface, device, FIFO swapchain and two frames in flight, and
-  `engine/pc/gfx/vk/vulkan_loader.*` finds the loader (also used by `sys::Window` to hand it to
-  glfw). M3 splits the context into the types above and adds VMA.
+  `engine/pc/gfx/vk/vulkan_loader.*` finds the loader and hands it to glfw (`prepare_glfw()`,
+  which `sys::Window` calls under `EMBER_PC_RENDERER_VK`). M3 splits the context into the types
+  above and adds VMA.
 
 ## 2. Renderer (`ember::renderer`)
 
@@ -454,8 +455,8 @@ test, fog, two-sided, environment map. Alpha 1.0 is `0x80` on the GS.
 
 `renderer::Backend` has the same members on both platforms.
 - **PS2** (`engine/ps2/renderer/backend.*`): turns the sorted `FrameData` into a `DisplayList`.
-- **PC** (`engine/pc/renderer/backend.*`): records Vulkan command buffers from the same
-  `FrameData`. Cooked PS2 data is converted on load ([streaming.md §4](streaming.md#4-pc-load-time-conversion)).
+- **PC** (`engine/pc/renderer/vk/backend.*`, one rendering API per build: D-45): records Vulkan
+  command buffers from the same `FrameData`. Cooked PS2 data is converted on load ([streaming.md §4](streaming.md#4-pc-load-time-conversion)).
   Textures keep their palettized look (an R8 index texture plus a palette in the shader), so
   both platforms show the same art.
 
@@ -487,8 +488,8 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
   watchdog, and if the handler cannot be installed it falls back to libgraph's spinning
   `graph_wait_vsync()`. Alpha-blended with `(Cs - Cd) * As + Cd`. No pipelining or double
   buffering: that, and Ember's own `gs`/`dma`/`vif`/`vu` layer, are M3.
-- **PC** (`engine/pc/renderer/backend.cpp`): dynamic-rendering clear plus one pipeline
-  (`pc/renderer/shaders/canvas.{vert,frag}`, compiled by `ember_add_shaders` with `glslc`), a
+- **PC** (`engine/pc/renderer/vk/backend.cpp`): dynamic-rendering clear plus one pipeline
+  (`pc/renderer/vk/shaders/canvas.{vert,frag}`, compiled by `ember_add_shaders` with `glslc`), a
   host-visible vertex buffer per frame in flight, the same blend equation.
 - `Color` alpha is stored in the platform's native scale (`kColorAlphaOpaque`: 0x80 on the GS,
   0xFF on PC), built with `Color::opaque`/`Color::translucent`, so no backend converts it (D-27).

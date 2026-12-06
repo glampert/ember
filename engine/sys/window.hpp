@@ -3,8 +3,8 @@
 // License: MIT OR Apache-2.0
 // File: window.hpp
 // Brief: The display window. On PC it is a glfw window (no client API: the renderer draws through
-//        Vulkan). On PS2 the GS is the display, so the window only remembers its size and never
-//        asks to close.
+//        the PC rendering API, Vulkan). On PS2 the GS is the display, so the window only
+//        remembers its size and never asks to close.
 //
 // One declaration, one definition per platform (engine/ps2/sys/window.cpp,
 // engine/pc/sys/window.cpp): same class and member names everywhere.
