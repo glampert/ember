@@ -59,9 +59,28 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
   gs-renderer)
 - **`GsPutIMR` returns the mask it just set, not the old one.** Read the old mask with `GsGetIMR`
   first and restore that; restoring `GsPutIMR`'s return leaves FINISH masked forever.
-- Use semaphore signalling from handlers with `iSignalSema`/`iWakeupThread`; `INTC_VBLANK_S` is the
-  vsync source (installed through `graph_add_vsync_handler`). A queued vblank proves an edge
+- Use semaphore signalling from handlers (`Semaphore::signal_from_interrupt`, iSignalSema);
+  `Intc::VblankStart` (`INTC_VBLANK_S`) is the vsync source. A queued vblank proves an edge
   occurred, not that blanking is active when it is handled.
+- **Kernel threads go through `ember::sys`** (system.md §1, D-44; ember-lint `thread-api` bans the
+  kernel calls elsewhere). What the wrappers handle, for anyone touching them:
+  - ps2sdk's `InitThread` puts `main()` at priority 1 and runs its own helper thread at 0; lower
+    numbers run first.
+  - Threads get `gp_reg = &_gp` (`-G0` engine code does not use `$gp`, SDK code may).
+  - `DeleteThread` refuses a thread that is not dormant: a joiner that outranks the thread finds
+    it READY after its done signal, so join terminates before deleting. A thread left undeleted on
+    a stack the next thread reuses resumes on top of it (a seeded defect hung PCSX2 this way).
+  - Every INTC handler ends with `ExitHandler()` (`sync; ei`). ps2sdk's TIM2 handler already does
+    for timer-alarm callbacks, which must not.
+  - **An enabled INTC line with no handler freezes the program**: the kernel re-enters for it
+    forever. Disable the line with its last handler (`InterruptHandler` counts them).
+  - `DelayThread` creates and deletes a semaphore per call and fails with interrupts disabled;
+    `TimerUSec2BusClock` inside it overflows from 30 s, so `sleep_us` sleeps in 1 s steps.
+  - A timer-alarm callback returning 0 lets ps2sdk free the alarm, and the id can come back for
+    another one: never release a one-shot alarm that fired.
+  - The toolchain links pthreads (`-lpthread -lpthreadglue` in the specs), and `<thread>` compiles,
+    but their stacks come from `malloc` and their priorities are not the contract's: banned.
+  - `kernel_util.h` (`WaitSemaEx`) has no `extern "C"` guard; wrap the include.
 - ps2sdk uses timers T2 and T3. T0 and T1 are free; T1 clocked by H-blank counts hi-res lines far
   cheaper than an HSINT per line (which cost a quarter of the EE).
 - **Clocks** (`ember::time`, core.md §7, D-42):

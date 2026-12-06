@@ -13,6 +13,7 @@ tools/target/debug/ember-run test build/pc-asan/bin/ember-unit-tests -- Suite.Na
 cmake --workflow --preset pc-coverage                  # core line coverage; fails below 90%
 cmake --workflow --preset ps2-debug && cargo build -q --manifest-path tools/Cargo.toml
 tools/target/debug/ember-run test build/ps2-debug/bin/ember-unit-tests.elf           # PCSX2
+tools/target/debug/ember-run test build/ps2-debug/bin/ember-unit-tests.elf -- --filter Suite.   # PCSX2, filtered
 ```
 
 - `ember-run test` passes only with `EMBER_TESTS_DONE passed=N failed=0` (N > 0), no FATAL line, no

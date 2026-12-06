@@ -95,8 +95,10 @@ paths:
 - Allowed standard headers: `<algorithm> <span> <string_view> <array> <type_traits> <utility>
   <memory>` (`unique_ptr` only) `<bit> <new> <cstdint> <cstring> <cstdarg>`.
 - Banned in engine code: allocating containers (`std::vector`, `std::string`, `std::map`, ...),
-  iostreams, `<cmath>` (use `ember::math`), `<functional>`, `<thread>`/`<mutex>`. Only the PC
-  `sys` layer may use threading headers, behind `ember::sys`. `ember-lint` enforces the list.
+  iostreams, `<cmath>` (use `ember::math`), `<functional>`, `<thread>`/`<mutex>`/
+  `<condition_variable>`/`<semaphore>`/`<pthread.h>`/`<chrono>`. Only the PC `sys` layer may use
+  threading headers, behind `ember::sys`, plus `engine/sys/thread.hpp`, whose PC classes hold the
+  standard objects as members. `ember-lint` enforces the list.
 - Use Ember's containers (`Array`, `FixedArray`, `HashMap`, `Pool`, ...); capacity is fixed at
   `init()`, nothing grows implicitly. A full container is a Debug assert (D-38): size capacity from
   the real need, and use the `try_` variants where running out is expected.

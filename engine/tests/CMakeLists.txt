@@ -39,6 +39,7 @@ ember_add_test_executable(ember-unit-tests
         unit/qword_tests.cpp
         unit/renderer/canvas_tests.cpp
         unit/string_id_tests.cpp
+        unit/sys/interrupt_tests.cpp
         unit/sys/thread_tests.cpp
         unit/time/time_tests.cpp
         unit/test_framework_tests.cpp

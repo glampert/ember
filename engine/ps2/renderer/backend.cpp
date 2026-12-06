@@ -6,8 +6,9 @@
 //
 // Per frame: a GIF packet clears the frame buffer, then the canvas triangles go to VU1 in batches
 // (canvas_triangles.vusl), which transforms them to the GS window and XGKICKs them; then the EE
-// waits for vsync. Every transfer completes before the next one starts, and there is a single
-// frame buffer. Ember's own gfx layer (gs::Device, dma::DisplayList, pipelined frames, double
+// waits for vsync, asleep on a semaphore the VBLANK_S interrupt signals, so lower-priority threads
+// run meanwhile (system.md §1.1). Every transfer completes before the next one starts, and there
+// is a single frame buffer. Ember's own gfx layer (gs::Device, dma::DisplayList, pipelined frames, double
 // buffering) replaces all of this in milestone M3.
 //
 // Derived from oxide-vcl: samples/hello_triangle/main.cpp (MIT OR Apache-2.0).
@@ -17,7 +18,9 @@
 
 #include "ember/engine/assert.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/ps2/sys/interrupt.hpp"
 #include "ember/engine/renderer/batching.hpp"
+#include "ember/engine/sys/thread.hpp"
 
 #include <dma.h>
 #include <draw.h>
@@ -74,6 +77,59 @@ struct State
 static State s_state;
 static vu::Screen s_screen;
 static TriangleBatch s_batch;
+
+// The vsync wait. Without the handler (setup failed) it falls back to libgraph's spin.
+constinit static sys::Semaphore s_vblank;
+constinit static sys::ps2::InterruptHandler s_vblank_handler;
+
+#if EMBER_ENABLE_ASSERTS
+// Several fields: no VBLANK in this long means the interrupt is lost, not late.
+constexpr u32 kVblankWatchdogUs = 100'000;
+#endif // EMBER_ENABLE_ASSERTS
+
+void on_vblank(sys::Semaphore& vblank)
+{
+    vblank.signal_from_interrupt(); // a signal already pending stays one (max 1)
+}
+
+void init_vblank_wait()
+{
+    if (!s_vblank.init(0, 1, "vblank") || !s_vblank_handler.install(sys::ps2::Intc::VblankStart, &on_vblank, s_vblank))
+    {
+        s_vblank.shutdown();
+        log::warning(log::Channel::Renderer, "No VBLANK interrupt; the vsync wait spins");
+    }
+}
+
+void shutdown_vblank_wait()
+{
+    s_vblank_handler.uninstall();
+    s_vblank.shutdown();
+}
+
+// Waits for the next VBLANK start, as graph_wait_vsync() does, but asleep.
+void wait_vblank()
+{
+    if (!s_vblank_handler.installed())
+    {
+        graph_wait_vsync(); // ember-lint: allow(thread-api)
+        return;
+    }
+
+    // A signal left from an earlier field would end the wait at once.
+    while (s_vblank.try_wait())
+    {
+    }
+
+#if EMBER_ENABLE_ASSERTS
+    if (!s_vblank.wait_for(kVblankWatchdogUs)) [[unlikely]]
+    {
+        fatal_error("renderer: no VBLANK interrupt for %u ms", kVblankWatchdogUs / 1000);
+    }
+#else  // EMBER_ENABLE_ASSERTS
+    s_vblank.wait();
+#endif // EMBER_ENABLE_ASSERTS
+}
 
 void upload_vu_program()
 {
@@ -212,6 +268,7 @@ bool Backend::init(const Config& config, sys::Window& /*window*/)
     dma_channel_fast_waits(DMA_CHANNEL_GIF);
 
     init_gs(config.width, config.height);
+    init_vblank_wait();
     upload_vu_program();
     init_screen_mapping(config.width, config.height);
 
@@ -236,6 +293,7 @@ void Backend::shutdown()
         return;
     }
 
+    shutdown_vblank_wait();
     packet2_free(s_state.vif_packet);
     packet2_free(s_state.gif_packet);
     s_state.vif_packet = nullptr;
@@ -263,7 +321,7 @@ void Backend::submit(const FrameData& frame)
         done += count;
     }
 
-    graph_wait_vsync();
+    wait_vblank();
 }
 
 } // namespace ember::renderer

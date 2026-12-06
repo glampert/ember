@@ -111,8 +111,9 @@ D-31). The renderer slice it needs is pulled forward from M3.
 
 ## M2: System
 
-- [ ] Thread, Semaphore, Mutex, ScopedLock, InterruptHandler, Alarm (RAII); thread priority
-      contract.
+- [x] Thread, Semaphore, Mutex, ScopedLock, InterruptHandler, Alarm (RAII); thread priority
+      contract (`engine/sys/thread.hpp`, `engine/ps2/sys/interrupt.hpp`, D-44). The minimal
+      renderer's vsync wait sleeps on a VBLANK semaphore.
 - [ ] `iop::ModuleManager`: boot profiles (HostFs, Usb, Hdd, Disc), sbv patches, resident
       module probe, `release_boot_data`.
 - [ ] `fs`:

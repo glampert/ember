@@ -482,7 +482,10 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
 - **PS2** (`engine/ps2/renderer/backend.cpp`) uses ps2sdk's libgraph, libdraw, packet2 and libdma:
   one PSMCT32 frame buffer, a GIF clear, then the canvas triangles in batches of up to 252
   vertices through `vu1progs/canvas_triangles.vusl` (FLUSH, unpack, MSCAL, each transfer waited
-  for), then a vsync wait. Alpha-blended with `(Cs - Cd) * As + Cd`. No pipelining or double
+  for), then a vsync wait. The wait sleeps on a semaphore an `INTC_VBLANK_S` handler signals
+  (`sys::ps2::InterruptHandler`), so lower-priority threads run meanwhile; Debug has a 100 ms
+  watchdog, and if the handler cannot be installed it falls back to libgraph's spinning
+  `graph_wait_vsync()`. Alpha-blended with `(Cs - Cd) * As + Cd`. No pipelining or double
   buffering: that, and Ember's own `gs`/`dma`/`vif`/`vu` layer, are M3.
 - **PC** (`engine/pc/renderer/backend.cpp`): dynamic-rendering clear plus one pipeline
   (`pc/renderer/shaders/canvas.{vert,frag}`, compiled by `ember_add_shaders` with `glslc`), a

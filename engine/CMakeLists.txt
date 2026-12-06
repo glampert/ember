@@ -37,6 +37,7 @@ if(EMBER_PLATFORM_PS2)
     target_sources(ember_engine PRIVATE
         ps2/mem/heap.cpp
         ps2/renderer/backend.cpp
+        ps2/sys/interrupt.cpp
         ps2/sys/thread.cpp
         ps2/sys/window.cpp
         ps2/time/time.cpp)

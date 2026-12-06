@@ -3,7 +3,8 @@
 // License: MIT OR Apache-2.0
 // File: rules.rs
 // Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros, raw allocation,
-//        parenthesized constructor initializers, C float parsing, clock reads outside ember::time.
+//        parenthesized constructor initializers, C float parsing, clock reads outside ember::time,
+//        EE kernel thread/semaphore/interrupt calls outside ember::sys.
 // ================================================================================================
 
 //! The lint rules (see .claude/rules/cpp-style.md). Each finding is reported in GCC's
@@ -49,13 +50,24 @@ const BANNED_HEADERS: &[(&str, &str)] = &[
     ("thread", "use ember::sys::Thread"),
     ("mutex", "use ember::sys::Mutex"),
     ("condition_variable", "use ember::sys::Semaphore"),
+    ("semaphore", "use ember::sys::Semaphore"),
+    ("pthread.h", "use ember::sys::Thread"),
     ("future", "use ember::sys threads and semaphores"),
     ("chrono", "use ember::time"),
     ("ctime", "use ember::time"),
 ];
 
 /// Headers that only the PC `sys` layer may include (it implements ember::sys with them).
-const PC_SYS_ONLY: &[&str] = &["thread", "mutex", "condition_variable"];
+/// `engine/sys/thread.hpp` may include them too: its PC classes hold the standard objects.
+const PC_SYS_PATHS: &[&str] = &["engine/pc/sys/", "engine/sys/thread.hpp"];
+const PC_SYS_ONLY: &[&str] = &[
+    "thread",
+    "mutex",
+    "condition_variable",
+    "semaphore",
+    "pthread.h",
+    "chrono",
+];
 
 /// C allocation functions engine code must not call: allocation goes through mem:: with a tag.
 const RAW_ALLOCATORS: &[&str] = &[
@@ -89,6 +101,39 @@ const CLOCK_FUNCTIONS: &[&str] = &[
 
 /// ember::time's platform sources: the only readers of the OS and ps2sdk clocks.
 const CLOCK_ALLOWED: &[&str] = &["engine/ps2/time/", "engine/pc/time/"];
+
+/// EE kernel threads, semaphores, interrupt handlers, alarms and libgraph's spinning vsync wait:
+/// ember::sys wraps them (thread.hpp, ps2/sys/interrupt.hpp) in engine/ps2/sys/ only. The
+/// wrappers count INTC handlers per line, which needs them to be the only ones.
+const THREAD_FUNCTIONS: &[&str] = &[
+    "CreateThread",
+    "StartThread",
+    "DeleteThread",
+    "TerminateThread",
+    "ExitThread",
+    "ExitDeleteThread",
+    "ChangeThreadPriority",
+    "CreateSema",
+    "DeleteSema",
+    "WaitSema",
+    "WaitSemaEx",
+    "PollSema",
+    "SignalSema",
+    "iSignalSema",
+    "AddIntcHandler",
+    "AddIntcHandler2",
+    "RemoveIntcHandler",
+    "EnableIntc",
+    "DisableIntc",
+    "DelayThread",
+    "SleepThread",
+    "WakeupThread",
+    "SetAlarm",
+    "SetTimerAlarm",
+    "ReleaseTimerAlarm",
+    "graph_wait_vsync",
+];
+const THREAD_ALLOWED: &[&str] = &["engine/ps2/sys/"];
 
 /// The heap's own implementation: the only place that may allocate raw (D-34).
 const RAW_ALLOCATION_ALLOWED: &[&str] = &["engine/mem/", "engine/ps2/mem/", "engine/pc/mem/"];
@@ -129,6 +174,12 @@ pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
             .any(|dir| context.path.starts_with(dir))
         {
             check_clock_calls(line, &mut report);
+        }
+        if !THREAD_ALLOWED
+            .iter()
+            .any(|dir| context.path.starts_with(dir))
+        {
+            check_thread_calls(line, &mut report);
         }
         initializer_lists.check(line, &mut report);
         // `#include <new>` names a header, not an allocation; a `#define` is still checked.
@@ -174,7 +225,11 @@ fn check_include(
     let header = &rest[..end];
     let column = raw_line.find('<').unwrap_or(0);
     if let Some((_, advice)) = BANNED_HEADERS.iter().find(|(name, _)| *name == header) {
-        if PC_SYS_ONLY.contains(&header) && context.path.starts_with("engine/pc/sys/") {
+        if PC_SYS_ONLY.contains(&header)
+            && PC_SYS_PATHS
+                .iter()
+                .any(|path| context.path.starts_with(path))
+        {
             return;
         }
         report(
@@ -266,6 +321,19 @@ fn check_clock_calls(line: &str, report: &mut impl FnMut(usize, &'static str, St
             start,
             "time-api",
             format!("`{word}()`: read and convert time with ember::time (time/time.hpp)"),
+        );
+    });
+}
+
+/// EE kernel thread, semaphore, interrupt and alarm calls outside ember::sys's PS2 sources.
+fn check_thread_calls(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+    find_calls(line, THREAD_FUNCTIONS, |start, word| {
+        report(
+            start,
+            "thread-api",
+            format!(
+                "`{word}()`: use ember::sys (sys/thread.hpp, ps2/sys/interrupt.hpp) for threads, semaphores, interrupts, alarms and waits"
+            ),
         );
     });
 }
@@ -547,6 +615,16 @@ mod tests {
             ["banned-header"]
         );
         assert!(lint("engine/pc/sys/thread.cpp", "#include <thread>\n").is_empty());
+        assert!(lint("engine/sys/thread.hpp", "#include <thread>\n").is_empty());
+        assert_eq!(
+            lint("engine/sys/thread_util.hpp", "#include <mutex>\n"),
+            ["banned-header"]
+        );
+        for header in ["semaphore", "pthread.h", "chrono"] {
+            let include = format!("#include <{header}>\n");
+            assert_eq!(lint("engine/sys/a.cpp", &include), ["banned-header"]);
+            assert!(lint("engine/pc/sys/thread.cpp", &include).is_empty());
+        }
         assert_eq!(
             lint("engine/pc/sys/thread.cpp", "#include <vector>\n"),
             ["banned-header"]
@@ -698,6 +776,31 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn thread_calls() {
+        let flagged = |source: &str| lint("engine/ps2/renderer/a.cpp", source);
+        assert_eq!(flagged("s32 id = CreateSema(&sema);\n"), ["thread-api"]);
+        assert_eq!(
+            flagged("WaitSema(id); iSignalSema(id);\n"),
+            ["thread-api", "thread-api"]
+        );
+        assert_eq!(
+            flagged("AddIntcHandler(INTC_VBLANK_S, &handler, -1);\n"),
+            ["thread-api"]
+        );
+        assert_eq!(flagged("graph_wait_vsync();\n"), ["thread-api"]);
+        assert_eq!(flagged("for (;;) SleepThread();\n"), ["thread-api"]);
+        assert_eq!(flagged("DelayThread(1000);\n"), ["thread-api"]);
+
+        assert!(flagged("semaphore.wait(); sys::sleep_us(1000);\n").is_empty());
+        assert!(flagged("loader->StartThread(x);\n").is_empty());
+        assert!(flagged("u32 WaitSema_count = 0;\n").is_empty());
+        assert!(flagged("// graph_wait_vsync() spins\n").is_empty());
+        assert!(flagged("graph_wait_vsync(); // ember-lint: allow(thread-api)\n").is_empty());
+        assert!(lint("engine/ps2/sys/thread.cpp", "WaitSema(m_id);\n").is_empty());
+        assert!(lint("engine/ps2/sys/interrupt.cpp", "EnableIntc(cause);\n").is_empty());
     }
 
     #[test]

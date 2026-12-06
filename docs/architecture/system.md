@@ -6,63 +6,116 @@ input. Shared code lives in `engine/sys/`, platform code in `engine/ps2/sys/` an
 
 ## 1. Threads and kernel primitives
 
-These are RAII, move-only wrappers over EE kernel objects on PS2 and over standard library
-equivalents on PC.
+`engine/sys/thread.hpp` declares the primitives. They are defined once per platform:
+`engine/ps2/sys/thread.cpp` uses EE kernel threads and semaphores, and `engine/pc/sys/thread.cpp`
+uses `std::thread`, plus a counting semaphore built from `std::mutex` and
+`std::condition_variable`. The PS2-only interrupt handlers and alarms are in
+`engine/ps2/sys/interrupt.hpp` (D-44).
 
 ```cpp
 namespace ember::sys {
-class Semaphore {                 // PS2: CreateSema/WaitSema/iSignalSema; PC: std::counting_semaphore
+using ThreadId = u64;  ThreadId current_thread_id();     // nonzero, stable, distinct between live threads
+
+enum class ThreadPriority : u8 { HiresPass, Main, Loader, Network, Idle };   // §1.1
+
+class Semaphore final {            // pinned (the PC mutex cannot move)
 public:
     bool init(u32 initial, u32 max, const char* debug_name);
-    void wait();
-    bool try_wait();
-    void signal();
-    void signal_from_interrupt(); // PS2: iSignalSema; only valid inside an interrupt handler
-    ~Semaphore();
+    void shutdown();  bool valid() const;
+    void wait();  bool try_wait();
+    bool wait_for(u32 microseconds);  // false on timeout (PS2: WaitSemaEx, a T2 alarm)
+    void signal();                    // past max is an EMBER_ASSERT
+    void signal_from_interrupt();     // PS2: iSignalSema, only in a handler or alarm callback
 };
-class Mutex { /* Semaphore(1, 1) on PS2 */ };
-class ScopedLock { /* ... */ };
+class Mutex final {                // non-recursive Semaphore(1, 1); Debug asserts re-lock and foreign unlock
+public:
+    bool init(const char* debug_name);  void lock();  bool try_lock();  void unlock();
+};
+class ScopedLock final { explicit ScopedLock(Mutex&); };
 
-enum class ThreadPriority : u8 { HiresPass, Main, Loader, Network, Idle };   // relative to main
-struct ThreadDesc {
+template<typename T> struct ThreadDesc {   // T may be const
     const char* name;
-    void (*entry)(void* user);
-    void* user;
-    void* stack;                  // static array or mem::alloc(Tag::Core, Align16)
-    u32 stack_bytes;
-    ThreadPriority priority;
+    void (*entry)(T& user);
+    T& user;
+    std::span<u8> stack;           // 16-byte aligned, >= 4 KiB: a static alignas(16) array or
+                                   // mem::alloc(Tag::Core, Align16); ignored on PC
+    ThreadPriority priority;       // ignored on PC
 };
-class Thread {
+class Thread final {               // pinned; the destructor joins
 public:
-    bool start(const ThreadDesc& desc);
-    void join();
-    ~Thread();
+    template<typename T> bool start(const ThreadDesc<T>& desc);
+    void join();  bool joinable() const;  ThreadId id() const;
+    usize stack_headroom() const;  // PS2 tracking builds, after join
 };
 
-void sleep_us(u32 microseconds);
-} // namespace ember::sys
+void sleep_us(u32 microseconds);   // PS2: DelayThread, interrupts on; PC: sleep_for
+[[noreturn]] void sleep_forever(); // the fatal halt
+}
 
-namespace ember::sys::ps2 {
-class InterruptHandler {          // AddIntcHandler / EnableIntc, removed on destruction
+namespace ember::sys::ps2 {        // PS2 only
+enum class Intc : s32 { Gs, Sbus, VblankStart, VblankEnd, Vif0, Vif1, Vu0, Vu1, Ipu, Timer0, Timer1 };
+class InterruptHandler final {     // pinned
 public:
-    bool install(s32 cause, s32 (*handler)(s32), void* arg);
-    ~InterruptHandler();
+    template<typename T> bool install(Intc cause, void (*handler)(T& user), T& user);
+    void uninstall();  bool installed() const;
 };
-class Alarm;                      // SetAlarm wrapper
+class Alarm final {                // pinned; ticks are time::now() units (T2 bus clock)
+public:
+    template<typename T> bool start(u64 ticks, void (*callback)(T& user), T& user, bool periodic);
+    void stop();  bool active() const;
+};
 }
 ```
+
+- **Typed user data.** The templates keep the typed function pointer as a plain function pointer
+  next to a per-`T` invoker, so the platform code is one non-template implementation.
+- **Join.** The EE kernel has none. The entry trampoline signals a semaphore when the entry
+  returns. `join()` then terminates and deletes the thread: when the joiner outranks the thread,
+  the thread is still READY between that signal and its `ExitThread()`, and `DeleteThread()`
+  refuses a thread that is not dormant.
+- **Stacks.** Threads get `gp = &_gp`. Tracking builds paint the stack with the main stack's
+  pattern; `join()` is fatal if the bottom 1 KiB was written, and `stack_headroom()` reports what
+  was never touched.
+- **Interrupt context.** Handlers and alarm callbacks may only make `i*` calls
+  (`signal_from_interrupt()`). They never wait, log or allocate, and read time with
+  `time::cycles()`. The INTC trampoline ends with `ExitHandler()`. Alarm callbacks run inside
+  ps2sdk's own TIM2 handler, which already does.
+- **INTC lines.** `install()` adds a handler after the line's others and enables the line;
+  `uninstall()` disables the line with its last handler. An enabled line with no handler is never
+  acknowledged and the kernel re-enters for it forever (it froze the program in PCSX2). The
+  wrappers count handlers per line, so they must be the engine's only INTC handlers (ember-lint
+  `thread-api`).
+- **Alarms** use ps2sdk's T2 timer alarms. The shortest period is 0x3999 ticks (about 100 µs). A
+  one-shot alarm is freed by ps2sdk once it fires, so `stop()` releases only an alarm that has not
+  fired.
+- **PC differences.** Threads time-slice, and the stack and priority are ignored. `Thread::start()`
+  returns once the thread has recorded its id. `std::thread`, `std::mutex` and
+  `std::condition_variable` are plain members of the classes, so `engine/sys/thread.hpp` includes
+  their headers on PC (the one ember-lint exception outside `engine/pc/sys/`). Creating a
+  semaphore or mutex never allocates; starting a PC thread allocates on the host heap inside
+  `std::thread`.
+- Worker threads may not log, allocate or touch engine services built for the main thread (the
+  heap's owner check, the frame profiler).
 
 ### 1.1 Thread priority contract (PS2)
 
 The EE kernel does not time-slice. A thread runs only when every thread of higher priority is
-blocked. The table below is therefore part of the engine's contract, not a tuning detail.
+blocked. The table below is therefore part of the engine's contract, not a tuning detail. Lower
+kernel numbers run first; ps2sdk's `InitThread` puts `main()` at 1, and its helper thread (which
+carries out `iWakeupThread` and friends for interrupt handlers) runs at 0.
 
-| Thread | Priority | Runs when |
+| Thread | Kernel priority | Runs when |
 |---|---|---|
-| Hi-res pass | highest | woken by the H-blank timer interrupt during hi-res modes |
-| Main | main | always, except while it sleeps (vsync, `aio` wait, SIF RPC) |
-| Loader | main + 1 | main sleeps (vsync wait sleeps on a semaphore, never spins) |
-| Network / debug link | main + 2 | main and loader both sleep |
+| Hi-res pass | 0 | woken by the H-blank timer interrupt during hi-res modes |
+| Main | 1 | always, except while it sleeps (vsync, `aio` wait, SIF RPC) |
+| Loader | 2 | main sleeps (the vsync wait sleeps on a semaphore, never spins) |
+| Network / debug link | 3 | main and loader both sleep |
+| Idle | 127 | nothing else is ready |
+
+`Thread.PriorityContract` checks this in PCSX2, which runs the real kernel: a Loader thread has
+not run when `start()` returns, and has run once main sleeps. A HiresPass thread runs inside
+`start()`. The minimal renderer's vsync wait sleeps on a semaphore its VBLANK_S handler signals,
+with a 100 ms watchdog in Debug.
 
 Other rules carried over:
 - Interrupt handlers for the GS (`INTC_GS`) must handle every pending event and toggle the
