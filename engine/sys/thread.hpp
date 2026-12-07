@@ -6,7 +6,8 @@
 //        calling thread's id, and the thread priority contract (system.md §1, D-44).
 //
 // One declaration, one definition per platform: engine/ps2/sys/thread.cpp (EE kernel threads and
-// semaphores) and engine/pc/sys/thread.cpp (std::thread, std::mutex + std::condition_variable).
+// semaphores) and engine/pc/sys/thread.cpp (std::thread; std::mutex + std::condition_variable for
+// Semaphore). Mutex is inline here: a binary Semaphore on the PS2, a std::mutex on PC.
 // PS2 interrupt handlers and alarms are in engine/ps2/sys/interrupt.hpp.
 //
 // On PC the standard objects are plain members, so this header includes <thread>, <mutex> and
@@ -110,7 +111,8 @@ private:
 };
 
 // Non-recursive. Debug builds record the owner: re-locking by the owner (a self-deadlock) and
-// unlocking from another thread are asserts.
+// unlocking from another thread are asserts. On PC both are undefined behaviour for std::mutex,
+// so the asserts run before it sees them. The EE kernel has no mutex: a binary semaphore there.
 class Mutex final
 {
 public:
@@ -119,17 +121,37 @@ public:
     Mutex(const Mutex&) = delete;
     Mutex& operator=(const Mutex&) = delete;
 
-    bool init(const char* debug_name)
+    bool init([[maybe_unused]] const char* debug_name)
     {
 #if EMBER_ENABLE_ASSERTS
         m_name = debug_name;
 #endif // EMBER_ENABLE_ASSERTS
 
+#if EMBER_PLATFORM_PS2
         return m_semaphore.init(1, 1, debug_name);
+#else  // EMBER_PLATFORM_PS2
+        m_valid = true;
+        return true;
+#endif // EMBER_PLATFORM_PS2
     }
 
-    void shutdown() { m_semaphore.shutdown(); }
-    bool valid() const { return m_semaphore.valid(); }
+    void shutdown()
+    {
+#if EMBER_PLATFORM_PS2
+        m_semaphore.shutdown();
+#else  // EMBER_PLATFORM_PS2
+        m_valid = false;
+#endif // EMBER_PLATFORM_PS2
+    }
+
+    bool valid() const
+    {
+#if EMBER_PLATFORM_PS2
+        return m_semaphore.valid();
+#else  // EMBER_PLATFORM_PS2
+        return m_valid;
+#endif // EMBER_PLATFORM_PS2
+    }
 
     void lock()
     {
@@ -137,16 +159,29 @@ public:
         EMBER_ASSERT_MSG(m_owner != current_thread_id(), "Mutex %s: locked again by its owner", m_name);
 #endif // EMBER_ENABLE_ASSERTS
 
+#if EMBER_PLATFORM_PS2
         m_semaphore.wait();
+#else  // EMBER_PLATFORM_PS2
+        EMBER_ASSERT(m_valid);
+        m_mutex.lock();
+#endif // EMBER_PLATFORM_PS2
         set_owner(current_thread_id());
     }
 
     bool try_lock()
     {
+#if EMBER_PLATFORM_PS2
         if (!m_semaphore.try_wait())
         {
             return false;
         }
+#else  // EMBER_PLATFORM_PS2
+        EMBER_ASSERT(m_valid);
+        if (!m_mutex.try_lock())
+        {
+            return false;
+        }
+#endif // EMBER_PLATFORM_PS2
         set_owner(current_thread_id());
         return true;
     }
@@ -159,7 +194,11 @@ public:
 #endif // EMBER_ENABLE_ASSERTS
 
         set_owner(0);
+#if EMBER_PLATFORM_PS2
         m_semaphore.signal();
+#else  // EMBER_PLATFORM_PS2
+        m_mutex.unlock();
+#endif // EMBER_PLATFORM_PS2
     }
 
 private:
@@ -170,7 +209,12 @@ private:
 #endif // EMBER_ENABLE_ASSERTS
     }
 
+#if EMBER_PLATFORM_PS2
     Semaphore m_semaphore;
+#else  // EMBER_PLATFORM_PS2
+    std::mutex m_mutex;
+    bool m_valid = false; // init()..shutdown(), as the PS2's semaphore id
+#endif // EMBER_PLATFORM_PS2
 
 #if EMBER_ENABLE_ASSERTS
     // Written only by the holder; read unlocked by lock() and unlock() to compare against the

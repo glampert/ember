@@ -27,7 +27,7 @@ public:
     void signal();                    // past max is an EMBER_ASSERT
     void signal_from_interrupt();     // PS2: iSignalSema, only in a handler or alarm callback
 };
-class Mutex final {                // non-recursive Semaphore(1, 1); Debug asserts re-lock and foreign unlock
+class Mutex final {                // non-recursive: Semaphore(1, 1) on PS2, std::mutex on PC; Debug asserts re-lock and foreign unlock
 public:
     bool init(const char* debug_name);  void lock();  bool try_lock();  void unlock();
 };
