@@ -76,6 +76,7 @@ ember::json            JSON reader/writer
 ember::profile         CPU markers, frame log
 ember::test            unit test framework
 ember::sys             threads, semaphores, time
+ember::sys::cmdline    command line (main's saved arguments)
 ember::sys::iop        IOP module manager (EE side)
 ember::sys::fs         file IO, async reader
 ember::sys::save       save game storage

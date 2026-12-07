@@ -81,24 +81,6 @@ private:
 // Returns the process exit code.
 int run(Game& game, int argc, char** argv);
 
-// The value after `name` on run()'s command line ("--read-mib 1024"), or fallback when it is
-// absent. Scanned from argv[0]: PCSX2's -gameargs passes the arguments with no program name first.
-u32 command_line_u32(const char* name, u32 fallback);
-
-namespace detail
-{
-// The value of `--frames N` in the command line, or 0 (no limit). Scans from argv[0]: PCSX2's
-// -gameargs passes the arguments with no program name first.
-u32 parse_max_frames(int argc, const char* const* argv);
-
-// Whether the flag appears in the command line, scanned from argv[0] as above.
-bool has_flag(int argc, const char* const* argv, const char* flag);
-
-// The argument after the last `flag` ("--data-probe x.bin" gives "x.bin"), or null when the flag
-// is absent or last. Scanned from argv[0] as above.
-const char* flag_value(int argc, const char* const* argv, const char* flag);
-} // namespace detail
-
 } // namespace ember::game
 
 // Defines main() for a game type. The game object is a function-local static, so it stays off

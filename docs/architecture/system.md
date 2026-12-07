@@ -229,6 +229,25 @@ Rules:
 - A launcher can leave a pad port open that keeps DMAing into EE memory. Pad init closes both
   ports first.
 
+### 2.3 The command line (`ember::sys::cmdline`)
+
+`game::run` and the unit-test runner save `main`'s arguments with `cmdline::init(argc, argv)`
+right after `mem::enter_main()` (`engine/sys/cmdline.hpp`); the queries scan what was saved.
+Nothing is copied, so the arguments must outlive the queries (`main`'s do). Every query scans
+from argv[0], since PCSX2's `-gameargs` passes the arguments with no program name first, and
+when a flag repeats the last one wins.
+
+```cpp
+namespace ember::sys::cmdline {
+void init(int count, const char* const* values);
+int arg_count();                               // 0 before init
+const char* const* args();
+bool has_flag(const char* flag);               // "--log-file"
+const char* flag_value(const char* flag);      // "--data-probe x" gives "x"; null if absent or last
+u32 flag_u32(const char* flag, u32 fallback);  // "--frames 120" gives 120
+}
+```
+
 ## 3. File IO (`ember::sys::fs`)
 
 One API covers every device (D-47). `engine/sys/fs.hpp` has the mounts, the data root and

@@ -59,8 +59,10 @@ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown ─▶ fs::shut
   `Config::user_folder` (PC's per-user folder; null: the title). `Config::log_file` or
   `--log-file` writes the log to `user/<log_file_name>` (`ember.log` by default), from the boot's
   first line. `--data-probe <path>` replaces `Config::data_probe` for one run (a test drive
-  image's marker, `scripts/make_{usb,hdd}_image.py`). `game::command_line_u32("--name",
-  fallback)` reads a numeric argument.
+  image's marker, `scripts/make_{usb,hdd}_image.py`).
+- **Command line.** `run` saves `argc`/`argv` with `sys::cmdline::init` first thing; the flags
+  above and a game's own (`sys::cmdline::flag_u32("--name", fallback)`) are read from there
+  (system.md §2.3).
 - The log keeps the lines tools rely on: the start-up banner, `Ran N frames` and
   `Goodbye (exit code N)`.
 

@@ -21,6 +21,7 @@ add_library(ember_engine STATIC
     profile/frame_profiler.cpp
     string_id.cpp
     sys/boot.cpp
+    sys/cmdline.cpp
     sys/fs/async_reader.cpp
     sys/fs/file.cpp
     sys/fs/log_file.cpp

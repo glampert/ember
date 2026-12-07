@@ -16,6 +16,7 @@
 #include "ember/engine/game/game.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
+#include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/fs.hpp"
 #include "ember/engine/sys/fs/async_reader.hpp"
 #include "ember/engine/time/time.hpp"
@@ -80,9 +81,9 @@ public:
 
     bool init() override
     {
-        m_file_bytes = game::command_line_u32("--file-mib", 64) * 1024ull * 1024ull;
-        m_target_bytes = game::command_line_u32("--read-mib", 256) * 1024ull * 1024ull;
-        m_random = game::command_line_u32("--seed", 1);
+        m_file_bytes = sys::cmdline::flag_u32("--file-mib", 64) * 1024ull * 1024ull;
+        m_target_bytes = sys::cmdline::flag_u32("--read-mib", 256) * 1024ull * 1024ull;
+        m_random = sys::cmdline::flag_u32("--seed", 1);
         if (m_random == 0)
         {
             m_random = 1;

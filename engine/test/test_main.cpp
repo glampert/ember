@@ -13,6 +13,7 @@
 
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/sys/boot.hpp"
+#include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/fs.hpp"
 #include "ember/engine/sys/thread.hpp"
 #include "ember/engine/test/test.hpp"
@@ -22,32 +23,18 @@
 namespace
 {
 
-// The argument after `name`, or null. Scans from argv[0]: PCSX2's -gameargs passes the
-// arguments with no program name first.
-const char* argument_after(int argc, char** argv, const char* name)
+const char* parse_filter()
 {
-    for (int i = 0; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], name) == 0)
-        {
-            return argv[i + 1];
-        }
-    }
-
-    return nullptr;
-}
-
-const char* parse_filter(int argc, char** argv)
-{
-    if (const char* filter = argument_after(argc, argv, "--filter"))
+    if (const char* filter = ember::sys::cmdline::flag_value("--filter"))
     {
         return filter;
     }
 
 #if EMBER_PLATFORM_PC
-    if (argc > 1 && std::strncmp(argv[1], "--", 2) != 0)
+    const char* const* args = ember::sys::cmdline::args();
+    if (ember::sys::cmdline::arg_count() > 1 && std::strncmp(args[1], "--", 2) != 0)
     {
-        return argv[1];
+        return args[1];
     }
 #endif // EMBER_PLATFORM_PC
 
@@ -59,6 +46,7 @@ const char* parse_filter(int argc, char** argv)
 int main(int argc, char** argv)
 {
     ember::mem::enter_main();
+    ember::sys::cmdline::init(argc, argv);
 
     // The IOP boot, as a game's (HostFs under PCSX2). The boot data stays held: the IOP tests
     // start embedded modules and release it themselves.
@@ -70,10 +58,10 @@ int main(int argc, char** argv)
     // data/ and user/ at the executable's folder (host: under PCSX2), where the fs tests write, or
     // on the drive holding --data-probe.
     ember::sys::fs::Config fs_config;
-    fs_config.data_probe = argument_after(argc, argv, "--data-probe");
+    fs_config.data_probe = ember::sys::cmdline::flag_value("--data-probe");
     ember::sys::fs::init(fs_config);
 
-    const auto result = ember::test::run_all(parse_filter(argc, argv));
+    const auto result = ember::test::run_all(parse_filter());
 
 #if EMBER_PLATFORM_PS2
     // Returning would hand the console back to the loader; stay put so the log is complete.
