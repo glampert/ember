@@ -48,6 +48,10 @@ constexpr int kOpenWrite = 0x0002;
 constexpr int kOpenCreate = 0x0200;
 constexpr int kOpenTruncate = 0x0400;
 
+// Mode for a file open creates: octal 0644, the Unix permission rw-r--r--. PFS stores it;
+// FAT (USB) and host: ignore it.
+constexpr int kCreateMode = 0644;
+
 constexpr int kSeekSet = 0;
 constexpr int kSeekEnd = 2;
 
@@ -102,7 +106,7 @@ bool native_open(const ResolvedPath& path, OpenMode mode, NativeFile& out)
         flags = kOpenWrite | kOpenCreate;
     }
 
-    const int fd = fileXioOpen(path.path.c_str(), flags, 0644);
+    const int fd = fileXioOpen(path.path.c_str(), flags, kCreateMode);
     if (fd < 0)
     {
         return false;
@@ -168,7 +172,7 @@ bool native_flush(NativeFile& file, const ResolvedPath& path)
             return false;
         }
 
-        file.fd = fileXioOpen(path.path.c_str(), kOpenWrite, 0644);
+        file.fd = fileXioOpen(path.path.c_str(), kOpenWrite, kCreateMode);
         return file.fd >= 0 && seek_to(file.fd, file.device, 0, kSeekEnd) >= 0;
     }
 
@@ -244,5 +248,4 @@ EMBER_COLD_FN bool host_answers()
 }
 
 } // namespace detail
-
 } // namespace ember::sys::fs

@@ -38,6 +38,8 @@ struct FileId
 {
     u16 index = 0;
     u16 generation = 0; // 0: invalid
+
+    bool is_open() const { return (generation & 1u) != 0; }
 };
 
 struct ReadRequest
@@ -154,6 +156,8 @@ private:
         u64 position = 0; // the loader's: where the next read starts
         bool position_known = false;
         u16 generation = 0; // odd while open: an id from before a close is stale
+
+        bool is_open() const { return (generation & 1u) != 0; }
     };
 
     struct Slot

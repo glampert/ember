@@ -50,7 +50,7 @@ namespace detail
 namespace
 {
 
-std::FILE* as_file(NativeFile& file)
+EMBER_FORCEINLINE std::FILE* as_file(NativeFile& file)
 {
     return static_cast<std::FILE*>(file.file);
 }
@@ -348,5 +348,4 @@ bool native_remove_directory(const char* device_path)
 }
 
 } // namespace detail
-
 } // namespace ember::sys::fs

@@ -152,7 +152,7 @@ EMBER_COLD_FN void AsyncReader::shutdown()
     for (u32 i = 0; i < m_max_files; ++i)
     {
         File& file = m_files[i];
-        if ((file.generation & 1u) != 0)
+        if (file.is_open())
         {
             detail::native_close(file.native);
         }
@@ -193,7 +193,7 @@ FileId AsyncReader::open(const char* path)
     for (u32 i = 0; i < m_max_files; ++i)
     {
         File& file = m_files[i];
-        if ((file.generation & 1u) != 0)
+        if (file.is_open())
         {
             continue;
         }
@@ -224,7 +224,7 @@ void AsyncReader::close(FileId id)
 {
     ScopedLock lock{ m_lock };
 
-    if (id.index >= m_max_files || id.generation != m_files[id.index].generation || (id.generation & 1u) == 0)
+    if (id.index >= m_max_files || id.generation != m_files[id.index].generation || !id.is_open())
     {
         return;
     }
@@ -247,10 +247,11 @@ u64 AsyncReader::file_size(FileId id) const
 {
     ScopedLock lock{ m_lock };
 
-    if (id.index >= m_max_files || id.generation != m_files[id.index].generation || (id.generation & 1u) == 0)
+    if (id.index >= m_max_files || id.generation != m_files[id.index].generation || !id.is_open())
     {
         return 0;
     }
+
     return m_files[id.index].size;
 }
 
@@ -262,8 +263,9 @@ Ticket AsyncReader::submit(const ReadRequest& request)
     EMBER_ASSERT(initialized());
     ScopedLock lock{ m_lock };
 
-    const bool open = request.file.index < m_max_files && (request.file.generation & 1u) != 0 &&
+    const bool open = request.file.index < m_max_files && request.file.is_open() &&
                       request.file.generation == m_files[request.file.index].generation;
+
     const bool in_file = open && request.bytes > 0 && request.offset <= m_files[request.file.index].size &&
                          request.bytes <= m_files[request.file.index].size - request.offset;
 
@@ -300,7 +302,7 @@ Ticket AsyncReader::submit_gather(FileId file, std::span<const Piece> pieces, Pr
     ScopedLock lock{ m_lock };
 
     const bool open =
-        file.index < m_max_files && (file.generation & 1u) != 0 && file.generation == m_files[file.index].generation;
+        file.index < m_max_files && file.is_open() && file.generation == m_files[file.index].generation;
 
     // In file order, without overlaps, inside the file.
     bool ordered = open && !pieces.empty();
