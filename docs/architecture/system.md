@@ -200,7 +200,7 @@ then on demand: rom0:SIO2MAN/PADMAN, rom0:MCMAN/MCSERV, libsd (embedded when a g
 
 - **The boundary with fs.** The manager only starts drivers. Waiting for a `massN:` unit to
   mount, searching HDD partitions, mounting `pfs0:` and finding the game's data root are fs's
-  (§3), which reads `launch_path()`.
+  (§3.2), which reads `launch_path()`.
 - **Embedded modules.** Every game and test executable embeds the storage set
   (`EMBER_BOOT_IRX_MODULES`, about 190 KB) in `.bootdata` (build.md). The symbols are weak, so a
   module a game leaves out has an empty image and fails to start with a message.
@@ -231,57 +231,52 @@ Rules:
 
 ## 3. File IO (`ember::sys::fs`)
 
-One API covers host, USB, HDD, disc and memory card.
+One API covers every device (D-47). `engine/sys/fs.hpp` has the mounts, the data root and
+`ReadFile`/`WriteFile`; `engine/sys/fs/async_reader.hpp` has the background loader. The shared code
+lives in `engine/sys/fs/`; each platform implements the native layer
+(`engine/sys/fs/native.hpp`): fileXio on the PS2 (`engine/ps2/sys/fs/`), `std::FILE` on PC
+(`engine/pc/sys/fs/`). Nothing else makes file calls (ember-lint `fs-api`).
 
 ```cpp
 namespace ember::sys::fs {
-enum class Device : u8 { Host, Usb, Hdd, Disc, MemoryCard, Count };   // PC: Host + user data dir
+enum class Device : u8 { Host, Usb, Hdd, Disc, MemoryCard, Count };   // PC: every device is a directory
 enum class Priority : u8 { Critical, High, Normal, Low };
 enum class WriteMode : u8 { Truncate, Append };
 
-// Engine paths are device-independent ("data/levels/graybox.epk"); mounts map prefixes to devices.
-bool mount(const char* engine_prefix, Device device, const char* device_root);   // "data/" → "cdrom0:\DATA\"
+struct Config { const char* data_probe; const char* user_folder; };
+bool init(const Config& config);  // after sys::boot, before Game::init: mounts data/ and user/
+void shutdown();
 
-class ReadFile {                  // read-only: assets, configs (all devices)
-public:
-    bool open(const char* path);
-    u32  read(void* dst, u32 bytes);
-    bool seek(u64 offset);
-    u64  size() const;
-    void close();
-};
+// Engine paths: "<mount prefix><relative>", '/'-separated, components non-empty, printable, and
+// never ".", "..", ':' or ''. The longest matching prefix wins.
+bool mount(const char* prefix, Device device, const char* device_root); // "data/" -> "mass0:/APPS/G/"
+bool unmount(const char* prefix);
+bool resolve(const char* path, ResolvedPath& out);  // device, root length, device path (<= 255 chars)
+bool exists(const char* path);  bool remove(const char* path);  bool remove_directory(const char* path);
 
-class WriteFile {                 // write: logs, captures, saves (host/USB/HDD/MC; never disc)
-public:
-    bool open(const char* path, WriteMode mode);
-    u32  write(const void* src, u32 bytes);
-    bool flush();                 // PFS: fileXioSync
-    void close();                 // FatFs persists data only on close
-};
+class ReadFile  { bool open(path); u32 read(dst, bytes); bool seek(u64); u64 size(); u64 position(); void close(); };
+class WriteFile { bool open(path, WriteMode); u32 write(src, bytes); bool flush(); bool close(); };
+                  // open makes missing parent folders; close is false when the data may not have persisted
+
+void begin_log_file(const char* file_name); void end_log_file();   // the log file (core.md §2)
 
 struct FileId { u16 index; u16 generation; };
-struct ReadRequest {
-    FileId file;
-    u64 offset;
-    u32 bytes;
-    void* dest;                   // 64-B aligned, size rounded to 64 B (SIF DMA target)
-    Priority priority;
-};
-struct Piece { u64 offset; u32 bytes; void* dest; };
-struct Ticket { u16 slot; u16 sequence; };
-enum class Status : u8 { Pending, InFlight, Done, Failed, Cancelled };
+struct ReadRequest { FileId file; u64 offset; u32 bytes; void* dest; Priority priority; };
+struct Piece { u64 offset; u32 bytes; void* dest; };     // caller's, unchanged, until landed
+struct Ticket { u16 slot; u16 sequence; };               // sequence 0: invalid
+enum class Status : u8 { Free, Pending, InFlight, Done, Failed };  // Free: released or stale
 
 class AsyncReader {               // loader thread, 32 KiB chunks, re-picks the best request per chunk
 public:
-    bool init(u32 max_requests);
-    FileId open(const char* path);
-    void close(FileId file);
+    bool init(u32 max_requests, u32 max_files);  void shutdown();
+    FileId open(const char* path);  void close(FileId file);  u64 file_size(FileId file) const;
     Ticket submit(const ReadRequest& request);
     Ticket submit_gather(FileId file, std::span<const Piece> pieces, Priority priority);
-    Status poll(Ticket ticket) const;
-    u32  progress(Ticket ticket) const;
-    bool cancel(Ticket ticket);
+    Status poll(Ticket ticket) const;  u32 progress(Ticket ticket) const;
     void wait(Ticket ticket);     // sleeps; lets the loader run
+    void release(Ticket ticket);  // a Done/Failed slot back
+    void cancel(Ticket ticket);   // any state; waits out one chunk at most; then released
+    void drain();  bool busy() const;  AsyncReaderStats stats() const;
 };
 }
 ```
@@ -290,16 +285,66 @@ public:
 
 | Device | PS2 implementation | Notes |
 |---|---|---|
-| Host | `host:` via ROM FILEIO (PCSX2 HostFs, ps2link) | `sbv_patch_fileio`: ROM FILEIO's `remove()` also runs `mkdir` |
-| Usb | `mass0-9:` via bdm + FatFs, through fileXio | data persists only on `close()` |
-| Hdd | `pfs0:` via APA/PFS, through fileXio | needs `fileXioSync`; mounting a large APA chain is slow |
-| Disc | own ISO9660 index + `sceCdRead` (port of quake2-ps2 `cdvd_device`) | no `cdfs.irx` (limited to 4 open files and 16 KiB reads); polls `sceCdSync(1)` + `DelayThread`, since `sceCdSync(0)` spins |
-| MemoryCard | libmc | at most 3 open handles; no `O_TRUNC`; `mcInit` spins forever if MCSERV is not running |
+| Host | `host:` through fileXio (ROM FILEIO behind iomanX: PCSX2 HostFs, ps2link) | `sbv_patch_fileio` (HostFs boots): ROM FILEIO's `remove()` also runs `mkdir` |
+| Usb | `mass0-9:` via bdm + FatFs, through fileXio | data persists only on close: `flush` closes and reopens |
+| Hdd | `pfs0:` via APA/PFS, through fileXio | `flush` is `fileXioSync("pfs0:")`; mounting a large APA chain is slow |
+| Disc | own ISO9660 index + `sceCdRead` (port of quake2-ps2 `cdvd_device`), the next M2 step | no `cdfs.irx` (limited to 4 open files and 16 KiB reads); polls `sceCdSync(1)` + `DelayThread`, since `sceCdSync(0)` spins |
+| MemoryCard | libmc, with save storage (§4) | at most 3 open handles; no `O_TRUNC`; `mcInit` spins forever if MCSERV is not running |
 
-Paths always carry a device prefix, because libcglue rewrites paths that lack one. On PC,
-every device maps to a directory.
+- **fileXio on every profile.** `fs::init` requires `Filexio` and binds it on HostFs boots too, so
+  one set of calls serves every device; no newlib or libcglue is in the path. `fileXioClose` and
+  `fileXioDclose` return the descriptor's slot on `mass:`/`pfs:` (only negative fails); `host:`
+  returns 0, so a HostFs run cannot tell. Append opens write-only and seeks to the end.
+- **PC** uses `std::FILE`, plus `fseeko`/`_fseeki64`, `mkdir`/`_mkdir`, the executable's path and
+  `getenv` for what C does not cover.
 
-### 3.2 Async loader rules
+### 3.2 The data root and the standard mounts
+
+`fs::init` mounts two prefixes. `data/` is where `Config::data_probe` (a path under `data/`, from
+`game::Config::data_probe`) opens; without a probe it is the executable's folder on the boot
+device. `user/` is writable: the data root on the PS2; on PC
+`<per-user data>/Ember/<user_folder>/` (macOS Application Support, `%APPDATA%`, `$XDG_DATA_HOME`),
+made on the first write, or the data root when `user_folder` is null (the test runner).
+
+The PS2 search follows the boot profile (`sys::boot_profile()`, `sys::launch_path()`), next to the
+executable first and then the drive's root (ported from doom3-bfg-ps2's `iop_boot.cpp`):
+- **HostFs:** `host:` (the ELF's folder under PCSX2, the host's working folder under ps2link).
+- **Usb:** `mass0:`–`mass9:`, polled every 100 ms for up to 10 s: a failed open at startup can
+  mean the drive is still mounting.
+- **Hdd:** drop a launcher's `pfs0:` mount; mount the launch partition at `pfs0:` and look; then
+  every other main PFS partition of `hdd0:`/`hdd1:` (`HDIOC_STATUS == 0`, `APA_TYPE_PFS`, no
+  `APA_FLAG_SUB`), all folders before any roots, unmounting misses. With no drive or no data:
+  start the USB drivers (`require(BdmFatfs)`, `require(UsbmassBd)`) and search USB.
+- **Disc:** not yet (the disc step); `data/` stays unmounted with a warning.
+- A probe found nowhere is fatal, naming the probe, the launch path, the places searched, the HDD
+  state and the mounted USB volumes. Without a probe, a miss leaves `data/` and `user/` unmounted
+  and the game runs on (hello-triangle's `--boot-profile disc`).
+- `--data-probe <path>` on the command line replaces the game's probe (game.md), so a drive image
+  built by `scripts/make_usb_image.py` or `make_hdd_image.py` proves the search with its
+  `ember-probe.txt` marker.
+
+On PC the data root is the executable's folder, else (with a probe) the working folder.
+
+### 3.3 The background loader (`AsyncReader`)
+
+Ported from doom3-bfg-ps2's `aio`. One loader thread per reader at `ThreadPriority::Loader`, a
+16 KiB stack and a 32 KiB staging buffer, all allocated by `init` (`Tag::Fs`).
+- **Chunks.** A request is read a chunk at a time, each at most 32 KiB and ending on a 32 KiB
+  boundary of the file (a FAT cluster and fileXio's 64 KiB IOP buffer take it whole). The loader
+  picks the most urgent request again before every chunk: the lowest `Priority`, then the
+  earliest submitted. A chunk that continues where the file's last read ended needs no seek.
+- **Gathers** read the whole span from the first piece to the last, gaps included, through the
+  staging buffer, and copy each piece out; pieces may be anywhere. Plain requests read straight
+  into `dest`, which must be 64-byte aligned (asserted) and sized in whole 64-byte units
+  (`round_up_64`).
+- **Lifecycle.** `submit` returns an invalid ticket when every slot is taken. A finished request
+  holds its slot until `release`; `cancel` takes one back in any state, waiting out the chunk in
+  flight. `close` asserts no request is pending on the file. `busy()` is what the keyboard poll
+  backs off on.
+- **Threads.** Slot state changes take a `sys::Mutex`; reads run outside it. Each side sleeps on
+  its own semaphore and the other signals it only when it is asleep.
+
+### 3.4 Async loader rules
 - The loader thread never allocates, logs, opens or closes files. It only reads into memory it
   was given.
 - Destinations are SIF DMA targets: 64-byte aligned and whole 64-byte units. Missing a
@@ -308,6 +353,8 @@ every device maps to a directory.
   HDD, measured in doom3-bfg-ps2.
 - The USB keyboard poll is itself a file read on the IOP. While a loader read is in flight it
   can stall a frame for about 300 ms (§5), so it backs off while the loader is busy.
+- `samples/fs-soak` is the soak test: random plain and gathered reads at mixed priorities,
+  every byte checked against a pattern file under `user/` (testing.md).
 
 ## 4. Save game storage (`ember::sys::save`)
 

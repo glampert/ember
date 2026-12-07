@@ -83,7 +83,7 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] Types, attributes, `Qword`, `copy_qword`/`store_qword`, `count_leading_zeros`
       (`engine/qword.hpp`, `engine/bits.hpp`).
 - [x] Assert, log (sinks, channels, runtime level/channel filters, compile-out), `fatal_error`.
-      The log-file sink needs `fs` and the fatal screen is the M2 crash handler.
+      The log-file sink arrived with `fs` (M2); the fatal screen is the M2 crash handler.
 - [x] `mem`:
   - small tier + TLSF, tags and ledgers, poison checks (port from doom3-bfg-ps2);
   - `Alignment`, `LinearArena`, `DeferredObject`, `enter_main`;
@@ -117,10 +117,12 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] `iop::ModuleManager`: boot profiles (HostFs, Usb, Hdd, Disc), sbv patches, resident
       module probe, `release_boot_data` (`engine/sys/boot.hpp`, `engine/ps2/sys/iop/`, D-46).
       Drivers only: finding data on a drive is `fs`'s.
-- [ ] `fs`:
-  - mounts; devices for host, USB, HDD, disc (own ISO9660 + `sceCdRead`) and memory card;
-  - `ReadFile`/`WriteFile`;
-  - `AsyncReader` with priorities, gathered reads and cancellation.
+- [x] `fs` core (`engine/sys/fs.hpp`, D-47):
+  - mounts, the data root search (host, USB, HDD) and `data/`/`user/`;
+  - `ReadFile`/`WriteFile`, the log file;
+  - `AsyncReader` with priorities, gathered reads and cancellation; `samples/fs-soak`.
+- [ ] `fs` disc device: own ISO9660 + `sceCdRead` (quake2-ps2 `cdvd_device`), an ISO builder.
+- [ ] `fs` memory card device (with save storage).
 - [ ] `sys::save::SaveStorage`: slot archive, miniz, CRC, A/B writes, memory card icons; file
       device on PC.
 - [ ] Input:

@@ -160,7 +160,10 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
 - ROM FILEIO (`host:`): `remove()` lacks a `break` and also runs `mkdir(path)`;
   `sbv_patch_fileio()` fixes it. fio has no `rename()` (`ENOSYS`); keep that failure rather than a
   non-atomic copy/delete. PCSX2 reports `-5` (EIO, not ENOENT) for a missing `host:` file and
-  `ENODEV` for a successful remove; do not generalize those to other devices. SDK
+  `ENODEV` for a successful remove; do not generalize those to other devices. Through fileXio
+  the remove reports -19 whether or not a file was removed (fs checks the file before and after),
+  and `fileXioLseek64` fails on `host:` (-9: iomanX gives no 64-bit seek to an old-ioman device),
+  so `host:` seeks with the 32-bit `fileXioLseek`. SDK
   `io_to_posix_time` expects a two-byte year; do not trust timestamps from `host:`.
 - `sbv_patch_enable_lmb()` returns 1 without patching for an already-patched or unrecognised ROM
   LOADFILE; verify the next buffer-loaded module appears in the module list.

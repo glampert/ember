@@ -5,7 +5,7 @@
 // Brief: The lint rules: banned headers, `double`, #ifdef on EMBER_* macros, raw allocation,
 //        parenthesized constructor initializers, C float parsing, clock reads outside ember::time,
 //        EE kernel thread/semaphore/interrupt calls outside ember::sys, IOP module loading outside
-//        the module manager.
+//        the module manager, file calls outside ember::sys::fs.
 // ================================================================================================
 
 //! The lint rules (see .claude/rules/cpp-style.md). Each finding is reported in GCC's
@@ -157,6 +157,18 @@ const IOP_FUNCTIONS: &[&str] = &[
 ];
 const IOP_ALLOWED: &[&str] = &["engine/ps2/sys/iop/"];
 
+/// File calls: only ember::sys::fs (system.md §3, D-47). Names nothing else uses; the generic
+/// C names (`remove`, `rename`, `unlink`, `open`) only when `std::` or `::` qualifies them, since
+/// engine types have members called that. Any `fio*`/`fileXio*` call counts too, except the
+/// driver setup the module manager owns.
+const FS_FUNCTIONS: &[&str] = &[
+    "fopen", "freopen", "fdopen", "opendir", "readdir", "closedir", "mkdir", "rmdir", "lseek",
+    "lseek64",
+];
+const FS_QUALIFIED_FUNCTIONS: &[&str] = &["remove", "rename", "unlink", "open"];
+const FS_SETUP_FUNCTIONS: &[&str] = &["fileXioInit", "fileXioExit", "fileXioSetRWBufferSize"];
+const FS_ALLOWED: &[&str] = &["engine/sys/fs/", "engine/ps2/sys/fs/", "engine/pc/sys/fs/"];
+
 /// The heap's own implementation: the only place that may allocate raw (D-34).
 const RAW_ALLOCATION_ALLOWED: &[&str] = &["engine/mem/", "engine/ps2/mem/", "engine/pc/mem/"];
 
@@ -205,6 +217,9 @@ pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
         }
         if !IOP_ALLOWED.iter().any(|dir| context.path.starts_with(dir)) {
             check_iop_calls(line, &mut report);
+        }
+        if !FS_ALLOWED.iter().any(|dir| context.path.starts_with(dir)) {
+            check_fs_calls(line, &mut report);
         }
         initializer_lists.check(line, &mut report);
         // `#include <new>` names a header, not an allocation; a `#define` is still checked.
@@ -374,6 +389,73 @@ fn check_iop_calls(line: &str, report: &mut impl FnMut(usize, &'static str, Stri
             ),
         );
     });
+}
+
+fn check_fs_calls(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+    let mut flag = |start: usize, word: &str| {
+        report(
+            start,
+            "fs-api",
+            format!(
+                "`{word}()`: files go through ember::sys::fs (ReadFile, WriteFile, AsyncReader)"
+            ),
+        );
+    };
+
+    find_calls(line, FS_FUNCTIONS, &mut flag);
+
+    // fio*/fileXio* calls: a lower-case prefix followed by an upper-case letter.
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        let word = &line[start..i];
+        let before = line[..start].trim_end();
+        let is_file_api = ["fileXio", "fio"].iter().any(|prefix| {
+            word.strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+        });
+        if is_file_api
+            && !FS_SETUP_FUNCTIONS.contains(&word)
+            && line[i..].trim_start().starts_with('(')
+            && !before.ends_with('.')
+            && !before.ends_with("->")
+        {
+            flag(start, word);
+        }
+    }
+
+    // std::remove( and ::remove(, never fs::remove( or a member.
+    for name in FS_QUALIFIED_FUNCTIONS {
+        let mut from = 0;
+        while let Some(found) = line[from..].find(name) {
+            let start = from + found;
+            let end = start + name.len();
+            from = end;
+            let after_is_call = line[end..].trim_start().starts_with('(');
+            let before = &line[..start];
+            let Some(qualifier) = before.strip_suffix("::") else {
+                continue;
+            };
+            let global = !qualifier.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+            if after_is_call && (global || qualifier.ends_with("std")) {
+                let std_word_start = qualifier.len().saturating_sub(3);
+                let is_std = qualifier.ends_with("std")
+                    && !qualifier[..std_word_start]
+                        .ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                if global || is_std {
+                    flag(start, name);
+                }
+            }
+        }
+    }
 }
 
 /// Constructor initializer lists use braces, which reject narrowing conversions. clang-format
@@ -866,6 +948,50 @@ mod tests {
         assert!(flagged("fileXioInit();\n").is_empty());
         assert!(flagged("// SifIopReset() drops host:\n").is_empty());
         assert!(lint("engine/ps2/sys/iop/module_manager.cpp", "SifIopSync();\n").is_empty());
+    }
+
+    #[test]
+    fn fs_calls() {
+        let flagged = |source: &str| lint("engine/renderer/capture.cpp", source);
+        assert_eq!(flagged("FILE* f = fopen(path, \"rb\");\n"), ["fs-api"]);
+        assert_eq!(flagged("DIR* d = opendir(\"host:\");\n"), ["fs-api"]);
+        assert_eq!(flagged("mkdir(path, 0755);\n"), ["fs-api"]);
+        assert_eq!(flagged("int fd = fileXioOpen(path, 1);\n"), ["fs-api"]);
+        assert_eq!(flagged("fioDclose(fd);\n"), ["fs-api"]);
+        assert_eq!(flagged("std::remove(path);\n"), ["fs-api"]);
+        assert_eq!(flagged("::rename(from, to);\n"), ["fs-api"]);
+        assert_eq!(flagged("if (::open(path, 0) < 0) {}\n"), ["fs-api"]);
+        assert_eq!(lint("samples/x/main.cpp", "fopen(p, \"w\");\n"), ["fs-api"]);
+
+        assert!(flagged("fs::remove(\"user/x\");\n").is_empty());
+        assert!(flagged("sys::fs::remove(\"user/x\");\n").is_empty());
+        assert!(flagged("list.remove(item); remove(item); file.open(path);\n").is_empty());
+        assert!(flagged("bool open(const char* path);\n").is_empty());
+        assert!(flagged("mystd::remove(x);\n").is_empty());
+        assert!(flagged("fileXioInit();\n").is_empty());
+        assert!(
+            lint(
+                "engine/ps2/sys/iop/module_manager.cpp",
+                "fileXioInit(); fileXioSetRWBufferSize(65536);\n"
+            )
+            .is_empty()
+        );
+        assert!(flagged("fiona(x); fileXiox(y);\n").is_empty());
+        assert!(flagged("// fopen() is fs's\n").is_empty());
+        assert!(
+            lint(
+                "engine/ps2/sys/fs/native.cpp",
+                "fileXioOpen(p, 1); fioDopen(p);\n"
+            )
+            .is_empty()
+        );
+        assert!(
+            lint(
+                "engine/pc/sys/fs/native.cpp",
+                "std::fopen(p, \"rb\"); std::remove(p);\n"
+            )
+            .is_empty()
+        );
     }
 
     #[test]

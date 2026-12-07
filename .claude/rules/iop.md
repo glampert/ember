@@ -73,7 +73,9 @@ EE-side DMA and cache rules are in ps2-platform.md.
 ## Storage devices
 
 - Device list: Host (ROM FILEIO via PCSX2 HostFs or ps2link), Usb (`mass0-9:`), Hdd (`pfs0:`), Disc
-  (own ISO9660), MemoryCard. Always device-prefixed paths. Console boot finds the ELF's folder from
+  (own ISO9660), MemoryCard. Always device-prefixed paths. Every file call is `ember::sys::fs`'s
+  (ember-lint `fs-api`), and it calls fileXio directly on every boot profile, HostFs included
+  (system.md §3, D-47): no newlib or libcglue path rewriting, no mixed descriptors. Console boot finds the ELF's folder from
   `argv[0]`: loaders spell it differently (`mass:/dir/x.elf`, `mass:dir/x.elf`,
   `hdd0:__common:pfs:/...`) and the IOP reset renumbers USB drives. PCSX2 passes `host:` plus the
   ELF's absolute host path, except with `-gameargs`: argv[0] is then the first argument, so a

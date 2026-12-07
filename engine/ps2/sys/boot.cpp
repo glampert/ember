@@ -14,28 +14,11 @@
 #include "ember/engine/sys/boot.hpp"
 
 #include "ember/engine/log.hpp"
+#include "ember/engine/ps2/sys/fs/host.hpp"
 #include "ember/engine/ps2/sys/iop/module_manager.hpp"
-
-#include <dirent.h>
 
 namespace ember::sys
 {
-namespace
-{
-
-EMBER_COLD_FN bool host_answers()
-{
-    DIR* directory = opendir("host:");
-    if (directory == nullptr)
-    {
-        return false;
-    }
-
-    closedir(directory);
-    return true;
-}
-
-} // namespace
 
 EMBER_COLD_FN bool boot(int argc, char** argv)
 {
@@ -57,7 +40,7 @@ EMBER_COLD_FN bool boot(int argc, char** argv)
     }
     else if (!launch.recognised)
     {
-        profile = host_answers() ? BootProfile::HostFs : BootProfile::Usb;
+        profile = fs::detail::host_answers() ? BootProfile::HostFs : BootProfile::Usb;
         reason = profile == BootProfile::HostFs ? "host: answered" : "no launch path, host: silent";
     }
 

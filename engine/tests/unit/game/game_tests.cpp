@@ -8,6 +8,8 @@
 #include "ember/engine/game/game.hpp"
 #include "ember/engine/test/test.hpp"
 
+#include <cstring>
+
 using namespace ember;
 
 namespace
@@ -57,4 +59,22 @@ EMBER_TEST(Game, ParsesMaxFrames)
     EMBER_CHECK_EQ(game::detail::parse_max_frames(array_length(other), other), 7u);
     EMBER_CHECK_EQ(game::detail::parse_max_frames(array_length(unnamed), unnamed), 300u);
     EMBER_CHECK_EQ(game::detail::parse_max_frames(array_length(dangling_unnamed), dangling_unnamed), 0u);
+}
+
+EMBER_TEST(Game, ParsesFlagsAndValues)
+{
+    const char* unnamed[] = { "--data-probe", "EMBER.TXT", "--log-file" }; // PCSX2 -gameargs
+    const char* twice[] = { "game", "--data-probe", "a", "--data-probe", "b" };
+    const char* dangling[] = { "game", "--data-probe" };
+
+    EMBER_CHECK(game::detail::has_flag(array_length(unnamed), unnamed, "--log-file"));
+    EMBER_CHECK(!game::detail::has_flag(array_length(twice), twice, "--log-file"));
+    EMBER_CHECK(!game::detail::has_flag(0, nullptr, "--log-file"));
+
+    EMBER_CHECK(std::strcmp(game::detail::flag_value(array_length(unnamed), unnamed, "--data-probe"), "EMBER.TXT") ==
+                0);
+    EMBER_CHECK(std::strcmp(game::detail::flag_value(array_length(twice), twice, "--data-probe"), "b") == 0);
+    EMBER_CHECK(game::detail::flag_value(array_length(dangling), dangling, "--data-probe") == nullptr);
+    EMBER_CHECK(game::detail::flag_value(array_length(unnamed), unnamed, "--log-file") == nullptr);
+    EMBER_CHECK(game::detail::flag_value(0, nullptr, "--data-probe") == nullptr);
 }

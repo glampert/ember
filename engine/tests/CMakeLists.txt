@@ -40,6 +40,7 @@ ember_add_test_executable(ember-unit-tests
         unit/renderer/canvas_tests.cpp
         unit/string_id_tests.cpp
         unit/sys/boot_tests.cpp
+    unit/sys/fs_tests.cpp
         unit/sys/interrupt_tests.cpp
         unit/sys/iop_tests.cpp
         unit/sys/thread_tests.cpp

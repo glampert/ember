@@ -22,6 +22,7 @@ public:
         config.title = "Ember: hello-triangle";
         config.width = 640;
         config.height = 448;
+        config.user_folder = "hello-triangle"; // PC: where --log-file writes
         return config;
     }
 

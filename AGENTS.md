@@ -22,6 +22,7 @@ host and test platform. Tools are Rust. Read these before working:
 | Rust (latest stable) | `tools/` workspace; also builds oxide-vusl from `external/oxide-vcl`. |
 | Vulkan (PC) | No SDK link: volk finds the loader at runtime (macOS: `brew install vulkan-loader molten-vk`). `glslc` compiles the PC shaders (`brew install shaderc`, or the Vulkan SDK). Optional validation in pc-debug: `brew install vulkan-validationlayers`, and on macOS run with `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` (the VS Code PC launch sets it) because Homebrew's layer manifest names its library without a path. |
 | PCSX2 | `[EmuCore] HostFs`, `[Logging] EnableIOPConsole` and `EnableFileLogging` must be `true` in the user's PCSX2.ini. Never change the user's emulator settings: ask. |
+| Drive images (optional) | `scripts/make_usb_image.py` needs macOS's `hdiutil`; `scripts/make_hdd_image.py` needs `pfsshell` (built from github.com/ps2homebrew/pfsshell with meson, installed in `$PS2DEV/bin`). See `.claude/rules/testing.md`. |
 | Submodules | `git submodule update --init --recursive` (all pinned in `external/`). |
 
 The checkout directory must be named `ember`: headers are included as `"ember/engine/..."` with
@@ -112,6 +113,7 @@ cmake/          toolchains, EmberOptions/Warnings/Vu/Irx/Game/Tests helpers
 engine/         ember::engine: core at top level, ps2/ and pc/ platform code, tests/
 samples/        games built through ember_add_game_executable (hello-triangle, ...)
 tools/          Rust workspace: ember-run, ember-lint (more per docs/architecture/tools.md)
+scripts/        PCSX2 test drive images: make_usb_image.py (FAT32), make_hdd_image.py (APA/PFS)
 external/       pinned submodules (oxide-vcl, glfw, imgui, miniaudio, miniz, volk, Vulkan-Headers, VMA, pl_mpeg)
 docs/           design, architecture, roadmap, decisions, reuse
 ```

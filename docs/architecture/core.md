@@ -94,8 +94,12 @@ Policy (carried over from doom3-bfg-ps2):
 
 Log sinks:
 - **stdout:** reaches PCSX2's `emulog.txt`, or the ps2client console.
-- **Log file:** opens, appends and closes on every line, because FatFs only persists data on
-  close. This costs about 23 ms per line on USB, so it is opt-in.
+- **Log file** (`sys::fs::begin_log_file`, system.md §3): `user/ember.log`, or the name in
+  `game::Config::log_file_name`. Opt-in through `game::Config::log_file` or `--log-file`. It
+  opens, appends and closes on every line, because FatFs only persists data on close; that costs
+  about 23 ms per line on USB. Registered before `sys::boot`, it buffers lines (16 KiB) until
+  `fs::init` mounts `user/`, so the file starts with the boot. The first failure turns it off.
+  Fatal reports reaching the file with logging off is the crash handler's (M2).
 - **Debug link** and the **ImGui console**.
 
 Fatal error screen (PS2): it resets the GS paths, then prints the message and a stack trace

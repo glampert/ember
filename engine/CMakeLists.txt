@@ -21,6 +21,10 @@ add_library(ember_engine STATIC
     profile/frame_profiler.cpp
     string_id.cpp
     sys/boot.cpp
+    sys/fs/async_reader.cpp
+    sys/fs/file.cpp
+    sys/fs/log_file.cpp
+    sys/fs/path.cpp
     game/run.cpp
     json/document.cpp
     json/reader.cpp
@@ -39,6 +43,8 @@ if(EMBER_PLATFORM_PS2)
         ps2/mem/heap.cpp
         ps2/renderer/backend.cpp
         ps2/sys/boot.cpp
+        ps2/sys/fs/data_root.cpp
+        ps2/sys/fs/native.cpp
         ps2/sys/interrupt.cpp
         ps2/sys/iop/module_manager.cpp
         ps2/sys/thread.cpp
@@ -50,6 +56,7 @@ else()
     target_sources(ember_engine PRIVATE
         pc/mem/heap.cpp
         pc/sys/boot.cpp
+        pc/sys/fs/native.cpp
         pc/sys/thread.cpp
         pc/sys/window.cpp
         pc/time/time.cpp)

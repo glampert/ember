@@ -113,9 +113,9 @@ EMBER_TEST(Iop, EmbeddedFileXio)
     EMBER_CHECK(started_or_resident(ModuleId::Filexio));
     EMBER_CHECK(manager().is_resident("IOX/File_Manager_Rpc"));
 
-    // Its RPC server answers. fileXioExit puts libcglue's path operations back on fio.
+    // Its RPC server answers: fs::init bound it already (the runner's), and binding again is a no-op.
+    // Never fileXioExit here: fs reads every file through it.
     EMBER_CHECK(fileXioInit() >= 0);
-    fileXioExit();
 
     const u32 resident = manager().resident_count();
     EMBER_CHECK(manager().require(ModuleId::Filexio));

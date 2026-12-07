@@ -83,11 +83,17 @@ proofs are in performance.md.
   (`argv[0]` is `--frames`; the engine's parser scans from `argv[0]`). After the game ends PCSX2
   keeps running: `ember-run run x.elf -- --frames 300` passes the arguments this way and stops its
   session at `Goodbye (exit code N)`. The unit-test runner takes `--filter X` the same way.
-- **Never modify the user's emulator settings.** The run needs `[EmuCore] HostFs = true`,
+- **The user's emulator settings come back as they were.** The run needs `[EmuCore] HostFs = true`,
   `[Logging] EnableIOPConsole = true` and `EnableFileLogging = true` already set in the user's
-  `PCSX2.ini`; verify them read-only and stop with a clear message if they are not. PCSX2 rewrites the
-  file on exit, so never edit it from the harness, and do not toggle ini flags (renderer, EE cache,
-  `ExtraMemory`, memory-card slots) yourself: ask the user to change them.
+  `PCSX2.ini`; verify them read-only and stop with a clear message if they are not. `ember-run`
+  never edits the file. A test session that needs other settings (attaching a drive image) may
+  edit `PCSX2.ini` (macOS: `~/Library/Application Support/PCSX2/inis/`) only this way:
+  1. with no PCSX2 running at all, the user's included: PCSX2 rewrites the file on exit;
+  2. after a backup next to it (`PCSX2.ini.ember-backup-<time>`), checked with `cmp`;
+  3. changing only the keys the test needs, and showing the diff;
+  4. restoring the backup (and checking it with `cmp`) once the last run's PCSX2 has exited, even
+     when a run failed, and saying so.
+  Renderer, EE cache, `ExtraMemory` and memory-card settings stay the user's call: ask.
 - **Stop a run with SIGINT** (the runner's own process only) at completion, timeout or the first FATAL
   line. **Never kill, signal or reuse another PCSX2 session**: the user may be at the machine with
   their own run up. Do not relaunch after the user closes a run without a reason. If a PCSX2 you did not
@@ -111,8 +117,29 @@ proofs are in performance.md.
 - The console boot's IOP side runs in PCSX2 with `--boot-profile usb|hdd|disc`
   (`ember-run run x.elf -- --boot-profile usb --frames 120`): it resets the IOP and starts the
   drivers, and logging survives the reset. With no DEV9 in PCSX2 `hdd` falls through to USB.
-  Finding data on a drive has no HostFs gate: run it by hand on an emulated USB or HDD image. A PCSX2 disc-image boot loads the ROM's CDVDMAN and sets `host:` to the
-  image's directory.
+  With no drive attached, fs polls `mass0-9:` for 10 s, warns that it found no data root and the
+  game runs on (no probe). A PCSX2 disc-image boot loads the ROM's CDVDMAN and sets `host:` to
+  the image's directory.
+- **Finding data on a drive** needs an emulated one, attached in `PCSX2.ini` under the backup
+  rule above: USB is `[USB2] Type = Msd` with `Msd_ImagePathMsd` naming a raw MBR/FAT32
+  image; HDD is DEV9 (`[DEV9/Hdd] HddEnable`, `HddFile`) with an APA/PFS image.
+  `scripts/make_usb_image.py` (macOS, hdiutil) and `scripts/make_hdd_image.py` (pfsshell, in
+  `$PS2DEV/bin`) build `build/ember-{usb,hdd}.img` from a preset's ELFs plus an
+  `ember-probe.txt` marker. Run with `--boot-profile usb` or `hdd` and
+  `--data-probe ember-probe.txt`: HostFs may stay on, since the profile decides where fs looks.
+  Without a probe the HDD search takes the first PFS partition that opens (`__net`), and a probe
+  miss on `host:` proves the fatal report (`--data-probe no-such-file`).
+- **The loader soak** is `samples/fs-soak` (`-- --file-mib 64 --read-mib 256`; `--read-mib 1024`
+  for the M2 gate): it writes or reuses a pattern file under `user/`, keeps eight plain and
+  gathered reads in flight at mixed priorities, checks every byte, and ends with
+  `fs-soak: PASS`/`FAIL` and its throughput, logging progress every 15 s. On `host:` it proves
+  function only: PCSX2's HostFs has none of a drive's latency, and no data cache to catch a loader
+  destination's coherency. PCSX2's emulated USB moves ~155 KiB/s (64 MiB written in 424 s), so
+  drive-image soaks use `--read-mib 128`; the 1 GiB gate soak is for hardware.
+- The fs unit tests write under `user/fs-tests/` (the runner's `user/` is the ELF's folder, so
+  `host:` in PCSX2) and remove what they made. The runner takes `--boot-profile` and
+  `--data-probe` as games do, so `-- --boot-profile usb --data-probe ember-probe.txt --filter Fs.`
+  runs them on the FAT image (and `hdd` on PFS), where close results and flush differ from `host:`.
 
 ## Crash triage
 

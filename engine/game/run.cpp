@@ -13,6 +13,7 @@
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/profile/frame_profiler.hpp"
 #include "ember/engine/sys/boot.hpp"
+#include "ember/engine/sys/fs.hpp"
 #include "ember/engine/sys/window.hpp"
 
 #include <cstdlib>
@@ -27,6 +28,8 @@ constexpr f32 kFixedFrameSeconds = 1.0f / 60.0f;
 
 static sys::Window s_window;
 static renderer::Renderer s_renderer;
+static int s_argc = 0;
+static char** s_argv = nullptr;
 
 } // namespace
 
@@ -49,27 +52,85 @@ u32 parse_max_frames(int argc, const char* const* argv)
     return max_frames;
 }
 
+bool has_flag(int argc, const char* const* argv, const char* flag)
+{
+    for (int i = 0; i < argc; ++i)
+    {
+        if (std::strcmp(argv[i], flag) == 0)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+const char* flag_value(int argc, const char* const* argv, const char* flag)
+{
+    const char* value = nullptr;
+
+    for (int i = 0; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], flag) == 0)
+        {
+            value = argv[i + 1];
+        }
+    }
+
+    return value;
+}
+
 } // namespace detail
+
+u32 command_line_u32(const char* name, u32 fallback)
+{
+    u32 value = fallback;
+
+    for (int i = 0; i + 1 < s_argc; ++i)
+    {
+        if (std::strcmp(s_argv[i], name) == 0)
+        {
+            value = static_cast<u32>(std::strtoul(s_argv[i + 1], nullptr, 10));
+        }
+    }
+
+    return value;
+}
 
 int run(Game& game, int argc, char** argv)
 {
     mem::enter_main();
+    s_argc = argc;
+    s_argv = argv;
 
     const mem::LedgerSnapshot baseline = mem::ledger_snapshot();
     const u32 max_frames = detail::parse_max_frames(argc, argv);
+    const Config config = game.config();
+
+    // Before the boot, so the file gets the boot's lines once user/ is mounted.
+    if (config.log_file || detail::has_flag(argc, argv, "--log-file"))
+    {
+        sys::fs::begin_log_file(config.log_file_name);
+    }
 
     // The IOP on the PS2: its drivers before anything reads a file.
     if (!sys::boot(argc, argv))
     {
         log::error(log::Channel::Game, "Boot failed");
+        sys::fs::end_log_file();
         return 1;
     }
 
     log::info(log::Channel::Game, "Hello from Ember! (%s, %s)", kPlatformName, kBuildConfigName);
 
-    {
-        const Config config = game.config();
+    sys::fs::Config fs_config;
+    // --data-probe replaces the game's probe: a test drive image's marker file.
+    const char* probe_override = detail::flag_value(argc, argv, "--data-probe");
+    fs_config.data_probe = probe_override != nullptr ? probe_override : config.data_probe;
+    fs_config.user_folder = config.user_folder != nullptr ? config.user_folder : config.title;
+    sys::fs::init(fs_config);
 
+    {
         sys::WindowConfig window_config;
         window_config.title = config.title;
         window_config.width = config.width;
@@ -156,6 +217,10 @@ int run(Game& game, int argc, char** argv)
     }
 
     log::info(log::Channel::Game, "Goodbye (exit code %d)", exit_code);
+
+    // After the last line, so the log file has it.
+    sys::fs::shutdown();
+    sys::fs::end_log_file();
     return exit_code;
 }
 
