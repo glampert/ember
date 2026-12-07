@@ -20,7 +20,7 @@
 
 #include <algorithm>
 #include <cstring>
-#include <new>
+#include <utility>
 
 namespace ember::sys::fs
 {
@@ -37,32 +37,6 @@ bool in_queue(Status status)
 bool is_aligned_64(const void* pointer)
 {
     return (reinterpret_cast<usize>(pointer) & 63u) == 0;
-}
-
-template<typename T>
-T* create_array(u32 count)
-{
-    T* items = static_cast<T*>(mem::alloc(sizeof(T) * count, mem::Tag::Fs, mem::alignment_for<T>()));
-    for (u32 i = 0; i < count; ++i)
-    {
-        ::new (&items[i]) T{};
-    }
-    return items;
-}
-
-template<typename T>
-void destroy_array(T* items, u32 count)
-{
-    if (items == nullptr)
-    {
-        return;
-    }
-
-    for (u32 i = 0; i < count; ++i)
-    {
-        items[i].~T();
-    }
-    mem::free(items);
 }
 
 } // namespace
@@ -107,12 +81,21 @@ EMBER_COLD_FN bool AsyncReader::init(u32 max_requests, u32 max_files)
         return false;
     }
 
-    m_slots = create_array<Slot>(max_requests);
-    m_max_requests = max_requests;
-    m_files = create_array<File>(max_files);
-    m_max_files = max_files;
-    m_stack = static_cast<u8*>(mem::alloc(kLoaderStackBytes, mem::Tag::Fs, mem::Alignment::Align16));
-    m_staging = static_cast<u8*>(mem::alloc(kChunkBytes, mem::Tag::Fs, mem::Alignment::Align64));
+    if (!m_slots.init(max_requests, mem::Tag::Fs) || !m_files.init(max_files, mem::Tag::Fs))
+    {
+        log::error(log::Channel::Fs, "AsyncReader: out of memory for %u requests and %u files", max_requests,
+                   max_files);
+        m_slots.shutdown();
+        m_files.shutdown();
+        m_landed.shutdown();
+        m_work.shutdown();
+        m_lock.shutdown();
+        return false;
+    }
+    m_slots.resize(max_requests);
+    m_files.resize(max_files);
+    m_stack = mem::make_unique<u8[]>(mem::Tag::Fs, kLoaderStackBytes, mem::Alignment::Align16);
+    m_staging = mem::make_unique<u8[]>(mem::Tag::Fs, kChunkBytes, mem::Alignment::Align64);
     m_next_order = 0;
     m_completions = 0;
     m_reading = 0;
@@ -123,7 +106,7 @@ EMBER_COLD_FN bool AsyncReader::init(u32 max_requests, u32 max_files)
     m_stats = {};
 
     const ThreadDesc<AsyncReader> desc{ "fs loader", &AsyncReader::loader_main, *this,
-                                        std::span<u8>{ m_stack, kLoaderStackBytes }, ThreadPriority::Loader };
+                                        std::span<u8>{ m_stack.get(), kLoaderStackBytes }, ThreadPriority::Loader };
     if (!m_thread.start(desc))
     {
         log::error(log::Channel::Fs, "AsyncReader: the loader thread did not start");
@@ -149,26 +132,18 @@ EMBER_COLD_FN void AsyncReader::shutdown()
     }
     m_thread.join();
 
-    for (u32 i = 0; i < m_max_files; ++i)
+    for (File& file : m_files)
     {
-        File& file = m_files[i];
         if (file.is_open())
         {
             detail::native_close(file.native);
         }
     }
 
-    destroy_array(m_slots, m_max_requests);
-    destroy_array(m_files, m_max_files);
-    mem::free(m_stack);
-    mem::free(m_staging);
-
-    m_slots = nullptr;
-    m_files = nullptr;
-    m_stack = nullptr;
-    m_staging = nullptr;
-    m_max_requests = 0;
-    m_max_files = 0;
+    m_slots.shutdown();
+    m_files.shutdown();
+    m_stack.reset();
+    m_staging.reset();
 
     m_landed.shutdown();
     m_work.shutdown();
@@ -190,7 +165,7 @@ FileId AsyncReader::open(const char* path)
 
     ScopedLock lock{ m_lock };
 
-    for (u32 i = 0; i < m_max_files; ++i)
+    for (u32 i = 0; i < m_files.size(); ++i)
     {
         File& file = m_files[i];
         if (file.is_open())
@@ -216,7 +191,7 @@ FileId AsyncReader::open(const char* path)
         return FileId{ static_cast<u16>(i), file.generation };
     }
 
-    log::error(log::Channel::Fs, "AsyncReader: %s not opened: all %u files are open", path, m_max_files);
+    log::error(log::Channel::Fs, "AsyncReader: %s not opened: all %u files are open", path, m_files.size());
     return {};
 }
 
@@ -224,15 +199,15 @@ void AsyncReader::close(FileId id)
 {
     ScopedLock lock{ m_lock };
 
-    if (id.index >= m_max_files || id.generation != m_files[id.index].generation || !id.is_open())
+    if (id.index >= m_files.size() || id.generation != m_files[id.index].generation || !id.is_open())
     {
         return;
     }
 
 #if EMBER_ENABLE_ASSERTS
-    for (u32 i = 0; i < m_max_requests; ++i)
+    for (const Slot& slot : m_slots)
     {
-        EMBER_ASSERT_MSG(m_slots[i].status == Status::Free || m_slots[i].file != id.index,
+        EMBER_ASSERT_MSG(slot.status == Status::Free || slot.file != id.index,
                          "AsyncReader: file closed with a request on it (cancel or drain first)");
     }
 #endif // EMBER_ENABLE_ASSERTS
@@ -247,7 +222,7 @@ u64 AsyncReader::file_size(FileId id) const
 {
     ScopedLock lock{ m_lock };
 
-    if (id.index >= m_max_files || id.generation != m_files[id.index].generation || !id.is_open())
+    if (id.index >= m_files.size() || id.generation != m_files[id.index].generation || !id.is_open())
     {
         return 0;
     }
@@ -263,7 +238,7 @@ Ticket AsyncReader::submit(const ReadRequest& request)
     EMBER_ASSERT(initialized());
     ScopedLock lock{ m_lock };
 
-    const bool open = request.file.index < m_max_files && request.file.is_open() &&
+    const bool open = request.file.index < m_files.size() && request.file.is_open() &&
                       request.file.generation == m_files[request.file.index].generation;
 
     const bool in_file = open && request.bytes > 0 && request.offset <= m_files[request.file.index].size &&
@@ -276,9 +251,8 @@ Ticket AsyncReader::submit(const ReadRequest& request)
         return {};
     }
 
-    for (u32 i = 0; i < m_max_requests; ++i)
+    for (Slot& slot : m_slots)
     {
-        Slot& slot = m_slots[i];
         if (slot.status != Status::Free)
         {
             continue;
@@ -302,7 +276,7 @@ Ticket AsyncReader::submit_gather(FileId file, std::span<const Piece> pieces, Pr
     ScopedLock lock{ m_lock };
 
     const bool open =
-        file.index < m_max_files && file.is_open() && file.generation == m_files[file.index].generation;
+        file.index < m_files.size() && file.is_open() && file.generation == m_files[file.index].generation;
 
     // In file order, without overlaps, inside the file.
     bool ordered = open && !pieces.empty();
@@ -322,9 +296,8 @@ Ticket AsyncReader::submit_gather(FileId file, std::span<const Piece> pieces, Pr
         return {};
     }
 
-    for (u32 i = 0; i < m_max_requests; ++i)
+    for (Slot& slot : m_slots)
     {
-        Slot& slot = m_slots[i];
         if (slot.status != Status::Free)
         {
             continue;
@@ -407,7 +380,7 @@ void AsyncReader::cancel(Ticket ticket)
 
     // The loader picks it no more; a chunk already being read lands first.
     slot->cancel_requested = true;
-    const u32 reading = static_cast<u32>(slot - m_slots) + 1;
+    const u32 reading = static_cast<u32>(slot - m_slots.data()) + 1;
     while (m_reading == reading)
     {
         wait_for_progress();
@@ -423,9 +396,13 @@ void AsyncReader::drain()
     for (;;)
     {
         bool queued = false;
-        for (u32 i = 0; i < m_max_requests && !queued; ++i)
+        for (const Slot& slot : m_slots)
         {
-            queued = in_queue(m_slots[i].status);
+            if (in_queue(slot.status))
+            {
+                queued = true;
+                break;
+            }
         }
 
         if (!queued)
@@ -442,9 +419,9 @@ bool AsyncReader::busy() const
 {
     ScopedLock lock{ m_lock };
 
-    for (u32 i = 0; i < m_max_requests; ++i)
+    for (const Slot& slot : m_slots)
     {
-        if (in_queue(m_slots[i].status))
+        if (in_queue(slot.status))
         {
             return true;
         }
@@ -461,15 +438,20 @@ AsyncReaderStats AsyncReader::stats() const
 // ------------------------------------------------------------------------------------------------
 // Slots (under m_lock)
 
-AsyncReader::Slot* AsyncReader::find_slot(Ticket ticket) const
+const AsyncReader::Slot* AsyncReader::find_slot(Ticket ticket) const
 {
-    if (!ticket.valid() || ticket.slot >= m_max_requests)
+    if (!ticket.valid() || ticket.slot >= m_slots.size())
     {
         return nullptr;
     }
 
-    Slot& slot = m_slots[ticket.slot];
+    const Slot& slot = m_slots[ticket.slot];
     return slot.sequence == ticket.sequence && slot.status != Status::Free ? &slot : nullptr;
+}
+
+AsyncReader::Slot* AsyncReader::find_slot(Ticket ticket)
+{
+    return const_cast<Slot*>(std::as_const(*this).find_slot(ticket));
 }
 
 // The most urgent request: the lowest priority value, then the earliest submitted.
@@ -477,9 +459,8 @@ bool AsyncReader::pick(u32& slot_index) const
 {
     const Slot* best = nullptr;
 
-    for (u32 i = 0; i < m_max_requests; ++i)
+    for (const Slot& slot : m_slots)
     {
-        const Slot& slot = m_slots[i];
         if (!in_queue(slot.status) || slot.cancel_requested)
         {
             continue;
@@ -490,11 +471,16 @@ bool AsyncReader::pick(u32& slot_index) const
         if (better)
         {
             best = &slot;
-            slot_index = i;
         }
     }
 
-    return best != nullptr;
+    if (best == nullptr)
+    {
+        return false;
+    }
+
+    slot_index = static_cast<u32>(best - m_slots.data());
+    return true;
 }
 
 void AsyncReader::wake_loader()
@@ -540,7 +526,7 @@ Ticket AsyncReader::queue(Slot& slot, Priority priority)
     slot.completion = 0;
 
     wake_loader();
-    return Ticket{ static_cast<u16>(&slot - m_slots), slot.sequence };
+    return Ticket{ static_cast<u16>(&slot - m_slots.data()), slot.sequence };
 }
 
 void AsyncReader::wait_for_progress()
@@ -590,7 +576,7 @@ void AsyncReader::loader_loop()
         const u64 range_end = slot.offset + slot.bytes;
         const u64 boundary = (chunk_offset / kChunkBytes + 1) * kChunkBytes;
         const u32 chunk_bytes = static_cast<u32>(std::min(range_end, boundary) - chunk_offset);
-        u8* const dest = slot.pieces != nullptr ? m_staging : slot.dest + slot.done;
+        u8* const dest = slot.pieces != nullptr ? m_staging.get() : slot.dest + slot.done;
         const bool seek = !file.position_known || file.position != chunk_offset;
         m_reading = index + 1;
         m_lock.unlock();
@@ -653,7 +639,7 @@ void AsyncReader::scatter(Slot& slot, u64 chunk_offset, u32 chunk_bytes) const
 
         const u64 from = std::max(piece.offset, chunk_offset);
         const u64 to = std::min(piece_end, chunk_end);
-        std::memcpy(static_cast<u8*>(piece.dest) + (from - piece.offset), m_staging + (from - chunk_offset),
+        std::memcpy(static_cast<u8*>(piece.dest) + (from - piece.offset), m_staging.get() + (from - chunk_offset),
                     static_cast<usize>(to - from));
     }
 }

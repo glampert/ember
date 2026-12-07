@@ -109,6 +109,19 @@ paths:
 - Use Ember's containers (`Array`, `FixedArray`, `HashMap`, `Pool`, ...); capacity is fixed at
   `init()`, nothing grows implicitly. A full container is a Debug assert (D-38): size capacity from
   the real need, and use the `try_` variants where running out is expected.
+- **New code uses the engine's primitives over raw pointers wherever that costs nothing at run
+  time.** That means:
+  - an `Array` rather than a pointer and a count;
+  - a `HashMap` rather than a hand-written table;
+  - `mem::UniquePtr` for a single owned object, and `mem::UniquePtr<T[]>` from
+    `mem::make_unique<T[]>(tag, count, alignment)` for an owned buffer (a stack, DMA staging);
+  - `std::span` to view memory someone else owns;
+  - range-for over containers, unless the loop needs the index.
+
+  A raw pointer stays where it is the right tool: a non-owning reference, a DMA or
+  memory-mapped address, a hot path where a measured cost says so, or a C API. Keep layout-driven
+  exceptions (one allocation shared by several arrays) only when the layout matters, and say why
+  in a comment.
 - Sized types are `u8..u64`, `s8..s64`, `f32`, `usize`, `isize` from `engine/types.hpp`. They are
   the fundamental types ps2sdk's `tamtypes.h` uses (`u32` = `unsigned int`, `u64` =
   `unsigned long long`) on every platform, so `ember::u32` *is* the SDK's `u32` and pointers pass

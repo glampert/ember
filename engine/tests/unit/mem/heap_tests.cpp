@@ -271,6 +271,30 @@ EMBER_TEST(Heap, CreateDestroyUniquePtr)
     mem::destroy(block);
 }
 
+EMBER_TEST(Heap, UniqueArrays)
+{
+    // A buffer of trivial elements, aligned as asked and freed by the pointer's end.
+    const mem::Stats before = mem::total_stats();
+    {
+        mem::UniquePtr<u8[]> staging = mem::make_unique<u8[]>(mem::Tag::Tests, 4096, mem::Alignment::Align64);
+        EMBER_REQUIRE(staging != nullptr);
+        EMBER_CHECK(is_aligned(staging.get(), 64));
+        staging[0] = 1;
+        staging[4095] = 2;
+        EMBER_CHECK_EQ(staging[0] + staging[4095], 3);
+
+        mem::UniquePtr<u32[]> words = mem::make_unique<u32[]>(mem::Tag::Tests, 10); // aligned for u32
+        EMBER_CHECK(is_aligned(words.get(), alignof(u32)));
+        EMBER_CHECK_EQ(mem::total_stats().count, before.count + 2);
+
+        mem::UniquePtr<u32[]> moved = std::move(words);
+        EMBER_CHECK(words == nullptr && moved != nullptr);
+        moved.reset();
+        EMBER_CHECK_EQ(mem::total_stats().count, before.count + 1);
+    }
+    EMBER_CHECK_EQ(mem::total_stats().count, before.count);
+}
+
 EMBER_TEST(Heap, LinearArena)
 {
     mem::LinearArena arena;

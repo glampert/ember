@@ -137,6 +137,8 @@ template <typename T, typename... Args> T* create(Tag tag, Args&&... args);
 template <typename T> void destroy(T* object);
 template <typename T> using UniquePtr = std::unique_ptr<T, Deleter<T>>;
 template <typename T, typename... Args> UniquePtr<T> make_unique(Tag tag, Args&&... args);
+// A buffer of trivial elements (stacks, DMA staging), uninitialized; objects go in an Array.
+template <typename T> UniquePtr<T> make_unique(Tag tag, usize count, Alignment alignment);  // T = U[]
 
 template <typename T> union DeferredObject;   // static storage, constructed after enter_main()
 

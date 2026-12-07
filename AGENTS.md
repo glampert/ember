@@ -87,6 +87,9 @@ tools/target/debug/ember-lint                                                 # 
   `<cmath>`, no allocating std containers.
 - **Asserts:** `EMBER_VERIFY` for load/init validation (every build); `EMBER_ASSERT` for per-frame
   checks (Debug only).
+- **Containers and ownership:** new code uses Ember's containers (`Array`, `HashMap`, ...) and
+  `mem::UniquePtr` (`UniquePtr<T[]>` for buffers) instead of raw pointers and counts wherever
+  that costs nothing at run time; range-for unless the index is needed.
 - **Memory:** allocate with `mem::alloc/create/make_unique` and a `mem::Tag`
   (`engine/mem/mem.hpp`); no raw `new`/`malloc` (ember-lint), nothing tagged before
   `mem::enter_main()` (globals use `mem::DeferredObject`).

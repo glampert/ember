@@ -19,6 +19,8 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/containers/array.hpp"
+#include "ember/engine/mem/mem.hpp"
 #include "ember/engine/sys/fs.hpp"
 #include "ember/engine/sys/thread.hpp"
 
@@ -112,7 +114,7 @@ public:
     // Stops the loader after its current chunk (pending requests are dropped), closes the files
     // still open, and frees everything.
     void shutdown();
-    bool initialized() const { return m_slots != nullptr; }
+    bool initialized() const { return m_slots.is_initialized(); }
 
     // Main thread. An invalid id when the path does not open or the file table is full.
     FileId open(const char* path);
@@ -182,7 +184,8 @@ private:
     void scatter(Slot& slot, u64 chunk_offset, u32 chunk_bytes) const;
 
     // Under m_lock.
-    Slot* find_slot(Ticket ticket) const;
+    const Slot* find_slot(Ticket ticket) const;
+    Slot* find_slot(Ticket ticket);
     bool pick(u32& slot_index) const;
     void wake_loader();
     void wake_main();
@@ -191,12 +194,10 @@ private:
     // Sleeps until the loader reports progress; called and returns with m_lock held.
     void wait_for_progress();
 
-    Slot* m_slots = nullptr;
-    u32 m_max_requests = 0;
-    File* m_files = nullptr;
-    u32 m_max_files = 0;
-    u8* m_stack = nullptr;
-    u8* m_staging = nullptr;
+    Array<Slot> m_slots;            // max_requests, all constructed at init
+    Array<File> m_files;            // max_files, all constructed at init
+    mem::UniquePtr<u8[]> m_stack;   // the loader's: kLoaderStackBytes, 16-byte aligned
+    mem::UniquePtr<u8[]> m_staging; // gathers land here: kChunkBytes, 64-byte aligned
     u32 m_next_order = 0;
     u32 m_completions = 0;
     u32 m_reading = 0; // the slot index + 1 whose chunk is being read; 0: none

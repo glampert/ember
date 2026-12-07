@@ -9,6 +9,7 @@
 //   mem::free(p);
 //   auto* foo = mem::create<Foo>(mem::Tag::World, args...);   mem::destroy(foo);
 //   mem::UniquePtr<Foo> owned = mem::make_unique<Foo>(mem::Tag::World, args...);
+//   mem::UniquePtr<u8[]> buffer = mem::make_unique<u8[]>(mem::Tag::Fs, 32768, mem::Alignment::Align64);
 //
 // Rules (memory.md): every allocation names a Tag; nothing tagged is allocated before
 // enter_main() (globals use DeferredObject); the main thread owns the heap (tracking builds check);
@@ -22,6 +23,7 @@
 
 #include <memory>
 #include <new>
+#include <type_traits>
 #include <utility>
 
 namespace ember::mem
@@ -62,13 +64,34 @@ struct Deleter
     void operator()(T* object) const { destroy(object); }
 };
 
+// Arrays from make_unique<T[]>: trivial elements, so freeing is all there is to do.
+template<typename T>
+struct Deleter<T[]>
+{
+    void operator()(T* items) const { free(items); }
+};
+
+// UniquePtr<Foo> owns one object; UniquePtr<u8[]> a buffer (operator[], no size: keep the count).
 template<typename T>
 using UniquePtr = std::unique_ptr<T, Deleter<T>>;
 
 template<typename T, typename... Args>
+    requires(!std::is_array_v<T>)
 UniquePtr<T> make_unique(Tag tag, Args&&... args)
 {
     return UniquePtr<T>{ create<T>(tag, std::forward<Args>(args)...) };
+}
+
+// A buffer of `count` uninitialized elements (a stack, a DMA staging area), aligned as asked:
+// unlike std::make_unique<T[]>, nothing is zeroed. Trivial element types only; an array of
+// objects is an Array (containers/array.hpp). Fatal on failure, like alloc().
+template<typename T>
+    requires(std::is_unbounded_array_v<T> && std::is_trivially_default_constructible_v<std::remove_extent_t<T>> &&
+             std::is_trivially_destructible_v<std::remove_extent_t<T>>)
+UniquePtr<T> make_unique(Tag tag, usize count, Alignment alignment = alignment_for<std::remove_extent_t<T>>())
+{
+    using Element = std::remove_extent_t<T>;
+    return UniquePtr<T>{ static_cast<Element*>(alloc(sizeof(Element) * count, tag, alignment)) };
 }
 
 // The first call of every main (game::run, the test runner). Opens the heap to tagged allocation,
