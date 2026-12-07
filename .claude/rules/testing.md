@@ -118,8 +118,19 @@ proofs are in performance.md.
   (`ember-run run x.elf -- --boot-profile usb --frames 120`): it resets the IOP and starts the
   drivers, and logging survives the reset. With no DEV9 in PCSX2 `hdd` falls through to USB.
   With no drive attached, fs polls `mass0-9:` for 10 s, warns that it found no data root and the
-  game runs on (no probe). A PCSX2 disc-image boot loads the ROM's CDVDMAN and sets `host:` to
-  the image's directory.
+  game runs on (no probe). `--boot-profile disc` with no image waits 10 s for a disc, warns and
+  runs on.
+- **Disc boots** need no settings change: `scripts/make_iso.py --boot x.elf [items]` builds
+  `build/ember-disc.iso`, and `ember-run run build/ember-disc.iso` boots it as a disc
+  (`-batch -fastboot -logfile ... -- image`), as a console boots SYSTEM.CNF. The image is copied
+  into a run folder of its own (`build/runs/`), since PCSX2 loads the ROM's CDVDMAN/CDVDFSV and
+  points `host:` at the image's folder. `-gameargs` replaces the `cdrom0:` launch path in argv[0],
+  so ember-run adds `--boot-profile disc` when it passes arguments (`-- --frames 120`). On a disc
+  `user/` is not mounted: the log file is off (stdout only), and fs-soak reads a
+  `data/fs-soak.bin` of the right size in place (copy a PC run's `user/fs-soak.bin` into the
+  image). PCSX2 reports a small image as a PS2 CD and times the drive: fs-soak's 128 MiB of
+  random reads ran at ~376 KiB/s from a 67 MiB image (2,908 seeks), against ~4.8 MB/s from the
+  emulated HDD and ~160 KiB/s from the emulated USB drive.
 - **Finding data on a drive** needs an emulated one, attached in `PCSX2.ini` under the backup
   rule above: USB is `[USB2] Type = Msd` with `Msd_ImagePathMsd` naming a raw MBR/FAT32
   image; HDD is DEV9 (`[DEV9/Hdd] HddEnable`, `HddFile`) with an APA/PFS image.

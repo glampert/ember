@@ -26,11 +26,29 @@ enum class OpenMode : u8
 // PS2: starts fileXio when the boot profile did not (HostFs). Once per run.
 bool native_init();
 
+// fs::shutdown: frees what native_find_roots set up (the PS2's disc index).
+void native_shutdown();
+
+// Where user/ goes (system.md §3.2).
+enum class UserRoot : u8
+{
+    SameAsData, // the data root (the PS2's drives and host:, the PC test runner)
+    Own,        // user_device/user_root (PC's per-user folder)
+    None,       // not mounted: a read-only data root (the disc)
+};
+
+struct Roots
+{
+    Device data_device = Device::Host;
+    PathString data_root;
+    UserRoot user = UserRoot::SameAsData;
+    Device user_device = Device::Host; // UserRoot::Own only
+    PathString user_root;              // UserRoot::Own only
+};
+
 // Finds the data root and the writable root (fs.hpp, system.md §3.2). False when there is no data
-// root (no probe, nothing found); a probe found nowhere is fatal. user_device/user_root are left
-// empty when user/ is the data root.
-bool native_find_roots(const Config& config, Device& data_device, PathString& data_root, Device& user_device,
-                       PathString& user_root);
+// root (no probe, nothing found); a probe found nowhere is fatal.
+bool native_find_roots(const Config& config, Roots& out);
 
 bool native_open(const ResolvedPath& path, OpenMode mode, NativeFile& out);
 bool native_close(NativeFile& file); // false when the data may not have persisted
@@ -49,7 +67,10 @@ bool native_make_directory(const char* device_path); // true when it exists afte
 bool native_remove(const char* device_path);
 bool native_remove_directory(const char* device_path);
 
-// Shared, not native (log_file.cpp): fs::init hands the log file its file once user/ is mounted.
+// Shared, not native (log_file.cpp): fs::init settles the log file once it knows where user/ is.
+// attach_log_file() writes the buffered lines to user/'s file and goes live;
+// log_file_unavailable() turns it off with one warning, leaving stdout as the only log.
 void attach_log_file();
+void log_file_unavailable(const char* reason);
 
 } // namespace ember::sys::fs::detail

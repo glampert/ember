@@ -37,7 +37,7 @@ enum class Device : u8
     Host,       // PS2: host: (PCSX2's HostFs, ps2link). PC: every directory.
     Usb,        // massN: (BDM + FatFs): data persists only on close.
     Hdd,        // pfs0: (APA/PFS): metadata persists on flush (fileXioSync).
-    Disc,       // the disc step
+    Disc,       // cdrom0: (the PS2's own ISO9660 reader over sceCdRead): read-only.
     MemoryCard, // the save storage step
     Count,
 };
@@ -164,6 +164,11 @@ public:
     WriteFile& operator=(const WriteFile&) = delete;
 
     bool open(const char* path, WriteMode mode);
+
+    // A path resolve() gave earlier: it stays usable after its mount goes (the log file writes
+    // its last lines after fs::shutdown).
+    bool open(const ResolvedPath& path, WriteMode mode);
+
     bool is_open() const { return m_file.valid(); }
 
     // Bytes written: fewer than asked on an error, after which every write fails.

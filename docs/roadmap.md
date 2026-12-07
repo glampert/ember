@@ -121,7 +121,8 @@ D-31). The renderer slice it needs is pulled forward from M3.
   - mounts, the data root search (host, USB, HDD) and `data/`/`user/`;
   - `ReadFile`/`WriteFile`, the log file;
   - `AsyncReader` with priorities, gathered reads and cancellation; `samples/fs-soak`.
-- [ ] `fs` disc device: own ISO9660 + `sceCdRead` (quake2-ps2 `cdvd_device`), an ISO builder.
+- [x] `fs` disc device (D-48): a shared ISO9660 `DiscReader` over `sceCdRead` (quake2-ps2
+      `cdvd_device`), no `user/` on a disc; `scripts/make_iso.py`; ember-run boots an `.iso`.
 - [ ] `fs` memory card device (with save storage).
 - [ ] `sys::save::SaveStorage`: slot archive, miniz, CRC, A/B writes, memory card icons; file
       device on PC.

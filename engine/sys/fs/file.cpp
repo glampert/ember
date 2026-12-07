@@ -116,12 +116,14 @@ void ReadFile::close()
 
 bool WriteFile::open(const char* path, WriteMode mode)
 {
-    close();
+    ResolvedPath resolved;
+    return resolve(path, resolved) && open(resolved, mode);
+}
 
-    if (!resolve(path, m_path))
-    {
-        return false;
-    }
+bool WriteFile::open(const ResolvedPath& path, WriteMode mode)
+{
+    close();
+    m_path = path;
 
     // The root's folders are checked only when the cheap attempt fails: the log file opens once a
     // line, and every check is an IOP call on the PS2.

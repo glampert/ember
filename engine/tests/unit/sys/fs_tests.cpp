@@ -343,6 +343,22 @@ EMBER_TEST(Fs, LogFileGetsBufferedThenLiveLines)
     EMBER_CHECK(fs::remove(path));
 }
 
+EMBER_TEST(Fs, LogFileOffWithoutUser)
+{
+    // A read-only data root (the disc) mounts no user/: the buffered lines are dropped and the
+    // sink turns off, leaving stdout as the only log.
+    const char* path = "user/fs-tests/unavailable.log";
+    fs::begin_log_file("fs-tests/unavailable.log");
+    ember::log::write_always(ember::log::Level::Info, ember::log::Channel::Test, "buffered, then dropped");
+    fs::detail::log_file_unavailable("a test");
+    EMBER_CHECK(!fs::log_file_active());
+    ember::log::write_always(ember::log::Level::Info, ember::log::Channel::Test, "after: stdout only");
+    fs::detail::attach_log_file(); // too late: the sink stays off
+    EMBER_CHECK(!fs::log_file_active());
+    fs::end_log_file();
+    EMBER_CHECK(!fs::exists(path));
+}
+
 // ------------------------------------------------------------------------------------------------
 // AsyncReader
 

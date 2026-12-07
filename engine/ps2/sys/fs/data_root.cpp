@@ -4,7 +4,8 @@
 // File: data_root.cpp
 // Brief: The PS2 search for the data root (engine/sys/fs/native.hpp, system.md §3.2), by boot
 //        profile: host: as it is; USB units mass0-9: polled until a deadline; HDD partitions
-//        mounted at pfs0: one at a time, then USB when no partition holds the data.
+//        mounted at pfs0: one at a time, then USB when no partition holds the data; the disc
+//        indexed and searched (cdvd.hpp).
 //
 // Derived from doom3-bfg-ps2: src/ps2/system/iop_boot.cpp (ProbePartition, FindOnHdd, FindOnUsb,
 // UsbVolumeMounted and the "No game package found" report) and quake2-ps2:
@@ -12,13 +13,15 @@
 // started the drivers (sys::boot); this only waits for drives, mounts and looks.
 //
 // Next to the executable first, then the drive's root: a launcher passes the folder the player
-// picked. user/ is the data root: every PS2 device fs supports here is writable.
+// picked. user/ is the data root on every writable device; on the disc it is not mounted, and the
+// log file stays off (system.md §3.2).
 // ================================================================================================
 
 #include "ember/engine/sys/fs/native.hpp"
 
 #include "ember/engine/assert.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/ps2/sys/fs/cdvd.hpp"
 #include "ember/engine/ps2/sys/iop/module_manager.hpp"
 #include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/thread.hpp"
@@ -58,6 +61,7 @@ struct Search
     const char* folder = "";     // the executable's folder ("/APPS/GAME"), or "" for the root
     FixedString<256> places;     // for the failure report
     const char* hdd_status = "not searched";
+    const char* disc_status = "not searched";
 };
 
 // root: a device root ending in ':' or '/'. A hit is the probe opening under it, or with no probe
@@ -254,6 +258,36 @@ EMBER_COLD_FN bool search_hdd(Search& search, PathString& out)
     return false;
 }
 
+// ------------------------------------------------------------------------------------------------
+// Disc
+
+// Indexes the disc, then looks next to the executable and at the disc's root.
+EMBER_COLD_FN bool search_disc(Search& search, PathString& out)
+{
+    note_place(search, "cdrom0:");
+    const bool mounted = cdvd_mount();
+    search.disc_status = cdvd_status();
+    if (!mounted)
+    {
+        log::warning(log::Channel::Fs, "disc: %s", cdvd_status());
+        return false;
+    }
+
+    const char* const folders[] = { search.folder, "" };
+    const u32 folder_count = search.folder[0] != '\0' ? 2 : 1;
+    for (u32 f = 0; f < folder_count; ++f)
+    {
+        make_root("cdrom0:", folders[f], out);
+        if (holds_data(search, out))
+        {
+            log::info(log::Channel::Fs, "data on %s (%s)", out.c_str(), cdvd_status());
+            return true;
+        }
+    }
+
+    return false;
+}
+
 [[noreturn]] EMBER_COLD_FN void no_data_found(const Search& search)
 {
     FixedString<96> volumes;
@@ -262,24 +296,25 @@ EMBER_COLD_FN bool search_hdd(Search& search, PathString& out)
     const LaunchPath& launch = launch_path();
     fatal_error("No game data found!\n"
                 "Looked for %s next to the executable or at a drive's root,\n"
-                "on a FAT32/exFAT USB drive or an APA/PFS partition.\n"
+                "on a FAT32/exFAT USB drive, an APA/PFS partition or the disc.\n"
                 "Boot profile: %s; folder \"%s\"%s%s\n"
                 "Looked in: %s\n"
                 "HDD: %s\n"
+                "Disc: %s\n"
                 "USB volumes mounted:%s",
                 search.probe, boot_profile_name(boot_profile()), launch.executable_folder.c_str(),
                 launch.hdd_partition.empty() ? "" : ", partition ", launch.hdd_partition.c_str(),
-                search.places.empty() ? "nowhere" : search.places.c_str(), search.hdd_status,
+                search.places.empty() ? "nowhere" : search.places.c_str(), search.hdd_status, search.disc_status,
                 volumes.empty() ? " none" : volumes.c_str());
 }
 
 } // namespace
 
-EMBER_COLD_FN bool native_find_roots(const Config& config, Device& data_device, PathString& data_root,
-                                     Device& user_device, PathString& user_root)
+EMBER_COLD_FN bool native_find_roots(const Config& config, Roots& out)
 {
-    user_device = Device::Host;
-    user_root.clear();
+    out = {}; // user/ is the data root, except on the disc
+    Device& data_device = out.data_device;
+    PathString& data_root = out.data_root;
 
     Search search;
     search.probe = config.data_probe;
@@ -324,8 +359,13 @@ EMBER_COLD_FN bool native_find_roots(const Config& config, Device& data_device, 
         break;
 
     case BootProfile::Disc:
-        log::warning(log::Channel::Fs, "the disc device is not supported yet; no data root");
-        return false;
+        data_device = Device::Disc;
+        out.user = UserRoot::None; // read-only
+        if (search_disc(search, data_root))
+        {
+            return true;
+        }
+        break;
     }
 
     data_root.clear();

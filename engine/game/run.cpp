@@ -136,6 +136,7 @@ int run(Game& game, int argc, char** argv)
 
     s_renderer.shutdown();
     s_window.shutdown();
+    sys::fs::shutdown(); // the log file keeps its own path until end_log_file()
 
     // Full shutdown returns every ledger to where main started (memory.md).
     mem::Tag changed = mem::kInvalidTag;
@@ -150,7 +151,6 @@ int run(Game& game, int argc, char** argv)
     log::info(log::Channel::Game, "Goodbye (exit code %d)", exit_code);
 
     // After the last line, so the log file has it.
-    sys::fs::shutdown();
     sys::fs::end_log_file();
     return exit_code;
 }

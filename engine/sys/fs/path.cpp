@@ -253,32 +253,36 @@ EMBER_COLD_FN bool init(const Config& config)
         fatal_error("data probe \"%s\" is not an engine-relative path", config.data_probe);
     }
 
-    Device data_device = Device::Host;
-    Device user_device = Device::Host;
-    PathString data_root;
-    PathString user_root;
-
+    detail::Roots roots;
     s_initialized = true;
-    if (!detail::native_find_roots(config, data_device, data_root, user_device, user_root))
+    if (!detail::native_find_roots(config, roots))
     {
         log::warning(log::Channel::Fs, "no data root; data/ and user/ are not mounted");
+        detail::log_file_unavailable("there is no data root");
         return false;
     }
 
-    mount("data/", data_device, data_root.c_str());
-    if (user_root.empty())
+    mount("data/", roots.data_device, roots.data_root.c_str());
+    switch (roots.user)
     {
-        mount("user/", data_device, data_root.c_str());
-    }
-    else
-    {
-        mount("user/", user_device, user_root.c_str());
+    case detail::UserRoot::SameAsData: mount("user/", roots.data_device, roots.data_root.c_str()); break;
+    case detail::UserRoot::Own: mount("user/", roots.user_device, roots.user_root.c_str()); break;
+    case detail::UserRoot::None: break;
     }
 
+    if (roots.user == detail::UserRoot::None)
+    {
+        log::info(log::Channel::Fs, "data/ is %s (%s), user/ is not mounted (read-only data)", roots.data_root.c_str(),
+                  device_name(roots.data_device));
+        detail::log_file_unavailable("user/ is not mounted (read-only data)");
+        return true;
+    }
+
+    const bool own = roots.user == detail::UserRoot::Own;
+    log::info(log::Channel::Fs, "data/ is %s (%s), user/ is %s (%s)", roots.data_root.c_str(),
+              device_name(roots.data_device), own ? roots.user_root.c_str() : roots.data_root.c_str(),
+              device_name(own ? roots.user_device : roots.data_device));
     detail::attach_log_file();
-    log::info(log::Channel::Fs, "data/ is %s (%s), user/ is %s (%s)", data_root.c_str(), device_name(data_device),
-              user_root.empty() ? data_root.c_str() : user_root.c_str(),
-              device_name(user_root.empty() ? data_device : user_device));
     return true;
 }
 
@@ -294,6 +298,7 @@ EMBER_COLD_FN void shutdown()
         mount.prefix.clear();
         mount.root.clear();
     }
+    detail::native_shutdown();
     s_initialized = false;
 }
 

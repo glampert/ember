@@ -3,8 +3,9 @@
 // License: MIT OR Apache-2.0
 // File: main.cpp
 // Brief: fs-soak: the background loader's soak test (the M2 gate: 1 GiB of random reads with
-//        checksums on USB and HDD). It writes a pattern file under user/ (or reuses one of the
-//        right size), then keeps eight requests in flight, plain and gathered, at mixed
+//        checksums on USB and HDD). It reads a pattern file of the right size from data/ in
+//        place when there is one (a read-only disc carries it), else writes one under user/ (or
+//        reuses it), then keeps eight requests in flight, plain and gathered, at mixed
 //        priorities, checking every byte that lands against the pattern. The screen is green
 //        while every check passes and red after a failure; the log ends with "fs-soak: PASS"
 //        or "fs-soak: FAIL" and the throughput, and the program quits. Every 15 s it logs its
@@ -28,7 +29,8 @@ using namespace ember;
 namespace
 {
 
-constexpr const char* kPatternPath = "user/fs-soak.bin";
+constexpr const char* kUserPatternPath = "user/fs-soak.bin";
+constexpr const char* kDataPatternPath = "data/fs-soak.bin"; // the pattern is the same everywhere
 constexpr u32 kInFlight = 8;
 constexpr u32 kMaxRequestBytes = 128 * 1024;
 constexpr u32 kMaxPieces = 6;
@@ -105,10 +107,10 @@ public:
             return false;
         }
 
-        m_file = m_reader.open(kPatternPath);
+        m_file = m_reader.open(m_pattern_path);
         if (m_file.generation == 0)
         {
-            log::error(log::Channel::Game, "fs-soak: %s did not open", kPatternPath);
+            log::error(log::Channel::Game, "fs-soak: %s did not open", m_pattern_path);
             return false;
         }
 
@@ -204,20 +206,31 @@ private:
         return m_random;
     }
 
-    // Once per run per size: the pattern file is reused when it already has the right size.
+    // Once per run per size: a pattern file of the right size is reused, data/'s first.
     bool write_pattern_file()
     {
-        sys::fs::ReadFile existing;
-        if (existing.open(kPatternPath) && existing.size() == m_file_bytes)
+        for (const char* path : { kDataPatternPath, kUserPatternPath })
         {
-            log::info(log::Channel::Game, "fs-soak: reusing %s", kPatternPath);
-            return true;
+            sys::fs::ReadFile existing;
+            if (existing.open(path) && existing.size() == m_file_bytes)
+            {
+                log::info(log::Channel::Game, "fs-soak: reusing %s", path);
+                m_pattern_path = path;
+                return true;
+            }
         }
-        existing.close();
+
+        sys::fs::ResolvedPath user;
+        if (!sys::fs::resolve(kUserPatternPath, user))
+        {
+            log::error(log::Channel::Game, "fs-soak: no %s of %llu MiB, and no user/ to write one (read-only data)",
+                       kDataPatternPath, m_file_bytes >> 20);
+            return false;
+        }
 
         u8* block = static_cast<u8*>(mem::alloc(kWriteBlockBytes, mem::Tag::Game, mem::Alignment::Align64));
         sys::fs::WriteFile file;
-        bool ok = file.open(kPatternPath, sys::fs::WriteMode::Truncate);
+        bool ok = file.open(kUserPatternPath, sys::fs::WriteMode::Truncate);
         const u64 start = time::now();
         u64 heartbeat = start;
 
@@ -242,12 +255,12 @@ private:
 
         if (!ok)
         {
-            log::error(log::Channel::Game, "fs-soak: writing %s failed", kPatternPath);
+            log::error(log::Channel::Game, "fs-soak: writing %s failed", kUserPatternPath);
             return false;
         }
 
         const u32 ms = ms_since(start);
-        log::info(log::Channel::Game, "fs-soak: wrote %s (%llu MiB) in %u ms (%u KiB/s)", kPatternPath,
+        log::info(log::Channel::Game, "fs-soak: wrote %s (%llu MiB) in %u ms (%u KiB/s)", kUserPatternPath,
                   m_file_bytes >> 20, ms, kib_per_second(m_file_bytes, ms));
         return true;
     }
@@ -350,6 +363,7 @@ private:
     u64 m_landed = 0;
     u64 m_start = 0;
     u64 m_heartbeat = 0;
+    const char* m_pattern_path = kUserPatternPath;
     u32 m_random = 1;
     u32 m_failures = 0;
     bool m_reported = false;

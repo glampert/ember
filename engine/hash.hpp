@@ -139,4 +139,12 @@ struct Hash
     }
 };
 
+// Text keys hash their bytes (FNV-1a). A HashMap keyed by std::string_view stores the views, not
+// the text: the text must stay put while the map holds them.
+template<>
+struct Hash<std::string_view>
+{
+    u32 operator()(std::string_view key) const { return fnv1a32(key); }
+};
+
 } // namespace ember

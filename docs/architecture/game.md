@@ -58,8 +58,10 @@ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown ─▶ fs::shut
   path under `data/` that marks the data root; null: the executable's folder) and
   `Config::user_folder` (PC's per-user folder; null: the title). `Config::log_file` or
   `--log-file` writes the log to `user/<log_file_name>` (`ember.log` by default), from the boot's
-  first line. `--data-probe <path>` replaces `Config::data_probe` for one run (a test drive
-  image's marker, `scripts/make_{usb,hdd}_image.py`).
+  first line; a disc boot mounts no `user/`, so the log stays on stdout. `--data-probe <path>`
+  replaces `Config::data_probe` for one run (a test image's marker,
+  `scripts/make_{iso,usb_image,hdd_image}.py`). `fs::shutdown` runs before the ledger check; the
+  log file keeps its own path, so it still gets `Goodbye`.
 - **Command line.** `run` saves `argc`/`argv` with `sys::cmdline::init` first thing; the flags
   above and a game's own (`sys::cmdline::flag_u32("--name", fallback)`) are read from there
   (system.md §2.3).

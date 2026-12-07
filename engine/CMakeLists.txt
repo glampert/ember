@@ -23,6 +23,7 @@ add_library(ember_engine STATIC
     sys/boot.cpp
     sys/cmdline.cpp
     sys/fs/async_reader.cpp
+    sys/fs/disc_reader.cpp
     sys/fs/file.cpp
     sys/fs/log_file.cpp
     sys/fs/path.cpp
@@ -44,6 +45,7 @@ if(EMBER_PLATFORM_PS2)
         ps2/mem/heap.cpp
         ps2/renderer/backend.cpp
         ps2/sys/boot.cpp
+        ps2/sys/fs/cdvd.cpp
         ps2/sys/fs/data_root.cpp
         ps2/sys/fs/native.cpp
         ps2/sys/interrupt.cpp
@@ -52,7 +54,7 @@ if(EMBER_PLATFORM_PS2)
         ps2/sys/window.cpp
         ps2/time/time.cpp)
     ember_add_vu_programs(ember_engine SOURCES ps2/renderer/vu1progs/canvas_triangles.vusl)
-    target_link_libraries(ember_engine PUBLIC draw graph packet2 dma fileXio patches)
+    target_link_libraries(ember_engine PUBLIC draw graph packet2 dma fileXio cdvd patches)
 else()
     target_sources(ember_engine PRIVATE
         pc/mem/heap.cpp

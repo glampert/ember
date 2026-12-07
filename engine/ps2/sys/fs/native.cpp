@@ -18,10 +18,12 @@
 //     (fileXioLseek64 returns -9 there): host: files seek with the 32-bit call. Its remove returns
 //     -19 (ENODEV) whether or not a file was removed (PCSX2 HostFs), so success is "it existed
 //     and is gone". Both measured in PCSX2 through fileXio.
+//   - The disc (cdrom0:) is not fileXio's: its files go to the DiscReader (cdvd.hpp), read-only.
 // ================================================================================================
 
 #include "ember/engine/sys/fs/native.hpp"
 
+#include "ember/engine/ps2/sys/fs/cdvd.hpp"
 #include "ember/engine/ps2/sys/fs/host.hpp"
 #include "ember/engine/ps2/sys/iop/module_manager.hpp"
 
@@ -94,8 +96,28 @@ EMBER_COLD_FN bool native_init()
     return fileXioInit() >= 0;
 }
 
+EMBER_COLD_FN void native_shutdown()
+{
+    cdvd_unmount();
+}
+
 bool native_open(const ResolvedPath& path, OpenMode mode, NativeFile& out)
 {
+    if (path.device == Device::Disc)
+    {
+        // Read-only; fd is the DiscReader's file slot.
+        const char* relative = disc_relative_path(path.path.c_str());
+        const s32 slot = mode == OpenMode::Read && relative != nullptr ? disc_reader().open(relative) : -1;
+        if (slot < 0)
+        {
+            return false;
+        }
+
+        out.fd = slot;
+        out.device = Device::Disc;
+        return true;
+    }
+
     int flags = kOpenRead;
     if (mode == OpenMode::Truncate)
     {
@@ -125,6 +147,13 @@ bool native_open(const ResolvedPath& path, OpenMode mode, NativeFile& out)
 
 bool native_close(NativeFile& file)
 {
+    if (file.device == Device::Disc)
+    {
+        disc_reader().close(file.fd);
+        file.fd = -1;
+        return true;
+    }
+
     const int result = fileXioClose(file.fd);
     file.fd = -1;
     return result >= 0;
@@ -132,21 +161,42 @@ bool native_close(NativeFile& file)
 
 s64 native_read(NativeFile& file, void* dst, u32 bytes)
 {
+    if (file.device == Device::Disc)
+    {
+        return disc_reader().read(file.fd, dst, bytes);
+    }
+
     return fileXioRead(file.fd, dst, static_cast<int>(bytes));
 }
 
 s64 native_write(NativeFile& file, const void* src, u32 bytes)
 {
+    if (file.device == Device::Disc)
+    {
+        return -1; // never opened for writing
+    }
+
     return fileXioWrite(file.fd, src, static_cast<int>(bytes));
 }
 
 bool native_seek(NativeFile& file, u64 offset)
 {
+    if (file.device == Device::Disc)
+    {
+        return disc_reader().seek(file.fd, offset);
+    }
+
     return seek_to(file.fd, file.device, static_cast<s64>(offset), kSeekSet) == static_cast<s64>(offset);
 }
 
 bool native_size(NativeFile& file, u64& out)
 {
+    if (file.device == Device::Disc)
+    {
+        out = disc_reader().size(file.fd);
+        return disc_reader().seek(file.fd, out);
+    }
+
     const s64 end = seek_to(file.fd, file.device, 0, kSeekEnd);
     if (end < 0)
     {
@@ -187,6 +237,12 @@ bool native_flush(NativeFile& file, const ResolvedPath& path)
 
 bool native_file_exists(const char* device_path)
 {
+    if (const char* relative = disc_relative_path(device_path))
+    {
+        DiscEntry entry;
+        return disc_reader().find(relative, entry) && !entry.is_directory;
+    }
+
     const int fd = fileXioOpen(device_path, kOpenRead, 0);
     if (fd < 0)
     {
@@ -199,6 +255,12 @@ bool native_file_exists(const char* device_path)
 
 bool native_directory_exists(const char* device_path)
 {
+    if (const char* relative = disc_relative_path(device_path))
+    {
+        DiscEntry entry;
+        return disc_reader().find(relative, entry) && entry.is_directory;
+    }
+
     const int fd = fileXioDopen(device_path);
     if (fd < 0)
     {
@@ -211,11 +273,21 @@ bool native_directory_exists(const char* device_path)
 
 bool native_make_directory(const char* device_path)
 {
+    if (disc_relative_path(device_path) != nullptr)
+    {
+        return native_directory_exists(device_path); // read-only: only what is there
+    }
+
     return fileXioMkdir(device_path, 0777) >= 0 || native_directory_exists(device_path);
 }
 
 bool native_remove(const char* device_path)
 {
+    if (disc_relative_path(device_path) != nullptr)
+    {
+        return false;
+    }
+
     if (is_host_path(device_path))
     {
         if (!native_file_exists(device_path))
@@ -231,6 +303,11 @@ bool native_remove(const char* device_path)
 
 bool native_remove_directory(const char* device_path)
 {
+    if (disc_relative_path(device_path) != nullptr)
+    {
+        return false;
+    }
+
     return fileXioRmdir(device_path) >= 0;
 }
 

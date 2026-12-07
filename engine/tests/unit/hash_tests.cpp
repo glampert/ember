@@ -105,3 +105,17 @@ EMBER_TEST(Hash, DefaultHasher)
 
     EMBER_CHECK(Hash<const u32*>{}(&objects[0]) != Hash<const u32*>{}(&objects[1]));
 }
+
+EMBER_TEST(Hash, TextKeysHashTheirBytes)
+{
+    // The text's bytes, not where they live: equal text in two buffers hashes the same.
+    const char first[] = "data/maps/e1m1.bsp";
+    const char second[] = "xdata/maps/e1m1.bsp";
+    const std::string_view a{ first };
+    const std::string_view b{ second + 1 };
+
+    EMBER_CHECK_EQ(Hash<std::string_view>{}(a), fnv1a32(a));
+    EMBER_CHECK_EQ(Hash<std::string_view>{}(a), Hash<std::string_view>{}(b));
+    EMBER_CHECK(Hash<std::string_view>{}(a) != Hash<std::string_view>{}(a.substr(1)));
+    EMBER_CHECK_EQ(Hash<std::string_view>{}({}), kFnv1a32Basis);
+}

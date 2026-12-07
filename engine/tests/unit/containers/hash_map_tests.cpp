@@ -391,3 +391,22 @@ EMBER_TEST(HashMap, StringIdAndPointerKeys)
 
     EMBER_CHECK_EQ(sum, 6u);
 }
+
+EMBER_TEST(HashMap, StringViewKeys)
+{
+    // The map holds views into a pool that outlives it; lookups may come from any other storage.
+    const char pool[] = "dataDATAdata/sub";
+    HashMap<std::string_view, u32> paths{ 8, mem::Tag::Tests };
+    paths.insert(std::string_view{ pool, 4 }, 1);     // "data"
+    paths.insert(std::string_view{ pool + 4, 4 }, 2); // "DATA": case matters
+    paths.insert(std::string_view{ pool + 8, 8 }, 3); // "data/sub"
+    paths.insert(std::string_view{}, 4);              // the empty key
+
+    const char lookup[] = "data/sub";
+    EMBER_CHECK(has(paths, std::string_view{ lookup, 4 }, 1u));
+    EMBER_CHECK(has(paths, std::string_view{ "DATA" }, 2u));
+    EMBER_CHECK(has(paths, std::string_view{ lookup }, 3u));
+    EMBER_CHECK(has(paths, std::string_view{}, 4u));
+    EMBER_CHECK(!paths.contains(std::string_view{ "dat" }));
+    EMBER_CHECK_EQ(paths.size(), 4u);
+}

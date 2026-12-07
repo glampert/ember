@@ -101,10 +101,11 @@ enum Platform {
 impl Platform {
     fn resolve(self, executable: &Path) -> Platform {
         match self {
+            // An ELF runs as itself, an ISO image boots as a disc (pcsx2.rs).
             Platform::Auto
-                if executable
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("elf")) =>
+                if executable.extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("elf") || e.eq_ignore_ascii_case("iso")
+                }) =>
             {
                 Platform::Pcsx2
             }

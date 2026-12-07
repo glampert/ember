@@ -43,6 +43,8 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | doom3-bfg-ps2: `src/ps2/system/iop_boot.cpp` (`ProbePartition`, `FindOnHdd`, `FindOnUsb`, the no-data report); quake2-ps2: `src/ps2/system/iop_boot.cpp` (dropping a launcher's `pfs0:`) | `engine/ps2/sys/fs/data_root.cpp` | ported in M2 from doom3 commit 364372c and quake2 commit 227a6d3 |
 | doom3-bfg-ps2: `src/ps2/system/filesystem.cpp` (`Components`) | `engine/sys/fs/path.cpp` | ported in M2 from commit 364372c: path component rules |
 | doom3-bfg-ps2: `src/ps2/debug/log_mirror.cpp` | `engine/sys/fs/log_file.cpp` | ported in M2 from commit 364372c: boot buffer, one open/append/close per line |
+| quake2-ps2: `src/ps2/fs/cdvd_device.{h,cpp}` | `engine/sys/fs/disc_reader.{hpp,cpp}`, `engine/ps2/sys/fs/cdvd.{hpp,cpp}` | ported in M2 from commit 1c77d60: the PVD and directory walk, name matching, the bounce buffer and direct reads, the drive bring-up and the `sceCdRead`/`sceCdSync(1)` loop; split into a shared reader over a sector source, the index built in two passes into exact allocations and a `HashMap`, the sync wait bounded |
+| quake2-ps2: `src/tools/scripts/make_iso.py` | `scripts/make_iso.py` | ported in M2 from commit 1c77d60: the ISO9660 writer and SYSTEM.CNF; the game-specific file selection dropped for a boot ELF, items and a probe marker; '-' allowed in names; a read-back check |
 | quake2-ps2: `src/tools/scripts/make_usb_image.py` | `scripts/make_usb_image.py`, `scripts/image_common.py` | ported in M2 from commit 1c77d60: hdiutil's raw MBR/FAT32 image, payload sizing, the atomic publish; the game-specific staging dropped for a preset's ELFs and a probe marker |
 | doom3-bfg-ps2: `src/ps2/system/iop_boot.cpp`, `iop_modules.S` | `engine/sys/boot.cpp`, `engine/ps2/sys/iop/module_manager.cpp` | ported in M2 from commit eb0e004: launch path parsing, IOP reset, loader patches, module starts, fileXio buffer; quake2-ps2's (same author) check of the first load after an unpatched LOADFILE, its resident inventory and free IOP memory probe. The data search and `pfs0:` mount go to `fs` |
 | doom3-bfg-ps2: `src/ps2/system/video_mode.h` | `engine/ps2/gfx/gs/` | display modes |
@@ -57,7 +59,6 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | quake2-ps2: `src/ps2/renderer/hi_res.{h,cpp}` | `engine/ps2/gfx/hires/` | beam racing |
 | quake2-ps2: `src/ps2/renderer/splash_screen.cpp`, `gamma.h` | `engine/ps2/gfx/gs/` | |
 | quake2-ps2: `src/ps2/input/{pad, rumble, keyboard}.cpp` | `engine/ps2/sys/input/` | |
-| quake2-ps2: `src/ps2/fs/cdvd_device.cpp` | `engine/ps2/sys/fs/` | ISO9660 + `sceCdRead` |
 | quake2-ps2: `src/ps2/fs/pkz_pack.cpp` | `engine/assets/package.*` | restartable miniz inflate |
 | quake2-ps2: `src/ps2/save/{slot_archive, memcard, drive, mc_icon, save_device}.*`, `miniz_cfg` | `engine/sys/save/`, `engine/ps2/sys/save/` | save storage |
 | quake2-ps2: `src/ps2/audio/spu_adpcm.h`, `src/tools/host/musenc.cpp` | `engine/assets/decode/adpcm.*`, `tools/crates/ember-audio` | decoder + encoder |

@@ -186,7 +186,7 @@ HostFs (PCSX2, ps2link): no reset (it would drop host: and kill ps2link's networ
     nothing started: subsystems require() what they need
 Usb, Hdd, Disc: SifInitRpc; SifIopReset("", 0) until accepted; SifIopSync; SifInitRpc
     sbv_patch_enable_lmb + sbv_patch_disable_prefix_check (fatal on failure)
-    ├─ Disc: nothing more (the ROM's CDVDMAN serves the disc; fs reads it, §3)
+    ├─ Disc: nothing more (the ROM's CDVDMAN/CDVDFSV serve the disc; fs reads it, §3.2)
     └─ iomanX → fileXio → fileXioInit
        ├─ Hdd: dev9 → atad → ps2hdd "-o 4 -n 20" → ps2fs "-m 1 -o 16 -n 40"; a failure falls through to USB
        ├─ Usb (or an Hdd boot whose drivers failed): bdm → bdmfs_fatfs → usbd → usbmass_bd
@@ -307,13 +307,22 @@ public:
 | Host | `host:` through fileXio (ROM FILEIO behind iomanX: PCSX2 HostFs, ps2link) | `sbv_patch_fileio` (HostFs boots): ROM FILEIO's `remove()` also runs `mkdir` |
 | Usb | `mass0-9:` via bdm + FatFs, through fileXio | data persists only on close: `flush` closes and reopens |
 | Hdd | `pfs0:` via APA/PFS, through fileXio | `flush` is `fileXioSync("pfs0:")`; mounting a large APA chain is slow |
-| Disc | own ISO9660 index + `sceCdRead` (port of quake2-ps2 `cdvd_device`), the next M2 step | no `cdfs.irx` (limited to 4 open files and 16 KiB reads); polls `sceCdSync(1)` + `DelayThread`, since `sceCdSync(0)` spins |
+| Disc | `cdrom0:` through the shared `DiscReader` (`engine/sys/fs/disc_reader.hpp`: an ISO9660 index over a sector source) fed by `sceCdRead` (`engine/ps2/sys/fs/cdvd.cpp`); ports quake2-ps2's `cdvd_device` | read-only; no `cdfs.irx` (4 open files, 16 KiB reads) or ROM `cdrom0:` driver; polls `sceCdSync(1)` with 1 ms sleeps, since `sceCdSync(0)` spins, and breaks a read off after 10 s |
 | MemoryCard | libmc, with save storage (§4) | at most 3 open handles; no `O_TRUNC`; `mcInit` spins forever if MCSERV is not running |
 
 - **fileXio on every profile.** `fs::init` requires `Filexio` and binds it on HostFs boots too, so
   one set of calls serves every device; no newlib or libcglue is in the path. `fileXioClose` and
   `fileXioDclose` return the descriptor's slot on `mass:`/`pfs:` (only negative fails); `host:`
   returns 0, so a HostFs run cannot tell. Append opens write-only and seeks to the end.
+- **The disc.** The `DiscReader` indexes the disc at mount from the primary volume descriptor
+  (no Joliet or Rock Ridge): paths match without regard to case, with or without `;1`. Up to 32
+  files are open at once. Whole sectors at a sector offset go straight into a 64-byte-aligned
+  destination; anything else goes through a 32 KiB bounce buffer that keeps its last run, so a
+  parser's small sequential reads cost one drive read per 32 KiB. One mutex serializes the drive
+  (main and the loader both read). The index (entries and a path pool in one block, and a
+  `HashMap` from path to entry, both `Tag::Fs`) is sized by a measuring pass and freed by
+  `fs::shutdown`. Only the sector source is PS2 code, so the reader's tests run on both platforms
+  over images built in memory.
 - **PC** uses `std::FILE`, plus `fseeko`/`_fseeki64`, `mkdir`/`_mkdir`, the executable's path and
   `getenv` for what C does not cover.
 
@@ -321,9 +330,11 @@ public:
 
 `fs::init` mounts two prefixes. `data/` is where `Config::data_probe` (a path under `data/`, from
 `game::Config::data_probe`) opens; without a probe it is the executable's folder on the boot
-device. `user/` is writable: the data root on the PS2; on PC
+device. `user/` is writable: the data root on the PS2's writable devices; on PC
 `<per-user data>/Ember/<user_folder>/` (macOS Application Support, `%APPDATA%`, `$XDG_DATA_HOME`),
-made on the first write, or the data root when `user_folder` is null (the test runner).
+made on the first write, or the data root when `user_folder` is null (the test runner). On the
+disc `user/` is not mounted: writes under it fail, and the log file turns itself off with one
+warning, leaving stdout as the only log (D-48).
 
 The PS2 search follows the boot profile (`sys::boot_profile()`, `sys::launch_path()`), next to the
 executable first and then the drive's root (ported from doom3-bfg-ps2's `iop_boot.cpp`):
@@ -334,13 +345,15 @@ executable first and then the drive's root (ported from doom3-bfg-ps2's `iop_boo
   every other main PFS partition of `hdd0:`/`hdd1:` (`HDIOC_STATUS == 0`, `APA_TYPE_PFS`, no
   `APA_FLAG_SUB`), all folders before any roots, unmounting misses. With no drive or no data:
   start the USB drivers (`require(BdmFatfs)`, `require(UsbmassBd)`) and search USB.
-- **Disc:** not yet (the disc step); `data/` stays unmounted with a warning.
+- **Disc:** start libcdvd once (after checking CDVDFSV, `cdvd_ee_driver`, is resident:
+  `sceCdInit` binds forever without it), wait up to 10 s for a disc, set the CD or DVD mode,
+  index it, then look at `cdrom0:/<folder>/` and `cdrom0:/`. A disc boot's folder is the root.
 - A probe found nowhere is fatal, naming the probe, the launch path, the places searched, the HDD
-  state and the mounted USB volumes. Without a probe, a miss leaves `data/` and `user/` unmounted
-  and the game runs on (hello-triangle's `--boot-profile disc`).
+  state, the disc's state and the mounted USB volumes. Without a probe, a miss leaves `data/` and
+  `user/` unmounted and the game runs on (hello-triangle's `--boot-profile disc` with no disc).
 - `--data-probe <path>` on the command line replaces the game's probe (game.md), so a drive image
-  built by `scripts/make_usb_image.py` or `make_hdd_image.py` proves the search with its
-  `ember-probe.txt` marker.
+  built by `scripts/make_usb_image.py`, `make_hdd_image.py` or `make_iso.py` proves the search
+  with its `ember-probe.txt` marker.
 
 On PC the data root is the executable's folder, else (with a probe) the working folder.
 

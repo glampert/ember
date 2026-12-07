@@ -160,7 +160,7 @@ const IOP_ALLOWED: &[&str] = &["engine/ps2/sys/iop/"];
 /// File calls: only ember::sys::fs (system.md §3, D-47). Names nothing else uses; the generic
 /// C names (`remove`, `rename`, `unlink`, `open`) only when `std::` or `::` qualifies them, since
 /// engine types have members called that. Any `fio*`/`fileXio*` call counts too, except the
-/// driver setup the module manager owns.
+/// driver setup the module manager owns, and any libcdvd `sceCd*` call (the disc device).
 const FS_FUNCTIONS: &[&str] = &[
     "fopen", "freopen", "fdopen", "opendir", "readdir", "closedir", "mkdir", "rmdir", "lseek",
     "lseek64",
@@ -404,7 +404,7 @@ fn check_fs_calls(line: &str, report: &mut impl FnMut(usize, &'static str, Strin
 
     find_calls(line, FS_FUNCTIONS, &mut flag);
 
-    // fio*/fileXio* calls: a lower-case prefix followed by an upper-case letter.
+    // fio*/fileXio*/sceCd* calls: a lower-case prefix followed by an upper-case letter.
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -418,7 +418,7 @@ fn check_fs_calls(line: &str, report: &mut impl FnMut(usize, &'static str, Strin
         }
         let word = &line[start..i];
         let before = line[..start].trim_end();
-        let is_file_api = ["fileXio", "fio"].iter().any(|prefix| {
+        let is_file_api = ["fileXio", "fio", "sceCd"].iter().any(|prefix| {
             word.strip_prefix(prefix)
                 .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
         });
@@ -958,6 +958,7 @@ mod tests {
         assert_eq!(flagged("mkdir(path, 0755);\n"), ["fs-api"]);
         assert_eq!(flagged("int fd = fileXioOpen(path, 1);\n"), ["fs-api"]);
         assert_eq!(flagged("fioDclose(fd);\n"), ["fs-api"]);
+        assert_eq!(flagged("sceCdRead(lba, 1, dst, &mode);\n"), ["fs-api"]);
         assert_eq!(flagged("std::remove(path);\n"), ["fs-api"]);
         assert_eq!(flagged("::rename(from, to);\n"), ["fs-api"]);
         assert_eq!(flagged("if (::open(path, 0) < 0) {}\n"), ["fs-api"]);
@@ -976,12 +977,12 @@ mod tests {
             )
             .is_empty()
         );
-        assert!(flagged("fiona(x); fileXiox(y);\n").is_empty());
+        assert!(flagged("fiona(x); fileXiox(y); sceCdrom(z);\n").is_empty());
         assert!(flagged("// fopen() is fs's\n").is_empty());
         assert!(
             lint(
                 "engine/ps2/sys/fs/native.cpp",
-                "fileXioOpen(p, 1); fioDopen(p);\n"
+                "fileXioOpen(p, 1); fioDopen(p); sceCdSync(1);\n"
             )
             .is_empty()
         );

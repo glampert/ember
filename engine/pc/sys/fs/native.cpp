@@ -188,12 +188,12 @@ EMBER_COLD_FN bool native_init()
     return true;
 }
 
-EMBER_COLD_FN bool native_find_roots(const Config& config, Device& data_device, PathString& data_root,
-                                     Device& user_device, PathString& user_root)
+EMBER_COLD_FN void native_shutdown() {}
+
+EMBER_COLD_FN bool native_find_roots(const Config& config, Roots& out)
 {
-    data_device = Device::Host;
-    user_device = Device::Host;
-    user_root.clear();
+    out = {};
+    PathString& data_root = out.data_root;
 
     PathString executable;
     PathString working;
@@ -226,10 +226,17 @@ EMBER_COLD_FN bool native_find_roots(const Config& config, Device& data_device, 
                     have_working ? working.c_str() : "(no working folder)");
     }
 
-    if (config.user_folder != nullptr && !user_data_folder(config.user_folder, user_root))
+    if (config.user_folder != nullptr)
     {
-        log::warning(log::Channel::Fs, "no per-user data folder; user/ is the data root");
-        user_root.clear();
+        if (user_data_folder(config.user_folder, out.user_root))
+        {
+            out.user = UserRoot::Own;
+        }
+        else
+        {
+            log::warning(log::Channel::Fs, "no per-user data folder; user/ is the data root");
+            out.user_root.clear();
+        }
     }
 
     return true;

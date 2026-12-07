@@ -5,7 +5,7 @@
 // Brief: PCSX2 runs: launch, log tailing, verdict and a clean stop.
 // ================================================================================================
 
-//! PCSX2 runs.
+//! PCSX2 runs: an ELF, or an ISO image booted as a disc (scripts/make_iso.py).
 //! Rules (.claude/rules/testing.md): never modify the user's emulator settings (they are only
 //! read, to check HostFs and console logging are on); never touch a PCSX2 session this tool did
 //! not start; stop our own session with SIGINT; one emulator run at a time.
@@ -44,7 +44,7 @@ pub struct Outcome {
     pub run_dir: PathBuf,
 }
 
-pub fn run(elf: &Path, options: &Options, interrupted: Arc<AtomicBool>) -> Result<Outcome> {
+pub fn run(executable: &Path, options: &Options, interrupted: Arc<AtomicBool>) -> Result<Outcome> {
     let emulator = match &options.emulator {
         Some(path) => path.clone(),
         None => default_emulator().context(
@@ -70,27 +70,24 @@ pub fn run(elf: &Path, options: &Options, interrupted: Arc<AtomicBool>) -> Resul
         ),
     }
 
-    let game_args = game_args(&options.args)?;
-    let run_dir = stage(elf, options.runs_dir.as_deref())?;
-    let staged_elf = run_dir.join(elf.file_name().context("ELF path has no file name")?);
+    let game_args = game_args(&disc_boot_args(executable, &options.args))?;
+    let run_dir = stage(executable, options.runs_dir.as_deref())?;
+    let staged = run_dir.join(executable.file_name().context("path has no file name")?);
     let log_path = run_dir.join("emulog.txt");
     let stdout_log = File::create(run_dir.join("stdout.txt"))?;
 
     println!(
-        "ember-run: {} in PCSX2 (run directory: {})",
-        elf.display(),
+        "ember-run: {} in PCSX2{} (run directory: {})",
+        executable.display(),
+        if is_disc_image(executable) {
+            " as a disc"
+        } else {
+            ""
+        },
         run_dir.display()
     );
     let mut command = Command::new(&emulator);
-    command
-        .arg("-batch")
-        .arg("-elf")
-        .arg(&staged_elf)
-        .arg("-logfile")
-        .arg(&log_path);
-    if let Some(game_args) = &game_args {
-        command.arg("-gameargs").arg(game_args);
-    }
+    command.args(launch_args(&staged, &log_path, game_args.as_deref()));
     let mut child = command
         .current_dir(&run_dir)
         .stdin(Stdio::null())
@@ -166,6 +163,49 @@ fn observe(line: &str, full_log: bool, outcome: &mut Outcome) {
     }
 }
 
+/// With `-gameargs` PCSX2 passes no program name, so a disc-booted ELF loses its `cdrom0:` launch
+/// path and would boot as HostFs (`host:` answers under PCSX2): an ISO run with arguments names
+/// the disc profile itself, unless the arguments already pick one.
+fn disc_boot_args(executable: &Path, args: &[String]) -> Vec<String> {
+    let mut all = Vec::with_capacity(args.len() + 2);
+    if is_disc_image(executable) && !args.is_empty() && !args.iter().any(|a| a == "--boot-profile")
+    {
+        all.push("--boot-profile".to_string());
+        all.push("disc".to_string());
+    }
+    all.extend_from_slice(args);
+    all
+}
+
+fn is_disc_image(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("iso"))
+}
+
+/// PCSX2's arguments. An ELF runs with `-elf`. An ISO boots as a disc through its SYSTEM.CNF, as
+/// a console would (`-fastboot` skips the BIOS intro; the image is the boot file after `--`), and
+/// PCSX2 points `host:` at the image's folder.
+fn launch_args(staged: &Path, log_path: &Path, game_args: Option<&str>) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec!["-batch".into()];
+    if !is_disc_image(staged) {
+        args.push("-elf".into());
+        args.push(staged.into());
+    } else {
+        args.push("-fastboot".into());
+    }
+    args.push("-logfile".into());
+    args.push(log_path.into());
+    if let Some(game_args) = game_args {
+        args.push("-gameargs".into());
+        args.push(game_args.into());
+    }
+    if is_disc_image(staged) {
+        args.push("--".into());
+        args.push(staged.into());
+    }
+    args
+}
+
 /// The `-gameargs` string for the ELF's arguments, or None without arguments. PCSX2 splits the
 /// string at spaces and passes no program name, so the ELF's argv[0] is the first argument (the
 /// engine's parser scans from argv[0]). An argument PCSX2 would split or drop is an error.
@@ -184,14 +224,19 @@ fn game_args(args: &[String]) -> Result<Option<String>> {
     Ok(Some(args.join(" ")))
 }
 
-/// Copies the ELF into a fresh run directory: `host:` maps to the ELF's directory, and the
-/// emulator log for this run lives next to it.
+/// Copies the ELF or ISO into a fresh run directory: `host:` maps to its directory, and the
+/// emulator log for this run lives next to it. (On APFS the copy of an image is a clone.)
 fn stage(elf: &Path, runs_dir: Option<&Path>) -> Result<PathBuf> {
     let elf = elf
         .canonicalize()
-        .with_context(|| format!("ELF not found: {}", elf.display()))?;
+        .with_context(|| format!("not found: {}", elf.display()))?;
     let runs_dir = match runs_dir {
         Some(dir) => dir.to_path_buf(),
+        // build/ember-disc.iso -> build/runs/
+        None if is_disc_image(&elf) => elf
+            .parent()
+            .context("cannot derive a runs directory; pass --runs-dir")?
+            .join("runs"),
         // build/<preset>/bin/x.elf -> build/<preset>/runs/
         None => elf
             .parent()
@@ -385,6 +430,54 @@ mod tests {
         assert!(game_args(&strings(&["--name", ""])).is_err());
         assert!(game_args(&strings(&["\"quoted\""])).is_err());
         assert!(game_args(&strings(&["tab\there"])).is_err());
+    }
+
+    #[test]
+    fn launches_an_elf_or_boots_an_iso() {
+        let log = Path::new("/r/emulog.txt");
+        let elf = launch_args(Path::new("/r/x.elf"), log, Some("--frames 60"));
+        assert_eq!(
+            elf,
+            [
+                "-batch",
+                "-elf",
+                "/r/x.elf",
+                "-logfile",
+                "/r/emulog.txt",
+                "-gameargs",
+                "--frames 60"
+            ]
+        );
+        let iso = launch_args(Path::new("/r/disc.ISO"), log, None);
+        assert_eq!(
+            iso,
+            [
+                "-batch",
+                "-fastboot",
+                "-logfile",
+                "/r/emulog.txt",
+                "--",
+                "/r/disc.ISO"
+            ]
+        );
+    }
+
+    #[test]
+    fn disc_runs_with_arguments_name_the_profile() {
+        let iso = Path::new("/r/disc.iso");
+        assert_eq!(
+            disc_boot_args(iso, &strings(&["--frames", "60"])),
+            strings(&["--boot-profile", "disc", "--frames", "60"])
+        );
+        assert!(disc_boot_args(iso, &[]).is_empty());
+        assert_eq!(
+            disc_boot_args(iso, &strings(&["--boot-profile", "host"])),
+            strings(&["--boot-profile", "host"])
+        );
+        assert_eq!(
+            disc_boot_args(Path::new("/r/x.elf"), &strings(&["--frames", "60"])),
+            strings(&["--frames", "60"])
+        );
     }
 
     #[test]

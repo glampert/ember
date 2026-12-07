@@ -118,7 +118,9 @@ EE-side DMA and cache rules are in ps2-platform.md.
 - **Disc:** own ISO9660 index plus `sceCdRead`, no `cdfs.irx` (4 open files, 16 KB reads, old ioman)
   and not the ROM's `cdrom0:` (upper-case names with `;1`; match case-insensitively with or without
   the version). Under PCSX2's image boot the ROM CDVDMAN/CDVDFSV load and `host:` points at the
-  image's directory. Burned CD/DVD-R is illegal media on a stock console (reads return zeros): use
+  image's directory. CDVDFSV's IRX name is `cdvd_ee_driver` (checked resident before `sceCdInit`,
+  which binds forever without it; measured in PCSX2 after a Disc boot's reset). A small image's
+  index mounted in 51 ms. Burned CD/DVD-R is illegal media on a stock console (reads return zeros): use
   USB or HDD for development. Open PS2 Loader hooks `SifSetDma`: a game must reset the IOP once
   (any `SifIopReset` becomes OPL's reboot with its CDVDMAN/CDVDFSV); its game ID is the BOOT2 name,
   at most 11 characters; ROM PADMAN/MCMAN under OPL's freesio2 modes are untested.

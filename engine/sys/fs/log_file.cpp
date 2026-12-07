@@ -30,7 +30,7 @@ enum class LogState : u8
     Inactive,
     Buffering, // registered; user/ not mounted yet
     Live,      // every line goes to the file
-    Off,       // a write failed
+    Off,       // a write failed, or there is no user/ to write to
 };
 
 class LogFileSink final : public log::Sink
@@ -41,7 +41,8 @@ public:
 
 static LogFileSink s_sink;
 static LogState s_state = LogState::Inactive;
-static FixedString<64> s_path; // "user/<name>"
+static FixedString<64> s_path;  // "user/<name>"
+static ResolvedPath s_resolved; // its device path, kept from attach_log_file() to end_log_file()
 static char s_buffer[kBootBufferBytes];
 static u32 s_buffered = 0;
 static u32 s_dropped = 0;
@@ -51,7 +52,7 @@ static u32 s_dropped = 0;
 bool append_line(const char* line, usize length)
 {
     WriteFile file;
-    if (!file.open(s_path.c_str(), WriteMode::Append))
+    if (!file.open(s_resolved, WriteMode::Append))
     {
         return false;
     }
@@ -145,9 +146,10 @@ EMBER_COLD_FN void attach_log_file()
         return;
     }
 
-    // A new file holding the boot lines, then one append per line.
+    // A new file holding the boot lines, then one append per line. The device path is kept, so
+    // the last lines still reach the file after fs::shutdown.
     WriteFile file;
-    if (!file.open(s_path.c_str(), WriteMode::Truncate))
+    if (!resolve(s_path.c_str(), s_resolved) || !file.open(s_resolved, WriteMode::Truncate))
     {
         turn_off("opening");
         return;
@@ -170,6 +172,17 @@ EMBER_COLD_FN void attach_log_file()
     }
 }
 
-} // namespace detail
+EMBER_COLD_FN void log_file_unavailable(const char* reason)
+{
+    if (s_state != LogState::Buffering)
+    {
+        return;
+    }
 
+    s_state = LogState::Off;
+    s_buffered = 0;
+    log::warning(log::Channel::Fs, "Log file %s: %s; logging to stdout only", s_path.c_str(), reason);
+}
+
+} // namespace detail
 } // namespace ember::sys::fs
