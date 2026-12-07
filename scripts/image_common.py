@@ -22,34 +22,34 @@ MAX_FAT32_FILE_BYTES = (1 << 32) - 1
 DEFAULT_PROBE = "ember-probe.txt"
 
 
-def RepoRoot():
+def repo_root():
     return Path(__file__).resolve().parents[1]
 
 
-def DefaultItems(preset):
-    binFolder = RepoRoot() / "build" / preset / "bin"
-    elfs = sorted(binFolder.glob("*.elf"))
+def default_items(preset):
+    bin_folder = repo_root() / "build" / preset / "bin"
+    elfs = sorted(bin_folder.glob("*.elf"))
     if not elfs:
-        raise ValueError(f"no ELFs in {binFolder}; run 'cmake --workflow --preset {preset}' first")
+        raise ValueError(f"no ELFs in {bin_folder}; run 'cmake --workflow --preset {preset}' first")
     return elfs
 
 
-def CheckName(name, what):
+def check_name(name, what):
     # Engine path rules (system.md §3.2) plus what the image tools cannot quote.
     if name in ("", ".", "..") or name.startswith(" ") or any(c in name for c in ':\\"\n\r\t'):
         raise ValueError(f"{what} \"{name}\" is not a usable file or folder name on the drive")
 
 
-def CheckRelativePath(path, what):
+def check_relative_path(path, what):
     parts = Path(path).parts
     if not parts or Path(path).is_absolute():
         raise ValueError(f"{what} \"{path}\" must be a relative path")
     for part in parts:
-        CheckName(part, what)
+        check_name(part, what)
     return parts
 
 
-def StageFiles(items, folder, probe, staging):
+def stage_files(items, folder, probe, staging):
     """Copies items (files or folders, by name) into staging/<folder>, with the probe marker.
 
     The folder is the data root on the drive: fs looks next to the executable first, then at the
@@ -57,12 +57,12 @@ def StageFiles(items, folder, probe, staging):
     """
     destination = staging
     if folder:
-        destination = staging.joinpath(*CheckRelativePath(folder, "--folder"))
+        destination = staging.joinpath(*check_relative_path(folder, "--folder"))
     destination.mkdir(parents=True, exist_ok=True)
 
     for item in items:
         item = Path(item)
-        CheckName(item.name, "item")
+        check_name(item.name, "item")
         target = destination / item.name
         if target.exists():
             raise ValueError(f"two items are named {item.name}")
@@ -74,18 +74,18 @@ def StageFiles(items, folder, probe, staging):
             raise ValueError(f"item is missing: {item}")
 
     if probe:
-        marker = destination.joinpath(*CheckRelativePath(probe, "--probe"))
+        marker = destination.joinpath(*check_relative_path(probe, "--probe"))
         if marker.exists():
             raise ValueError(f"the probe {probe} collides with an item")
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text("Ember drive image marker: run with --data-probe " + probe + "\n")
 
     for path in staging.rglob("*"):
-        CheckName(path.name, "staged file")
+        check_name(path.name, "staged file")
 
 
-def MeasurePayload(staging):
-    totalBytes = 0
+def measure_payload(staging):
+    total_bytes = 0
     entries = 0
     for path in staging.rglob("*"):
         entries += 1
@@ -93,17 +93,17 @@ def MeasurePayload(staging):
             size = path.stat().st_size
             if size > MAX_FAT32_FILE_BYTES:
                 raise ValueError(f"file exceeds FAT32's 4 GiB limit: {path.relative_to(staging)}")
-            totalBytes += size
-    return totalBytes, entries
+            total_bytes += size
+    return total_bytes, entries
 
 
-def ResolveOutput(output, defaultName):
-    output = (output or RepoRoot() / "build" / defaultName).expanduser().absolute()
+def resolve_output(output, default_name):
+    output = (output or repo_root() / "build" / default_name).expanduser().absolute()
     # Resolve the parent only: --force replaces a destination symlink rather than its target.
     return output.parent.resolve() / output.name
 
 
-def CheckOutput(output, force):
+def check_output(output, force):
     if output.exists() or output.is_symlink():
         if not force:
             raise ValueError(f"{output} already exists; pass --force to replace it")
@@ -111,7 +111,7 @@ def CheckOutput(output, force):
             raise ValueError(f"output is a directory: {output}")
 
 
-def Publish(image, output, force):
+def publish(image, output, force):
     """Moves a finished image to output. Without force, never replaces a file that appeared
     meanwhile."""
     image.chmod(0o644)

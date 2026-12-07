@@ -32,14 +32,14 @@ import subprocess
 import sys
 import tempfile
 
-from image_common import (DEFAULT_PROBE, MIB, CheckOutput, DefaultItems, MeasurePayload, Publish,
-                          ResolveOutput, StageFiles)
+from image_common import (DEFAULT_PROBE, MIB, check_output, default_items, measure_payload,
+                          publish, resolve_output, stage_files)
 
 
 MIN_SIZE_MIB = 256
 
 
-def ParseArgs(argv=None):
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("items", nargs="*", type=Path,
@@ -64,18 +64,19 @@ def ParseArgs(argv=None):
     return parser.parse_args(argv)
 
 
-def ImageSizeMib(payloadBytes, entries, freeMib, requestedSize):
+def image_size_mib(payload_bytes, entries, free_mib, requested_size):
     # Cluster slack and FAT metadata on top of the payload, then the free space a run writes into.
-    overhead = entries * 32768 + max(16 * MIB, payloadBytes // 20)
-    minimumSize = max(MIN_SIZE_MIB, (payloadBytes + overhead + freeMib * MIB + MIB - 1) // MIB)
-    if requestedSize is not None:
-        if requestedSize < minimumSize:
-            raise ValueError(f"--size-mib is too small; this payload needs at least {minimumSize} MiB")
-        return requestedSize
-    return ((minimumSize + 31) // 32) * 32
+    overhead = entries * 32768 + max(16 * MIB, payload_bytes // 20)
+    minimum_size = max(MIN_SIZE_MIB, (payload_bytes + overhead + free_mib * MIB + MIB - 1) // MIB)
+    if requested_size is not None:
+        if requested_size < minimum_size:
+            raise ValueError(f"--size-mib is too small; this payload needs at least "
+                             f"{minimum_size} MiB")
+        return requested_size
+    return ((minimum_size + 31) // 32) * 32
 
 
-def CreateImage(args):
+def create_image(args):
     hdiutil = shutil.which("hdiutil")
     if hdiutil is None:
         raise ValueError("hdiutil is required; this script creates images on macOS")
@@ -84,9 +85,9 @@ def CreateImage(args):
     if len(args.volume) > 11 or not args.volume.isascii() or not args.volume.replace("_", "").isalnum():
         raise ValueError("--volume must be at most 11 letters, digits or underscores")
 
-    items = args.items or DefaultItems(args.preset)
-    output = ResolveOutput(args.output, "ember-usb.img")
-    CheckOutput(output, args.force)
+    items = args.items or default_items(args.preset)
+    output = resolve_output(args.output, "ember-usb.img")
+    check_output(output, args.force)
     output.parent.mkdir(parents=True, exist_ok=True)
 
     # Staging and the image share the output's file system, so publishing is a rename.
@@ -94,20 +95,20 @@ def CreateImage(args):
         working = Path(temporary)
         staging = working / "files"
         staging.mkdir()
-        StageFiles(items, args.folder, None if args.no_probe else args.probe, staging)
-        payloadBytes, entries = MeasurePayload(staging)
-        sizeMib = ImageSizeMib(payloadBytes, entries, args.free_mib, args.size_mib)
+        stage_files(items, args.folder, None if args.no_probe else args.probe, staging)
+        payload_bytes, entries = measure_payload(staging)
+        size_mib = image_size_mib(payload_bytes, entries, args.free_mib, args.size_mib)
 
-        rawImage = working / "usb.cdr"
-        print(f"Creating a {sizeMib} MiB FAT32 image ({payloadBytes / MIB:.1f} MiB of files)...",
+        raw_image = working / "usb.cdr"
+        print(f"Creating a {size_mib} MiB FAT32 image ({payload_bytes / MIB:.1f} MiB of files)...",
               flush=True)
-        subprocess.run([hdiutil, "create", "-size", f"{sizeMib}m", "-fs", "MS-DOS FAT32",
+        subprocess.run([hdiutil, "create", "-size", f"{size_mib}m", "-fs", "MS-DOS FAT32",
                         "-layout", "MBRSPUD", "-volname", args.volume, "-srcfolder", str(staging),
-                        "-format", "UDTO", "-nospotlight", str(rawImage)],
+                        "-format", "UDTO", "-nospotlight", str(raw_image)],
                        check=True, capture_output=True, text=True)
-        if rawImage.stat().st_size != sizeMib * MIB:
+        if raw_image.stat().st_size != size_mib * MIB:
             raise ValueError("hdiutil's output is not the requested raw image size")
-        Publish(rawImage, output, args.force)
+        publish(raw_image, output, args.force)
 
         print(f"Created {output}")
         for path in sorted(staging.rglob("*")):
@@ -115,10 +116,10 @@ def CreateImage(args):
             print(f"  {path.relative_to(staging).as_posix()}{suffix}")
 
 
-def Main(argv=None):
-    args = ParseArgs(argv)
+def main(argv=None):
+    args = parse_args(argv)
     try:
-        CreateImage(args)
+        create_image(args)
     except subprocess.CalledProcessError as error:
         detail = (error.stderr or error.stdout or "no diagnostic output").strip()
         print(f"error: hdiutil failed (exit {error.returncode}): {detail}", file=sys.stderr)
@@ -130,4 +131,4 @@ def Main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(Main())
+    raise SystemExit(main())

@@ -36,8 +36,8 @@ import subprocess
 import sys
 import tempfile
 
-from image_common import (DEFAULT_PROBE, MIB, CheckOutput, DefaultItems, MeasurePayload, Publish,
-                          ResolveOutput, StageFiles)
+from image_common import (DEFAULT_PROBE, MIB, check_output, default_items, measure_payload,
+                          publish, resolve_output, stage_files)
 
 
 GIB = 1024 * MIB
@@ -49,7 +49,7 @@ PFS_ZONE_BYTES = 8192
 BLANK_DISK_ERROR = "Unable to open hdd0:"
 
 
-def ParseArgs(argv=None):
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("items", nargs="*", type=Path,
@@ -75,7 +75,7 @@ def ParseArgs(argv=None):
     return parser.parse_args(argv)
 
 
-def FindPfsshell(explicit):
+def find_pfsshell(explicit):
     candidates = [explicit, os.environ.get("PFSSHELL"), shutil.which("pfsshell")]
     if os.environ.get("PS2DEV"):
         candidates.append(Path(os.environ["PS2DEV"]) / "bin" / "pfsshell")
@@ -86,9 +86,9 @@ def FindPfsshell(explicit):
                      "and pass --pfsshell, set $PFSSHELL, or put it on the PATH or in $PS2DEV/bin")
 
 
-def PartitionSizeMib(payloadBytes, entries, freeMib):
+def partition_size_mib(payload_bytes, entries, free_mib):
     # Every file and folder takes at least a zone; PFS keeps its log and bitmaps in the partition.
-    needed = (payloadBytes + entries * PFS_ZONE_BYTES) // MIB + freeMib + 16
+    needed = (payload_bytes + entries * PFS_ZONE_BYTES) // MIB + free_mib + 16
     size = MIN_PARTITION_MIB
     while size < needed:
         size *= 2
@@ -98,15 +98,15 @@ def PartitionSizeMib(payloadBytes, entries, freeMib):
     return size
 
 
-def Quote(text):
+def quote(text):
     if '"' in text:
         raise ValueError(f"pfsshell cannot quote {text}")
     return f'"{text}"'
 
 
-def RunPfsshell(pfsshell, workDir, commands):
+def run_pfsshell(pfsshell, work_dir, commands):
     script = "\n".join(commands + ["exit"]) + "\n"
-    result = subprocess.run([str(pfsshell)], input=script, cwd=workDir, capture_output=True,
+    result = subprocess.run([str(pfsshell)], input=script, cwd=work_dir, capture_output=True,
                             text=True)
     errors = [line for line in result.stderr.splitlines()
               if ("(!)" in line and BLANK_DISK_ERROR not in line) or "unknown command" in line]
@@ -116,31 +116,31 @@ def RunPfsshell(pfsshell, workDir, commands):
     return result.stdout
 
 
-def WriteCommands(image, partition, partitionMib, staging):
-    commands = [f"device {Quote(str(image))}", "initialize yes",
-                f"mkpart {Quote(partition)} {partitionMib}M PFS", f"mount {Quote(partition)}"]
+def write_commands(image, partition, partition_mib, staging):
+    commands = [f"device {quote(str(image))}", "initialize yes",
+                f"mkpart {quote(partition)} {partition_mib}M PFS", f"mount {quote(partition)}"]
     for directory, folders, files in os.walk(staging):
         folders.sort()
         relative = Path(directory).relative_to(staging)
         here = "/" + relative.as_posix() if relative.parts else "/"
-        commands.append(f"cd {Quote(here)}")
-        commands.extend(f"mkdir {Quote(name)}" for name in folders)
+        commands.append(f"cd {quote(here)}")
+        commands.extend(f"mkdir {quote(name)}" for name in folders)
         if files:
-            commands.append(f"lcd {Quote(directory)}")
-            commands.extend(f"put {Quote(name)}" for name in sorted(files))
+            commands.append(f"lcd {quote(directory)}")
+            commands.extend(f"put {quote(name)}" for name in sorted(files))
     commands.append("umount")
     return commands
 
 
-def ListPartition(pfsshell, workDir, image, partition, staging):
+def list_partition(pfsshell, work_dir, image, partition, staging):
     """Reads the partition back: {"/path/name": size, "/path/folder/": None}."""
     folders = ["/"] + ["/" + path.relative_to(staging).as_posix()
                        for path in sorted(staging.rglob("*")) if path.is_dir()]
-    commands = [f"device {Quote(str(image))}", f"mount {Quote(partition)}"]
+    commands = [f"device {quote(str(image))}", f"mount {quote(partition)}"]
     for folder in folders:
-        commands += [f"cd {Quote(folder)}", f"ls -l"]
+        commands += [f"cd {quote(folder)}", f"ls -l"]
     commands.append("umount")
-    output = RunPfsshell(pfsshell, workDir, commands)
+    output = run_pfsshell(pfsshell, work_dir, commands)
 
     # Each 'ls -l' line: mode, size, date, time, name ("name/" for a folder).
     found = {}
@@ -161,7 +161,7 @@ def ListPartition(pfsshell, workDir, image, partition, staging):
     return found
 
 
-def Verify(found, staging):
+def verify(found, staging):
     for path in sorted(staging.rglob("*")):
         key = "/" + path.relative_to(staging).as_posix() + ("/" if path.is_dir() else "")
         expected = None if path.is_dir() else path.stat().st_size
@@ -170,39 +170,40 @@ def Verify(found, staging):
                              f"(found {found.get(key, 'nothing')}, expected {expected})")
 
 
-def CreateImage(args):
-    pfsshell = FindPfsshell(args.pfsshell)
+def create_image(args):
+    pfsshell = find_pfsshell(args.pfsshell)
     if args.free_mib < 0:
         raise ValueError("--free-mib must not be negative")
     if not args.partition or len(args.partition) > 32 or any(c in args.partition for c in ' ",/\\:'):
         raise ValueError("--partition must be 1 to 32 characters, without spaces, quotes, commas, "
                          "slashes or colons")
 
-    items = args.items or DefaultItems(args.preset)
-    output = ResolveOutput(args.output, "ember-hdd.img")
-    CheckOutput(output, args.force)
+    items = args.items or default_items(args.preset)
+    output = resolve_output(args.output, "ember-hdd.img")
+    check_output(output, args.force)
     output.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix=".ember-hdd-", dir=output.parent) as temporary:
         working = Path(temporary)
         staging = working / "files"
         staging.mkdir()
-        StageFiles(items, args.folder, None if args.no_probe else args.probe, staging)
-        payloadBytes, entries = MeasurePayload(staging)
-        partitionMib = PartitionSizeMib(payloadBytes, entries, args.free_mib)
-        if SYSTEM_PARTITIONS_MIB + partitionMib > args.disk_gib * 1024:
+        stage_files(items, args.folder, None if args.no_probe else args.probe, staging)
+        payload_bytes, entries = measure_payload(staging)
+        partition_mib = partition_size_mib(payload_bytes, entries, args.free_mib)
+        if SYSTEM_PARTITIONS_MIB + partition_mib > args.disk_gib * 1024:
             raise ValueError(f"--disk-gib {args.disk_gib} cannot hold the system partitions and a "
-                             f"{partitionMib} MiB game partition")
+                             f"{partition_mib} MiB game partition")
 
         image = working / "hdd.img"
         with open(image, "wb") as file:
             file.truncate(args.disk_gib * GIB)  # sparse: only what pfsshell writes takes space
 
-        print(f"Creating a {args.disk_gib} GiB APA disk with a {partitionMib} MiB PFS partition "
-              f"{args.partition} ({payloadBytes / MIB:.1f} MiB of files)...", flush=True)
-        RunPfsshell(pfsshell, working, WriteCommands(image, args.partition, partitionMib, staging))
-        Verify(ListPartition(pfsshell, working, image, args.partition, staging), staging)
-        Publish(image, output, args.force)
+        print(f"Creating a {args.disk_gib} GiB APA disk with a {partition_mib} MiB PFS partition "
+              f"{args.partition} ({payload_bytes / MIB:.1f} MiB of files)...", flush=True)
+        commands = write_commands(image, args.partition, partition_mib, staging)
+        run_pfsshell(pfsshell, working, commands)
+        verify(list_partition(pfsshell, working, image, args.partition, staging), staging)
+        publish(image, output, args.force)
 
         print(f"Created {output}")
         for path in sorted(staging.rglob("*")):
@@ -210,10 +211,10 @@ def CreateImage(args):
             print(f"  {args.partition}:/{path.relative_to(staging).as_posix()}{suffix}")
 
 
-def Main(argv=None):
-    args = ParseArgs(argv)
+def main(argv=None):
+    args = parse_args(argv)
     try:
-        CreateImage(args)
+        create_image(args)
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -221,4 +222,4 @@ def Main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(Main())
+    raise SystemExit(main())
