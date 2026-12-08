@@ -141,6 +141,22 @@ EE-side DMA and cache rules are in ps2-platform.md.
   no card. `mcOpen` takes IOP flags (`FIO_O_RDONLY` 1, `WRONLY` 2, create `0x200`), not newlib `O_*`;
   no `O_TRUNC` (delete then create); at most 3 open handles; no `mcRename` with the old MCSERV;
   `mcClose` commits through MCMAN's cache.
+- libmc keeps one command in flight with no lock of its own, and a call made while one is pending
+  returns that command's number (positive), not an error: hold one lock from the call to its
+  result. `mcSync(0)` spins without yielding (it starves the loader): poll `mcSync(1)` (0 running,
+  1 done, -1 nothing pending) with 1 ms sleeps and a deadline. `mcChdir` with a null "current
+  directory" writes through the null pointer: use absolute paths. `mcGetInfo`'s outputs are
+  written at completion, so they are static too.
+- Measured in PCSX2 2.6 (ROM MCMAN/MCSERV, HostFs boot): MCSERV's IRX name is `mcserv`; SIO2MAN
+  is not resident on a HostFs boot (started with MCMAN/MCSERV in 35 ms). No card answers -11. A
+  blank card (all 0xFF, `scripts/make_memcard.py`) answers -2 on every probe; `mcFormat` takes
+  0.9 s and the next probe answers 0 with 8000 KiB free. A formatted card already in the slot
+  answers 0 on the first probe after `mcInit`, not -1. A folder holding one small file took 4 KiB
+  (the folder 2, the file 1 plus its entry). A 20 KB save (header + deflate) took 0.5-0.8 s, a read
+  0.12 s; card files persist across a SIGINT stop.
+- PCSX2 holds a card busy for 300 vsyncs after its last write or erase (`MemcardBusy`) and asks
+  before shutting down, warning of corruption. Runs that wrote a card wait it out before exiting
+  (`fs::settle_memory_cards()`, in `game::run`).
 - A BIOS-browsable save needs a directory with `icon.sys` and an `.icn` model, or the browser says
   "Corrupted Data". The browser ignores the icon texture's alpha bit (transparent texels draw black).
   The `.icn` convention negates Y/Z and rotates about (0, 2.5, 0); verify in the real browser.

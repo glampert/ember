@@ -12,7 +12,7 @@
 //          executable's folder on the boot device;
 //   user/  the writable root: the data root on the PS2; on PC a per-user folder named
 //          Config::user_folder, or the data root when that is null.
-// Games may mount more (mount()). Disc and MemoryCard devices arrive with their own M2 steps.
+// Games may mount more (mount()); start_memory_cards() mounts mc0/ and mc1/ (fs/memory_card.hpp).
 //
 // One declaration, one definition per platform: engine/ps2/sys/fs/ (fileXio, every boot profile)
 // and engine/pc/sys/fs/ (std::FILE); the shared code is in engine/sys/fs/. Main thread only,
@@ -38,7 +38,7 @@ enum class Device : u8
     Usb,        // massN: (BDM + FatFs): data persists only on close.
     Hdd,        // pfs0: (APA/PFS): metadata persists on flush (fileXioSync).
     Disc,       // cdrom0: (the PS2's own ISO9660 reader over sceCdRead): read-only.
-    MemoryCard, // the save storage step
+    MemoryCard, // mc0:, mc1: (libmc): MCMAN commits a file on close; three open files at most.
     Count,
 };
 
@@ -99,6 +99,13 @@ bool exists(const char* path);           // a file that opens for reading
 bool remove(const char* path);           // a file
 bool remove_directory(const char* path); // an empty folder
 
+// The same on a path resolve() gave earlier, for threads other than main (save storage's): the
+// mount table is the main thread's.
+bool exists(const ResolvedPath& path);
+bool remove(const ResolvedPath& path);
+bool directory_exists(const ResolvedPath& path);
+bool make_directory(const ResolvedPath& path); // true when it exists afterwards
+
 // The log file (core.md §2): a log sink that buffers lines (16 KiB) until init() mounts user/,
 // then writes them to user/<file_name> ("ember.log" when null) and appends every later line,
 // opening and closing the file each time (only close persists data on FAT, iop.md). Opt-in: about
@@ -123,6 +130,21 @@ struct NativeFile
     bool valid() const;
 };
 
+// Tests only: a write that fails part way, as a card pulled or a console switched off mid-save.
+// Armed, WriteFile writes bytes_before_fault more bytes to files on `device` (Device::Count: any),
+// then writes only the prefix that fits and fails, leaving a partial file. Sticky: from then on,
+// opening a file for writing, removing a file and making a folder fail too (the card is gone),
+// until cleared; otherwise the fault is spent once it trips. Set it only while nothing is writing.
+struct WriteFault
+{
+    u32 bytes_before_fault = 0;
+    bool sticky = false;
+    Device device = Device::Count;
+};
+
+void set_write_fault(const WriteFault* fault); // null clears it
+bool write_fault_tripped();
+
 } // namespace detail
 
 // Sequential reads with seeking: configs, small files, anything read once on the main thread.
@@ -137,6 +159,7 @@ public:
     ReadFile& operator=(const ReadFile&) = delete;
 
     bool open(const char* path);
+    bool open(const ResolvedPath& path); // a path resolved earlier (another thread's)
     bool is_open() const { return m_file.valid(); }
 
     // Bytes read: fewer than asked at the end of the file or on an error.

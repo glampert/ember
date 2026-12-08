@@ -404,7 +404,7 @@ fn check_fs_calls(line: &str, report: &mut impl FnMut(usize, &'static str, Strin
 
     find_calls(line, FS_FUNCTIONS, &mut flag);
 
-    // fio*/fileXio*/sceCd* calls: a lower-case prefix followed by an upper-case letter.
+    // fio*/fileXio*/sceCd*/mc* (libmc) calls: a lower-case prefix followed by an upper-case letter.
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -418,7 +418,7 @@ fn check_fs_calls(line: &str, report: &mut impl FnMut(usize, &'static str, Strin
         }
         let word = &line[start..i];
         let before = line[..start].trim_end();
-        let is_file_api = ["fileXio", "fio", "sceCd"].iter().any(|prefix| {
+        let is_file_api = ["fileXio", "fio", "sceCd", "mc"].iter().any(|prefix| {
             word.strip_prefix(prefix)
                 .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
         });
@@ -959,6 +959,11 @@ mod tests {
         assert_eq!(flagged("int fd = fileXioOpen(path, 1);\n"), ["fs-api"]);
         assert_eq!(flagged("fioDclose(fd);\n"), ["fs-api"]);
         assert_eq!(flagged("sceCdRead(lba, 1, dst, &mode);\n"), ["fs-api"]);
+        assert_eq!(flagged("mcOpen(0, 0, \"/SAVE/a\", 1);\n"), ["fs-api"]);
+        assert_eq!(
+            flagged("if (mcGetInfo(0, 0, &t, &f, &x) == 0) {}\n"),
+            ["fs-api"]
+        );
         assert_eq!(flagged("std::remove(path);\n"), ["fs-api"]);
         assert_eq!(flagged("::rename(from, to);\n"), ["fs-api"]);
         assert_eq!(flagged("if (::open(path, 0) < 0) {}\n"), ["fs-api"]);
@@ -977,12 +982,14 @@ mod tests {
             )
             .is_empty()
         );
-        assert!(flagged("fiona(x); fileXiox(y); sceCdrom(z);\n").is_empty());
+        assert!(
+            flagged("fiona(x); fileXiox(y); sceCdrom(z); mcount(w); card.mcOpen(v);\n").is_empty()
+        );
         assert!(flagged("// fopen() is fs's\n").is_empty());
         assert!(
             lint(
                 "engine/ps2/sys/fs/native.cpp",
-                "fileXioOpen(p, 1); fioDopen(p); sceCdSync(1);\n"
+                "fileXioOpen(p, 1); fioDopen(p); sceCdSync(1); mcSync(1, &c, &r);\n"
             )
             .is_empty()
         );

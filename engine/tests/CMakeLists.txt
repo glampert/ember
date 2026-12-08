@@ -11,6 +11,7 @@
 ember_add_test_executable(ember-unit-tests
     SOURCES
         unit/bits_tests.cpp
+        unit/compression/compression_tests.cpp
         unit/containers/array_tests.cpp
         unit/containers/bit_array_tests.cpp
         unit/containers/fixed_string_tests.cpp
@@ -42,7 +43,12 @@ ember_add_test_executable(ember-unit-tests
         unit/sys/boot_tests.cpp
         unit/sys/cmdline_tests.cpp
         unit/sys/fs/disc_reader_tests.cpp
+        unit/sys/fs/memory_card_tests.cpp
+        unit/sys/fs/memory_card_tracker_tests.cpp
         unit/sys/fs_tests.cpp
+        unit/sys/save/icon_tests.cpp
+        unit/sys/save/save_storage_tests.cpp
+        unit/sys/save/slot_archive_tests.cpp
         unit/sys/interrupt_tests.cpp
         unit/sys/iop_tests.cpp
         unit/sys/thread_tests.cpp

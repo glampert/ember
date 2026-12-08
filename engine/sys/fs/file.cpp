@@ -16,6 +16,22 @@ namespace ember::sys::fs
 namespace
 {
 
+// The test write fault (fs.hpp). Main thread sets it while nothing writes; writers read it.
+struct FaultState
+{
+    bool armed = false;
+    bool tripped = false;
+    detail::WriteFault fault;
+    u32 remaining = 0;
+};
+
+static FaultState s_fault;
+
+bool fault_applies(Device device)
+{
+    return s_fault.armed && (s_fault.fault.device == Device::Count || s_fault.fault.device == device);
+}
+
 bool is_separator(char c)
 {
     return c == '/' || c == '\\';
@@ -48,15 +64,51 @@ bool make_parent_folders(const ResolvedPath& resolved, bool include_root)
 
 } // namespace
 
+namespace detail
+{
+
+void set_write_fault(const WriteFault* fault)
+{
+    s_fault = {};
+    if (fault != nullptr)
+    {
+        s_fault.armed = true;
+        s_fault.fault = *fault;
+        s_fault.remaining = fault->bytes_before_fault;
+    }
+}
+
+bool write_fault_tripped()
+{
+    return s_fault.tripped;
+}
+
+bool write_fault_blocks(Device device)
+{
+    return s_fault.tripped && s_fault.fault.sticky && fault_applies(device);
+}
+
+} // namespace detail
+
 // ------------------------------------------------------------------------------------------------
 // ReadFile
 
 bool ReadFile::open(const char* path)
 {
+    ResolvedPath resolved;
+    if (!resolve(path, resolved))
+    {
+        close();
+        return false;
+    }
+    return open(resolved);
+}
+
+bool ReadFile::open(const ResolvedPath& path)
+{
     close();
 
-    ResolvedPath resolved;
-    if (!resolve(path, resolved) || !detail::native_open(resolved, detail::OpenMode::Read, m_file))
+    if (!detail::native_open(path, detail::OpenMode::Read, m_file))
     {
         return false;
     }
@@ -125,6 +177,11 @@ bool WriteFile::open(const ResolvedPath& path, WriteMode mode)
     close();
     m_path = path;
 
+    if (detail::write_fault_blocks(path.device))
+    {
+        return false;
+    }
+
     // The root's folders are checked only when the cheap attempt fails: the log file opens once a
     // line, and every check is an IOP call on the PS2.
     const detail::OpenMode open_mode =
@@ -150,6 +207,28 @@ u32 WriteFile::write(const void* src, u32 bytes)
 
     if (bytes == 0)
     {
+        return 0;
+    }
+
+    // The test fault: only the prefix that fits goes out, then the write fails.
+    if (fault_applies(m_path.device) && !s_fault.tripped && bytes > s_fault.remaining) [[unlikely]]
+    {
+        const u32 allowed = s_fault.remaining;
+        s_fault.remaining = 0;
+        s_fault.tripped = true;
+        s_fault.armed = s_fault.fault.sticky; // a spent fault, unless the card stays gone
+
+        const s64 prefix = allowed > 0 ? detail::native_write(m_file, src, allowed) : 0;
+        m_failed = true;
+        return prefix > 0 ? static_cast<u32>(prefix) : 0;
+    }
+    if (fault_applies(m_path.device) && !s_fault.tripped) [[unlikely]]
+    {
+        s_fault.remaining -= bytes;
+    }
+    if (detail::write_fault_blocks(m_path.device)) [[unlikely]]
+    {
+        m_failed = true;
         return 0;
     }
 

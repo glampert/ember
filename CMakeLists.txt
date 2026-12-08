@@ -61,6 +61,21 @@ if(EMBER_PC_RENDERER_VK AND NOT TARGET ember_volk)
     target_link_libraries(ember_volk PUBLIC ${CMAKE_DL_LIBS})
 endif()
 
+# miniz: raw deflate/inflate and CRC-32, behind engine/compression/ (the only code that includes
+# it). Its configuration header (engine/compression/miniz_config/miniz_export.h) stands in for the
+# one miniz's own CMake build generates, so the library and its users agree on the struct layouts.
+# Built with Ember's build settings (-G0, optimization, sanitizers) but not its warning set.
+if(NOT TARGET ember_miniz)
+    add_library(ember_miniz STATIC
+        "${EMBER_ROOT}/external/miniz/miniz.c"
+        "${EMBER_ROOT}/external/miniz/miniz_tdef.c"
+        "${EMBER_ROOT}/external/miniz/miniz_tinfl.c")
+    target_include_directories(ember_miniz SYSTEM PUBLIC
+        "${EMBER_ROOT}/engine/compression/miniz_config"
+        "${EMBER_ROOT}/external/miniz")
+    target_link_libraries(ember_miniz PRIVATE ember::build_settings)
+endif()
+
 # ---- Engine, tests, samples ----------------------------------------------------------------------
 
 add_subdirectory(engine)

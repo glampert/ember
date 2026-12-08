@@ -7,6 +7,7 @@
 
 add_library(ember_engine STATIC
     assert.cpp
+    compression/compression.cpp
     containers/fixed_string.cpp
     float_conv.cpp
     log.cpp
@@ -26,7 +27,11 @@ add_library(ember_engine STATIC
     sys/fs/disc_reader.cpp
     sys/fs/file.cpp
     sys/fs/log_file.cpp
+    sys/fs/memory_card_tracker.cpp
     sys/fs/path.cpp
+    sys/save/icon.cpp
+    sys/save/slot_archive.cpp
+    sys/save/storage.cpp
     game/run.cpp
     json/document.cpp
     json/reader.cpp
@@ -38,7 +43,7 @@ add_library(ember::engine ALIAS ember_engine)
 target_include_directories(ember_engine PUBLIC "$<BUILD_INTERFACE:${EMBER_INCLUDE_ROOT}>")
 target_link_libraries(ember_engine
     PUBLIC ember::build_settings
-    PRIVATE ember::warnings)
+    PRIVATE ember::warnings ember_miniz)
 
 if(EMBER_PLATFORM_PS2)
     target_sources(ember_engine PRIVATE
@@ -47,6 +52,7 @@ if(EMBER_PLATFORM_PS2)
         ps2/sys/boot.cpp
         ps2/sys/fs/cdvd.cpp
         ps2/sys/fs/data_root.cpp
+        ps2/sys/fs/memory_card.cpp
         ps2/sys/fs/native.cpp
         ps2/sys/interrupt.cpp
         ps2/sys/iop/module_manager.cpp
@@ -54,11 +60,12 @@ if(EMBER_PLATFORM_PS2)
         ps2/sys/window.cpp
         ps2/time/time.cpp)
     ember_add_vu_programs(ember_engine SOURCES ps2/renderer/vu1progs/canvas_triangles.vusl)
-    target_link_libraries(ember_engine PUBLIC draw graph packet2 dma fileXio cdvd patches)
+    target_link_libraries(ember_engine PUBLIC draw graph packet2 dma fileXio cdvd mc patches)
 else()
     target_sources(ember_engine PRIVATE
         pc/mem/heap.cpp
         pc/sys/boot.cpp
+        pc/sys/fs/memory_card.cpp
         pc/sys/fs/native.cpp
         pc/sys/thread.cpp
         pc/sys/window.cpp

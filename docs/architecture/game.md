@@ -62,6 +62,10 @@ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown ─▶ fs::shut
   replaces `Config::data_probe` for one run (a test image's marker,
   `scripts/make_{iso,usb_image,hdd_image}.py`). `fs::shutdown` runs before the ledger check; the
   log file keeps its own path, so it still gets `Goodbye`.
+- **Memory cards.** `Config::memory_cards` starts the card drivers right after `fs::init` and
+  mounts `mc0/` and `mc1/` (system.md §3.5); a game saves through `sys::save::SaveStorage`
+  (§4). Before `Goodbye`, `run` waits until no card has been written for 6.5 s, since PCSX2 holds
+  a written card busy for 300 vsyncs and asks before shutting down.
 - **Command line.** `run` saves `argc`/`argv` with `sys::cmdline::init` first thing; the flags
   above and a game's own (`sys::cmdline::flag_u32("--name", fallback)`) are read from there
   (system.md §2.3).

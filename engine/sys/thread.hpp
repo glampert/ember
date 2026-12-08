@@ -40,7 +40,7 @@ ThreadId current_thread_id();
 
 // The thread priority contract (system.md §1.1). PS2 kernel priorities, lower runs first:
 //   HiresPass 0 (shared with ps2sdk's helper thread), Main 1 (where ps2sdk starts main()),
-//   Loader 2, Network 3, Idle 127.
+//   Loader 2, Network 3, Save 4, Idle 127.
 // Ignored on PC.
 enum class ThreadPriority : u8
 {
@@ -48,6 +48,7 @@ enum class ThreadPriority : u8
     Main,
     Loader,
     Network,
+    Save, // sys::save's thread: compression and memory card commands, behind every other worker
     Idle,
 };
 

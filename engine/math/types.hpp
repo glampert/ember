@@ -224,6 +224,38 @@ struct Color
     }
 };
 
+// A 16-bit colour: 5 bits each of red, green and blue, and one alpha bit (bit 15). It is the GS's
+// PSMCT16 texel, whose bit 15 is STP (the TEXA alpha select), and the memory card icon's texel.
+// Channels are truncated from 8 bits; reading back widens them by repeating their top bits, so 0
+// and 31 come back as 0 and 255.
+struct Rgb555
+{
+    u16 bits;
+
+    static constexpr Rgb555 from_rgb(u8 red, u8 green, u8 blue, bool alpha = true)
+    {
+        const u32 packed = (static_cast<u32>(red) >> 3) | ((static_cast<u32>(green) >> 3) << 5) |
+                           ((static_cast<u32>(blue) >> 3) << 10) | (alpha ? 0x8000u : 0u);
+        return Rgb555{ static_cast<u16>(packed) };
+    }
+
+    // The alpha bit is set when the colour is at least half opaque.
+    static constexpr Rgb555 from_color(Color color)
+    {
+        return from_rgb(color.r, color.g, color.b, static_cast<u32>(color.a) * 2u >= kColorAlphaOpaque);
+    }
+
+    constexpr u8 r() const { return widen(bits & 0x1Fu); }
+    constexpr u8 g() const { return widen((bits >> 5) & 0x1Fu); }
+    constexpr u8 b() const { return widen((bits >> 10) & 0x1Fu); }
+    constexpr bool alpha() const { return (bits & 0x8000u) != 0; }
+
+    constexpr Color to_color() const { return Color{ r(), g(), b(), alpha() ? kColorAlphaOpaque : u8{ 0 } }; }
+
+private:
+    static constexpr u8 widen(u32 five_bits) { return static_cast<u8>((five_bits << 3) | (five_bits >> 2)); }
+};
+
 static_assert(sizeof(Vec2) == 8);
 static_assert(sizeof(Vec3) == 12 && alignof(Vec3) == 4);
 static_assert(sizeof(Vec4) == 16 && alignof(Vec4) == 16);
@@ -234,7 +266,8 @@ static_assert(sizeof(Sphere) == 16);
 static_assert(sizeof(Plane) == 16);
 static_assert(sizeof(Frustum) == 128 && alignof(Frustum) == 16);
 static_assert(sizeof(Color) == 4);
-
+static_assert(sizeof(Rgb555) == 2 && alignof(Rgb555) == 2);
+static_assert(std::is_trivially_copyable_v<Rgb555>);
 static_assert(std::is_trivially_copyable_v<Mat4> && std::is_aggregate_v<Mat4>);
 static_assert(std::is_trivially_copyable_v<Frustum> && std::is_aggregate_v<Frustum>);
 

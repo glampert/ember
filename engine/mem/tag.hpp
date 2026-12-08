@@ -19,6 +19,7 @@ enum class Tag : u8
     Core,
     Containers,
     Fs,
+    Save,
     Assets,
     Streaming,
     Renderer,

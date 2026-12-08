@@ -8,3 +8,4 @@
 
 add_subdirectory(hello-triangle)
 add_subdirectory(fs-soak)
+add_subdirectory(save-test)

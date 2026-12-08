@@ -16,7 +16,7 @@ uses `std::thread`, plus a counting semaphore built from `std::mutex` and
 namespace ember::sys {
 using ThreadId = u64;  ThreadId current_thread_id();     // nonzero, stable, distinct between live threads
 
-enum class ThreadPriority : u8 { HiresPass, Main, Loader, Network, Idle };   // §1.1
+enum class ThreadPriority : u8 { HiresPass, Main, Loader, Network, Save, Idle };   // §1.1
 
 class Semaphore final {            // pinned (the PC mutex cannot move)
 public:
@@ -110,6 +110,7 @@ carries out `iWakeupThread` and friends for interrupt handlers) runs at 0.
 | Main | 1 | always, except while it sleeps (vsync, `aio` wait, SIF RPC) |
 | Loader | 2 | main sleeps (the vsync wait sleeps on a semaphore, never spins) |
 | Network / debug link | 3 | main and loader both sleep |
+| Save (`sys::save`) | 4 | main, loader and network all sleep: compression and card commands never delay a read |
 | Idle | 127 | nothing else is ready |
 
 `Thread.PriorityContract` checks this in PCSX2, which runs the real kernel: a Loader thread has
@@ -272,8 +273,11 @@ bool mount(const char* prefix, Device device, const char* device_root); // "data
 bool unmount(const char* prefix);
 bool resolve(const char* path, ResolvedPath& out);  // device, root length, device path (<= 255 chars)
 bool exists(const char* path);  bool remove(const char* path);  bool remove_directory(const char* path);
+// The same on a ResolvedPath, for threads other than main (the mount table is main's):
+bool exists(const ResolvedPath&); bool remove(const ResolvedPath&);
+bool directory_exists(const ResolvedPath&); bool make_directory(const ResolvedPath&);
 
-class ReadFile  { bool open(path); u32 read(dst, bytes); bool seek(u64); u64 size(); u64 position(); void close(); };
+class ReadFile  { bool open(path); bool open(const ResolvedPath&); u32 read(dst, bytes); bool seek(u64); u64 size(); u64 position(); void close(); };
 class WriteFile { bool open(path, WriteMode); u32 write(src, bytes); bool flush(); bool close(); };
                   // open makes missing parent folders; close is false when the data may not have persisted
 
@@ -308,7 +312,7 @@ public:
 | Usb | `mass0-9:` via bdm + FatFs, through fileXio | data persists only on close: `flush` closes and reopens |
 | Hdd | `pfs0:` via APA/PFS, through fileXio | `flush` is `fileXioSync("pfs0:")`; mounting a large APA chain is slow |
 | Disc | `cdrom0:` through the shared `DiscReader` (`engine/sys/fs/disc_reader.hpp`: an ISO9660 index over a sector source) fed by `sceCdRead` (`engine/ps2/sys/fs/cdvd.cpp`); ports quake2-ps2's `cdvd_device` | read-only; no `cdfs.irx` (4 open files, 16 KiB reads) or ROM `cdrom0:` driver; polls `sceCdSync(1)` with 1 ms sleeps, since `sceCdSync(0)` spins, and breaks a read off after 10 s |
-| MemoryCard | libmc, with save storage (§4) | at most 3 open handles; no `O_TRUNC`; `mcInit` spins forever if MCSERV is not running |
+| MemoryCard | `mc0:`/`mc1:` (both MEMORY CARD slots) through libmc over the ROM's MCMAN/MCSERV (`engine/ps2/sys/fs/memory_card.cpp`, §3.5); ports quake2-ps2's `memcard` | at most 3 open files; Truncate deletes then creates (no `O_TRUNC`); one mutex holds each command from call to result; polls `mcSync(1)` with 1 ms sleeps, never `mcSync(0)` |
 
 - **fileXio on every profile.** `fs::init` requires `Filexio` and binds it on HostFs boots too, so
   one set of calls serves every device; no newlib or libcglue is in the path. `fileXioClose` and
@@ -325,6 +329,10 @@ public:
   over images built in memory.
 - **PC** uses `std::FILE`, plus `fseeko`/`_fseeki64`, `mkdir`/`_mkdir`, the executable's path and
   `getenv` for what C does not cover.
+
+- **Memory cards** are not fileXio's either: `mc0:/` and `mc1:/` paths go to libmc, which tells a
+  missing card from a missing file. `start_memory_cards()` mounts them as `mc0/` and `mc1/`
+  (§3.5); save storage (§4) is what games normally use.
 
 ### 3.2 The data root and the standard mounts
 
@@ -388,47 +396,112 @@ Ported from doom3-bfg-ps2's `aio`. One loader thread per reader at `ThreadPriori
 - `samples/fs-soak` is the soak test: random plain and gathered reads at mixed priorities,
   every byte checked against a pattern file under `user/` (testing.md).
 
+### 3.5 Memory cards (`engine/sys/fs/memory_card.hpp`)
+
+Both MEMORY CARD slots, probed and listed so a game can let the player choose a card (D-49).
+
+```cpp
+namespace ember::sys::fs {
+enum class MemoryCardPort : u8 { Port0, Port1 };   // MEMORY CARD slots 1 and 2 (no multitap: ROM MCMAN)
+enum class MemoryCardState : u8 { NoDriver, NoCard, NotPs2Card, Unformatted, Error, Ready };
+struct MemoryCardInfo { MemoryCardPort port; MemoryCardState state; u32 free_bytes; u32 generation; s32 last_result; };
+
+bool start_memory_cards();                          // boot sequence (game::Config::memory_cards); mounts mc0/, mc1/
+MemoryCardInfo probe_memory_card(MemoryCardPort);   // blocking: one to four card commands
+bool format_memory_card(MemoryCardPort, u32 generation);  // Unformatted cards only, the same card only
+void settle_memory_cards();                         // at exit: PCSX2's busy window after a write
+u32 memory_card_file_cost(u32 bytes);               // clusters + 1 for the entry; a folder costs 2 KiB
+}
+```
+
+- **Starting.** Opt-in: `game::Config::memory_cards` starts the ROM's SIO2MAN, MCMAN and MCSERV
+  right after `fs::init` (35 ms in PCSX2), checks MCSERV is resident (`mcInit` binds forever
+  without it, and must not run late: iop.md), then `mcInit`. A game that never saves loads no
+  card drivers.
+- **State.** A shared tracker turns `mcGetInfo` answers into a state
+  (`engine/sys/fs/memory_card_tracker.hpp`, unit-tested with scripted answers):
+  - -1 is a new card: ask again, and a card that never settles is Error, never Ready;
+  - -2 is Unformatted, latched until a format (libmc may answer 0 on later probes);
+  - -10 and below is no card.
+- **Generations.** Every change of card (inserted, pulled, swapped, formatted) bumps the slot's
+  generation. Anything that must write to the card the player chose compares it, so a swapped
+  card is never written.
+- **Exit.** PCSX2 holds a card busy for 300 vsyncs after its last write or erase and asks before
+  shutting down; `game::run` (and a test that wrote a card) calls `settle_memory_cards()` before
+  "Goodbye", which waits out 6.5 s from the last write.
+- **PC** has no cards for games. Tests install virtual cards (`detail::install_virtual_memory_card`):
+  folders with a state and a capacity that answer probes as libmc does, enforce three open files
+  and run out of space, so the card paths run under ASan.
+
 ## 4. Save game storage (`ember::sys::save`)
 
-Save storage resolves to either the memory card or a plain file. On PC it is always a file.
+`engine/sys/save.hpp` (D-49): numbered save slots on a memory card (either slot) or in a folder
+(PC, or a PS2 booted from `host:`, USB or HDD; not a disc, which has no `user/`). It runs on
+its own thread, so a 1-2 s card save never stalls the game.
 
 ```cpp
 namespace ember::sys::save {
-enum class DeviceKind : u8 { MemoryCard, File };   // PC: always File
-struct IconDesc { std::span<const u8> icon_sys; std::span<const u8> icon; };
-struct StorageConfig {
-    DeviceKind kind;
-    const char* title_id;          // memory card directory, e.g. "EMBER-TPG"
-    const char* file_root;         // File: "<boot drive>/save/" or the PC user data dir
-    const IconDesc* icon;          // icon.sys + icon for the PS2 browser (MC only)
-};
-enum class SlotState : u8 { Empty, Valid, Corrupt, Incompatible };
-struct SlotInfo { SlotState state; u32 bytes; u64 timestamp; FixedString<32> label; };
+enum class Slot : u32 {};                                     // Slot{ n }, n < slot_count
+struct Target { DeviceKind kind; fs::MemoryCardPort port; u32 generation; };   // from a scan
+struct StorageConfig { const char* card_dir; const char* file_root; IconStyle icon_style;
+                       const IconGenerator* icon; u32 game_version; u32 slot_count; u32 max_save_bytes; };
 
 class SaveStorage {
 public:
-    bool init(const StorageConfig& config);
-    SlotInfo query(u32 slot);
-    bool write(u32 slot, std::span<const u8> data, const char* label);   // deflate + CRC, A/B write
-    bool read(u32 slot, Array<u8>* out);                                 // inflate + CRC check
-    bool erase(u32 slot);
-    bool busy() const;                // true while the device is being written (show a notice)
-    const char* last_error() const;   // message for the player
+    bool init(const StorageConfig&);  void shutdown();      // init allocates and starts nothing
+    bool begin_scan();                                      // memory_cards(), file_available()
+    bool begin_query(const Target&);                        // slots(): state, size, sequence, label
+    bool begin_read(const Target&, Slot, Array<u8>& out);
+    bool begin_write(const Target&, Slot, std::span<const u8> data, const char* label,
+                     u64 user_stamp = 0, bool allow_in_place = false);
+    bool begin_erase(const Target&, Slot);
+    bool begin_format(fs::MemoryCardPort, u32 generation);
+    bool busy() const;  Result poll();                      // Pending, then the result
+    const char* last_error() const;  SpaceInfo space() const;  bool recovered_older() const;
 };
 }
 ```
 
 This is a port of quake2-ps2's `src/ps2/save/` (slot archive, memory card and drive devices,
 `mc_icon`).
-- **Format.** Each slot is an archive: a header, an entry table, then miniz-deflated blobs.
-  Each slot is CRC-32 checked and stamped with a game version fingerprint, so incompatible
-  saves are reported, not loaded.
-- **A/B writes.** Each slot has two copies and the newer valid one wins, so a failed write
-  never loses the previous save.
+- **Threads.**
+  - Main resolves every path, allocates what a request needs (the deflate state, about 164 KB
+    on the EE, and an output buffer, both freed by `poll()`), and wakes the save thread.
+  - The thread neither allocates nor logs; `poll()` logs the outcome with its time.
+  - The thread, its 16 KiB stack, a 16 KiB staging buffer and the inflate state are made by the
+    first request, so a game that never saves pays nothing.
+  - One request at a time. Data being written stays the caller's until `poll()` is done (Debug
+    builds check it did not change).
+- **Format.** One payload per slot copy: a 96-byte header (magic `EMBS`, version, sequence, the
+  game's version, sizes, CRC-32s of the payload and the raw data, a game stamp, a 31-character
+  label, a CRC-32 of the header), then raw deflate, or the raw bytes when deflate would not shrink
+  them (`engine/sys/save/slot_archive.hpp`).
+- **A/B copies.** Each slot has two files, `slotNN_a.sav` and `slotNN_b.sav`.
+  - The newest copy with an intact header wins; sequences compare across their wrap.
+  - A write replaces the other copy, then deletes the older one, so a slot holds one copy at rest.
+    A failed write deletes its partial copy and keeps the previous save.
+  - A read whose newest payload fails its CRC falls back to the older copy (`recovered_older()`).
+  - An intact newer copy from another `game_version` makes the slot Incompatible; the read does not
+    fall back past it, which would roll the player's progress back.
+- **Cards.**
+  - Each card request first probes its slot. A card that is not the one the Target names is
+    CardChanged, and nothing is written.
+  - A write needs room for its new copy besides the slot's current one (plus the folder and the
+    icons on the first save). Otherwise it is NoSpace, unless the request allows writing in place
+    (old copy first, no backup while writing).
+- **Icons.** The card folder gets `icon.sys` (title in Shift-JIS, background, lights) and
+  `icon.icn`, built once per run, on main, from the game's `IconGenerator` (a texture of `Rgb555`
+  texels and the vertices; the default is a double-sided square). They are written only when the
+  card's copy differs, checked once per card. The encoders give the same bytes on both platforms;
+  file saves never build them.
 - **Notices.** Messages like "Saving, do not remove the memory card" are the game's job;
   `busy()` tells it when to show one.
-- **Icons.** The memory card directory gets `icon.sys` and an icon so the PS2 browser shows the
-  save properly.
+- **Failure injection.** `fs::detail::set_write_fault` cuts a write after N bytes, optionally
+  "sticky" like a pulled card. The unit tests cut every part of a copy (the header, its edges,
+  the payload) and read the previous save back; `samples/save-test` does the same on scratch
+  cards in PCSX2.
+- **Compression** is `engine/compression/` (core.md), miniz's raw deflate at level 3 with
+  `TDEFL_LESS_MEMORY`.
 
 ## 5. Input (`ember::sys::input`)
 

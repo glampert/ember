@@ -60,7 +60,11 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | quake2-ps2: `src/ps2/renderer/splash_screen.cpp`, `gamma.h` | `engine/ps2/gfx/gs/` | |
 | quake2-ps2: `src/ps2/input/{pad, rumble, keyboard}.cpp` | `engine/ps2/sys/input/` | |
 | quake2-ps2: `src/ps2/fs/pkz_pack.cpp` | `engine/assets/package.*` | restartable miniz inflate |
-| quake2-ps2: `src/ps2/save/{slot_archive, memcard, drive, mc_icon, save_device}.*`, `miniz_cfg` | `engine/sys/save/`, `engine/ps2/sys/save/` | save storage |
+| quake2-ps2: `src/ps2/save/slot_archive.cpp` | `engine/sys/save/slot_archive.{hpp,cpp}`, `engine/sys/save/storage.cpp` | ported in M2 from commit 1c77d60: the CRC-checked header, A/B copies by sequence, the target copy, deleting a half-written copy, the space check; one payload per copy instead of the entry table, sequences compared across their wrap, no fallback past an incompatible newer copy, in-place writes only when asked, asynchronous on a save thread |
+| quake2-ps2: `src/ps2/save/memcard.cpp` | `engine/ps2/sys/fs/memory_card.cpp`, `engine/sys/fs/memory_card_tracker.cpp` | ported in M2 from commit 1c77d60: the driver start, `mcGetInfo` and its -1 retry, the IOP open flags, delete-then-create, the bounce buffer, the folder check; both slots, the -2 latch, Error for a card that never settles, `mcSync(1)` polling with deadlines and a lock, as an fs device |
+| quake2-ps2: `src/ps2/save/mc_icon.cpp` | `engine/sys/save/icon.{hpp,cpp}` | ported in M2 from commit 1c77d60: icon.sys (Shift-JIS title, lights, colours), the `.icn` layout and the plain square; the MD2 model dropped for an `IconGenerator` the game implements, every value written byte by byte |
+| quake2-ps2: `src/ps2/save/drive.cpp` | `engine/sys/save/storage.cpp` (file device) | ported in M2 from commit 1c77d60: slots as files under a save folder, through fs |
+| quake2-ps2: `src/ps2/save/miniz_cfg/miniz_export.h`, `working_set.cpp` (deflate flags, tinfl loop) | `engine/compression/` | ported in M2 from commit 1c77d60: the miniz configuration and raw deflate at level 3; a shared wrapper for saves and packages |
 | quake2-ps2: `src/ps2/audio/spu_adpcm.h`, `src/tools/host/musenc.cpp` | `engine/assets/decode/adpcm.*`, `tools/crates/ember-audio` | decoder + encoder |
 | quake2-ps2 and doom3-bfg-ps2: `.claude/rules/*.md`; PS2Docs: `LESSONS_LEARNED.md` | `.claude/rules/` | rewritten for Ember, with citations |
 | oxide-vcl: `samples/hello_triangle/{main.cpp, hello_triangle.vusl}` | `engine/ps2/renderer/backend.cpp`, `engine/ps2/renderer/vu1progs/canvas_triangles.vusl` | ported in M0 (sample), moved into the engine by the game framework; MIT OR Apache-2.0, as the source |
@@ -81,7 +85,7 @@ license is listed in `external/README.md`.
 | Dear ImGui | MIT | debug UI |
 | glfw | zlib | PC windowing and input |
 | miniaudio | MIT-0 / public domain | PC audio |
-| miniz | MIT | package and save compression |
+| miniz | MIT | package and save compression, behind `engine/compression/` (the `ember_miniz` target) |
 | volk, Vulkan-Headers | MIT / Apache-2.0 | PC Vulkan loader |
 | VulkanMemoryAllocator | MIT | PC GPU memory |
 | pl_mpeg | MIT | PC video |

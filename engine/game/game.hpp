@@ -38,6 +38,11 @@ struct Config
     // Opt-in: about 23 ms a line on a console over USB. Null name: "ember.log".
     bool log_file = false;
     const char* log_file_name = nullptr;
+
+    // Memory cards (engine/sys/fs/memory_card.hpp): starts the card drivers in the boot sequence
+    // and mounts mc0/ and mc1/. Opt-in: a game that never saves loads no card drivers.
+    bool memory_cards = false;
+
     // TODO(M3): carry the frame buffer and depth buffer formats (gs::FrameFormat / DepthFormat)
     // and the display mode here, passed on to renderer::Config.
 };

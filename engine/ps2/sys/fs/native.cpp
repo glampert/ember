@@ -19,12 +19,15 @@
 //     -19 (ENODEV) whether or not a file was removed (PCSX2 HostFs), so success is "it existed
 //     and is gone". Both measured in PCSX2 through fileXio.
 //   - The disc (cdrom0:) is not fileXio's: its files go to the DiscReader (cdvd.hpp), read-only.
+//   - Memory cards (mc0:, mc1:) are not fileXio's either: libmc (memory_card.hpp), which tells a
+//     missing card from a missing file.
 // ================================================================================================
 
 #include "ember/engine/sys/fs/native.hpp"
 
 #include "ember/engine/ps2/sys/fs/cdvd.hpp"
 #include "ember/engine/ps2/sys/fs/host.hpp"
+#include "ember/engine/ps2/sys/fs/memory_card.hpp"
 #include "ember/engine/ps2/sys/iop/module_manager.hpp"
 
 #define NEWLIB_PORT_AWARE
@@ -118,6 +121,21 @@ bool native_open(const ResolvedPath& path, OpenMode mode, NativeFile& out)
         return true;
     }
 
+    if (path.device == Device::MemoryCard)
+    {
+        MemoryCardPort port = MemoryCardPort::Port0;
+        const char* mc_path = card_path(path.path.c_str(), port);
+        const s32 fd = mc_path != nullptr ? card_open(port, mc_path, mode) : -1;
+        if (fd < 0)
+        {
+            return false;
+        }
+
+        out.fd = fd;
+        out.device = Device::MemoryCard;
+        return true;
+    }
+
     int flags = kOpenRead;
     if (mode == OpenMode::Truncate)
     {
@@ -154,6 +172,13 @@ bool native_close(NativeFile& file)
         return true;
     }
 
+    if (file.device == Device::MemoryCard)
+    {
+        const bool closed = card_close(file.fd);
+        file.fd = -1;
+        return closed;
+    }
+
     const int result = fileXioClose(file.fd);
     file.fd = -1;
     return result >= 0;
@@ -165,6 +190,10 @@ s64 native_read(NativeFile& file, void* dst, u32 bytes)
     {
         return disc_reader().read(file.fd, dst, bytes);
     }
+    if (file.device == Device::MemoryCard)
+    {
+        return card_read(file.fd, dst, bytes);
+    }
 
     return fileXioRead(file.fd, dst, static_cast<int>(bytes));
 }
@@ -174,6 +203,10 @@ s64 native_write(NativeFile& file, const void* src, u32 bytes)
     if (file.device == Device::Disc)
     {
         return -1; // never opened for writing
+    }
+    if (file.device == Device::MemoryCard)
+    {
+        return card_write(file.fd, src, bytes);
     }
 
     return fileXioWrite(file.fd, src, static_cast<int>(bytes));
@@ -185,6 +218,10 @@ bool native_seek(NativeFile& file, u64 offset)
     {
         return disc_reader().seek(file.fd, offset);
     }
+    if (file.device == Device::MemoryCard)
+    {
+        return card_seek(file.fd, static_cast<s64>(offset), false) == static_cast<s64>(offset);
+    }
 
     return seek_to(file.fd, file.device, static_cast<s64>(offset), kSeekSet) == static_cast<s64>(offset);
 }
@@ -195,6 +232,12 @@ bool native_size(NativeFile& file, u64& out)
     {
         out = disc_reader().size(file.fd);
         return disc_reader().seek(file.fd, out);
+    }
+    if (file.device == Device::MemoryCard)
+    {
+        const s64 end = card_seek(file.fd, 0, true);
+        out = end >= 0 ? static_cast<u64>(end) : 0;
+        return end >= 0;
     }
 
     const s64 end = seek_to(file.fd, file.device, 0, kSeekEnd);
@@ -226,9 +269,23 @@ bool native_flush(NativeFile& file, const ResolvedPath& path)
         return file.fd >= 0 && seek_to(file.fd, file.device, 0, kSeekEnd) >= 0;
     }
 
+    case Device::MemoryCard:
+    {
+        // MCMAN commits a file through its cache on close: reopen where it ended.
+        MemoryCardPort port = MemoryCardPort::Port0;
+        const char* mc_path = card_path(path.path.c_str(), port);
+        if (!card_close(file.fd) || mc_path == nullptr)
+        {
+            file.fd = -1;
+            return false;
+        }
+
+        file.fd = card_open(port, mc_path, OpenMode::Append);
+        return file.fd >= 0;
+    }
+
     case Device::Host:
     case Device::Disc:
-    case Device::MemoryCard:
     case Device::Count: break;
     }
 
@@ -241,6 +298,12 @@ bool native_file_exists(const char* device_path)
     {
         DiscEntry entry;
         return disc_reader().find(relative, entry) && !entry.is_directory;
+    }
+
+    MemoryCardPort port = MemoryCardPort::Port0;
+    if (const char* mc_path = card_path(device_path, port))
+    {
+        return card_file_exists(port, mc_path);
     }
 
     const int fd = fileXioOpen(device_path, kOpenRead, 0);
@@ -261,6 +324,12 @@ bool native_directory_exists(const char* device_path)
         return disc_reader().find(relative, entry) && entry.is_directory;
     }
 
+    MemoryCardPort port = MemoryCardPort::Port0;
+    if (const char* mc_path = card_path(device_path, port))
+    {
+        return card_directory_exists(port, mc_path);
+    }
+
     const int fd = fileXioDopen(device_path);
     if (fd < 0)
     {
@@ -278,6 +347,12 @@ bool native_make_directory(const char* device_path)
         return native_directory_exists(device_path); // read-only: only what is there
     }
 
+    MemoryCardPort port = MemoryCardPort::Port0;
+    if (const char* mc_path = card_path(device_path, port))
+    {
+        return card_make_directory(port, mc_path);
+    }
+
     return fileXioMkdir(device_path, 0777) >= 0 || native_directory_exists(device_path);
 }
 
@@ -286,6 +361,12 @@ bool native_remove(const char* device_path)
     if (disc_relative_path(device_path) != nullptr)
     {
         return false;
+    }
+
+    MemoryCardPort port = MemoryCardPort::Port0;
+    if (const char* mc_path = card_path(device_path, port))
+    {
+        return card_file_exists(port, mc_path) && card_remove(port, mc_path);
     }
 
     if (is_host_path(device_path))
@@ -306,6 +387,12 @@ bool native_remove_directory(const char* device_path)
     if (disc_relative_path(device_path) != nullptr)
     {
         return false;
+    }
+
+    MemoryCardPort port = MemoryCardPort::Port0;
+    if (const char* mc_path = card_path(device_path, port))
+    {
+        return card_directory_exists(port, mc_path) && card_remove(port, mc_path);
     }
 
     return fileXioRmdir(device_path) >= 0;

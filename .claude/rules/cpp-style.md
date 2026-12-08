@@ -104,8 +104,9 @@ paths:
   threading headers, behind `ember::sys`, plus `engine/sys/thread.hpp`, whose PC classes hold the
   standard objects as members. `ember-lint` enforces the list.
 - Files go through `ember::sys::fs` (`ReadFile`, `WriteFile`, `AsyncReader`; system.md §3): no
-  `fopen`, `opendir`, `mkdir`, `std::remove`, `fio*`, `fileXio*` or libcdvd `sceCd*` calls
-  elsewhere (ember-lint `fs-api`). Engine paths are mount-relative (`data/...`, `user/...`).
+  `fopen`, `opendir`, `mkdir`, `std::remove`, `fio*`, `fileXio*`, libcdvd `sceCd*` or libmc
+  `mc*` calls elsewhere (ember-lint `fs-api`). Saves go through `sys::save::SaveStorage`. Engine
+  paths are mount-relative (`data/...`, `user/...`).
 - Use Ember's containers (`Array`, `FixedArray`, `HashMap`, `Pool`, ...); capacity is fixed at
   `init()`, nothing grows implicitly. A full container is a Debug assert (D-38): size capacity from
   the real need, and use the `try_` variants where running out is expected.

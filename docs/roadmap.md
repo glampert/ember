@@ -123,9 +123,12 @@ D-31). The renderer slice it needs is pulled forward from M3.
   - `AsyncReader` with priorities, gathered reads and cancellation; `samples/fs-soak`.
 - [x] `fs` disc device (D-48): a shared ISO9660 `DiscReader` over `sceCdRead` (quake2-ps2
       `cdvd_device`), no `user/` on a disc; `scripts/make_iso.py`; ember-run boots an `.iso`.
-- [ ] `fs` memory card device (with save storage).
-- [ ] `sys::save::SaveStorage`: slot archive, miniz, CRC, A/B writes, memory card icons; file
-      device on PC.
+- [x] `fs` memory card device (D-49): both MEMORY CARD slots through libmc, probed and listed
+      with a state and a generation, blank cards formatted; virtual cards for PC tests;
+      `scripts/make_memcard.py` scratch cards for PCSX2.
+- [x] `sys::save::SaveStorage` (D-49): asynchronous on a save thread made by its first request;
+      slot archive, `engine/compression/` (miniz), CRC, A/B writes, icons from an
+      `IconGenerator`; file device on PC and PS2 drives; `samples/save-test`.
 - [ ] Input:
   - pad with port 0/1 detection, rumble and dead zone;
   - opt-in `Keyboard`; glfw on PC;
@@ -138,6 +141,9 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - Async read soak test: 1 GiB of random reads with checksums, on USB and HDD.
 - Input record → replay produces identical per-frame state hashes.
 - Saves round-trip on memory card and file, including a simulated write failure (A/B recovery).
+  Met in PCSX2 on scratch cards in either slot and both, and on the file device, with the
+  write fault in every part of a copy (unit tests on PC and PCSX2, `samples/save-test`); a real
+  card pulled by hand on a console is still to do.
 - With the keyboard disabled, its symbols are absent from the ELF.
 
 ## M3: Low-level graphics

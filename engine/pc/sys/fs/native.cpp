@@ -8,13 +8,15 @@
 // Every device is a directory on PC. The data root is the executable's folder, else (with a
 // probe) the working folder; user/ is <per-user data>/Ember/<Config::user_folder>/, made on its
 // first write: ~/Library/Application Support on macOS, %APPDATA% on Windows, $XDG_DATA_HOME
-// (default ~/.local/share) on Linux.
+// (default ~/.local/share) on Linux. Memory card paths (mc0:, mc1:) go to the virtual cards a test
+// installed (memory_card.hpp here), and nowhere for games.
 // ================================================================================================
 
 #include "ember/engine/sys/fs/native.hpp"
 
 #include "ember/engine/assert.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/pc/sys/fs/memory_card.hpp"
 
 #include <cerrno>
 #include <cstdio>
@@ -244,6 +246,11 @@ EMBER_COLD_FN bool native_find_roots(const Config& config, Roots& out)
 
 bool native_open(const ResolvedPath& path, OpenMode mode, NativeFile& out)
 {
+    if (path.device == Device::MemoryCard)
+    {
+        return virtual_card_open(path, mode, out);
+    }
+
     const char* flags = mode == OpenMode::Read ? "rb" : (mode == OpenMode::Truncate ? "wb" : "ab");
     std::FILE* file = std::fopen(path.path.c_str(), flags);
     if (file == nullptr)
@@ -258,6 +265,11 @@ bool native_open(const ResolvedPath& path, OpenMode mode, NativeFile& out)
 
 bool native_close(NativeFile& file)
 {
+    if (file.device == Device::MemoryCard)
+    {
+        return virtual_card_close(file);
+    }
+
     const bool closed = std::fclose(as_file(file)) == 0;
     file.file = nullptr;
     return closed;
@@ -276,6 +288,11 @@ s64 native_read(NativeFile& file, void* dst, u32 bytes)
 
 s64 native_write(NativeFile& file, const void* src, u32 bytes)
 {
+    if (file.device == Device::MemoryCard)
+    {
+        return virtual_card_write(file, src, bytes);
+    }
+
     const usize wrote = std::fwrite(src, 1, bytes, as_file(file));
     return wrote == bytes ? static_cast<s64>(wrote) : -1;
 }
@@ -309,6 +326,17 @@ bool native_flush(NativeFile& file, const ResolvedPath&)
 
 bool native_file_exists(const char* device_path)
 {
+    PathString card_host;
+    const MemoryCardPath card = virtual_card_path(device_path, card_host);
+    if (card == MemoryCardPath::Unavailable)
+    {
+        return false;
+    }
+    if (card == MemoryCardPath::Mapped)
+    {
+        device_path = card_host.c_str();
+    }
+
     std::FILE* file = std::fopen(device_path, "rb");
     if (file == nullptr)
     {
@@ -321,6 +349,17 @@ bool native_file_exists(const char* device_path)
 
 bool native_directory_exists(const char* device_path)
 {
+    PathString card_host;
+    const MemoryCardPath card = virtual_card_path(device_path, card_host);
+    if (card == MemoryCardPath::Unavailable)
+    {
+        return false;
+    }
+    if (card == MemoryCardPath::Mapped)
+    {
+        device_path = card_host.c_str();
+    }
+
 #if EMBER_PLATFORM_WINDOWS
     struct _stat64 info{};
     return _stat64(device_path, &info) == 0 && (info.st_mode & _S_IFDIR) != 0;
@@ -332,6 +371,12 @@ bool native_directory_exists(const char* device_path)
 
 bool native_make_directory(const char* device_path)
 {
+    PathString card_host;
+    if (virtual_card_path(device_path, card_host) != MemoryCardPath::NotCard)
+    {
+        return virtual_card_make_directory(device_path);
+    }
+
 #if EMBER_PLATFORM_WINDOWS
     const bool made = _mkdir(device_path) == 0;
 #else  // EMBER_PLATFORM_WINDOWS
@@ -342,11 +387,23 @@ bool native_make_directory(const char* device_path)
 
 bool native_remove(const char* device_path)
 {
+    PathString card_host;
+    if (virtual_card_path(device_path, card_host) != MemoryCardPath::NotCard)
+    {
+        return virtual_card_remove(device_path, false);
+    }
+
     return std::remove(device_path) == 0;
 }
 
 bool native_remove_directory(const char* device_path)
 {
+    PathString card_host;
+    if (virtual_card_path(device_path, card_host) != MemoryCardPath::NotCard)
+    {
+        return virtual_card_remove(device_path, true);
+    }
+
 #if EMBER_PLATFORM_WINDOWS
     return _rmdir(device_path) == 0;
 #else  // EMBER_PLATFORM_WINDOWS

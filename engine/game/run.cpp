@@ -15,6 +15,7 @@
 #include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/fs.hpp"
+#include "ember/engine/sys/fs/memory_card.hpp"
 #include "ember/engine/sys/window.hpp"
 
 namespace ember::game
@@ -61,6 +62,10 @@ int run(Game& game, int argc, char** argv)
         fs_config.data_probe = probe_override != nullptr ? probe_override : config.data_probe;
         fs_config.user_folder = config.user_folder != nullptr ? config.user_folder : config.title;
         sys::fs::init(fs_config);
+        if (config.memory_cards)
+        {
+            sys::fs::start_memory_cards();
+        }
 
         sys::WindowConfig window_config;
         window_config.title = config.title;
@@ -136,7 +141,9 @@ int run(Game& game, int argc, char** argv)
 
     s_renderer.shutdown();
     s_window.shutdown();
-    sys::fs::shutdown(); // the log file keeps its own path until end_log_file()
+
+    sys::fs::settle_memory_cards(); // before "Goodbye": PCSX2 holds a card written in the last 5s busy
+    sys::fs::shutdown();            // the log file keeps its own path until end_log_file()
 
     // Full shutdown returns every ledger to where main started (memory.md).
     mem::Tag changed = mem::kInvalidTag;

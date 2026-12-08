@@ -67,6 +67,9 @@ bool native_make_directory(const char* device_path); // true when it exists afte
 bool native_remove(const char* device_path);
 bool native_remove_directory(const char* device_path);
 
+// Shared, not native (file.cpp): the test write fault (fs.hpp) blocks writes to this device now.
+bool write_fault_blocks(Device device);
+
 // Shared, not native (log_file.cpp): fs::init settles the log file once it knows where user/ is.
 // attach_log_file() writes the buffered lines to user/'s file and goes live;
 // log_file_unavailable() turns it off with one warning, leaving stdout as the only log.

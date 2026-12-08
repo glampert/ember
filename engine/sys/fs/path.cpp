@@ -223,7 +223,27 @@ bool exists(const char* path)
 bool remove(const char* path)
 {
     ResolvedPath resolved;
-    return resolve(path, resolved) && detail::native_remove(resolved.path.c_str());
+    return resolve(path, resolved) && remove(resolved);
+}
+
+bool exists(const ResolvedPath& path)
+{
+    return detail::native_file_exists(path.path.c_str());
+}
+
+bool remove(const ResolvedPath& path)
+{
+    return !detail::write_fault_blocks(path.device) && detail::native_remove(path.path.c_str());
+}
+
+bool directory_exists(const ResolvedPath& path)
+{
+    return detail::native_directory_exists(path.path.c_str());
+}
+
+bool make_directory(const ResolvedPath& path)
+{
+    return !detail::write_fault_blocks(path.device) && detail::native_make_directory(path.path.c_str());
 }
 
 bool remove_directory(const char* path)

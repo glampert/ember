@@ -93,7 +93,8 @@ proofs are in performance.md.
   3. changing only the keys the test needs, and showing the diff;
   4. restoring the backup (and checking it with `cmp`) once the last run's PCSX2 has exited, even
      when a run failed, and saying so.
-  Renderer, EE cache, `ExtraMemory` and memory-card settings stay the user's call: ask.
+  Renderer, EE cache and `ExtraMemory` settings stay the user's call: ask. Memory card tests use
+  scratch cards only (below).
 - **Stop a run with SIGINT** (the runner's own process only) at completion, timeout or the first FATAL
   line. **Never kill, signal or reuse another PCSX2 session**: the user may be at the machine with
   their own run up. Do not relaunch after the user closes a run without a reason. If a PCSX2 you did not
@@ -105,8 +106,18 @@ proofs are in performance.md.
   keep strict exit checks and triage before retrying; completion markers cannot turn a crashed process
   into a pass.
 - Every launch overwrites the default emulog; use `-logfile` and copy artefacts per run. A quitting game
-  can rewrite the user's memory card image: tests must not write saves to the PCSX2 card (use `host:`
-  save roots), and never touch the user's card or cards shared with other projects.
+  can rewrite the user's memory card image: never write to the user's cards or cards shared with other
+  projects. **Card tests run on scratch cards**:
+  - `scripts/make_memcard.py -o build/pcsx2-memcards/ember-card-N.ps2 -f` makes a blank 8 MB card;
+  - under the ini procedure above, set `[Folders] MemoryCards` to the absolute
+    `build/pcsx2-memcards` (PCSX2 accepts it), `[MemoryCards] SlotN_Filename = ember-card-N.ps2`,
+    and `SlotN_Enable` per run (both off is "no cards");
+  - `samples/save-test --format` formats only blank cards and marks them
+    (`EMBER-SAVETEST/scratch.txt`); it and the unit tests' `--card-tests` write only to marked cards;
+  - the matrix: no cards, slot 1, slot 2, both (each formatted from blank), `--verify-only` on the
+    same cards in a new session, a disc boot (`--expect-file no`), `ember-unit-tests --card-tests`.
+  Every ember-run run has its own `host:` folder, so only cards keep saves between runs. Plain unit
+  test runs probe cards read-only and never write them.
 - Start hand-run emulators at normal priority: zsh runs `&` jobs at nice 5 and with other work on the
   cores PCSX2 crawls (104 s to start an ELF vs 2 s). Run ELFs from a short path; one run died in the
   kernel before `main` from a very long scratch path.

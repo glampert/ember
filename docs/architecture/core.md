@@ -121,7 +121,7 @@ EE RAM ────────────────────────�
 
 ```cpp
 namespace ember::mem {
-enum class Tag : u8 { Untagged, Core, Containers, Fs, Assets, Streaming, Renderer, DisplayList,
+enum class Tag : u8 { Untagged, Core, Containers, Fs, Save, Assets, Streaming, Renderer, DisplayList,
                       Textures, Models, Animation, Audio, Video, World, Physics, Net, Debug, ImGui,
                       Tests, Game, Count };
 constexpr Tag kInvalidTag = Tag::Count;   // no tag (an out-parameter with nothing to name)
@@ -342,6 +342,16 @@ Standard library policy:
   that may use the threading headers, behind `ember::sys`.
 - `ember-lint` enforces this list.
 
+Compression (`engine/compression/compression.hpp`, `ember::compression`) is the one place that
+includes miniz (the `ember_miniz` target, configured by `miniz_config/miniz_export.h`: raw
+deflate/inflate and CRC-32 only, no malloc, `TDEFL_LESS_MEMORY`):
+- `crc32(crc, bytes)` is zlib's CRC-32;
+- `Deflater` (state about 164 KB on the EE, from the caller's tag at `init`) compresses a whole
+  buffer, failing when the output does not fit, so a caller can keep only smaller results;
+- `Inflater` (about 11 KB) inflates into a buffer of the exact expected size, fed in pieces of any
+  size or all at once, and rejects short, long or corrupt streams.
+Save storage uses it now (system.md §4), packages later.
+
 ## 5. Math
 
 The math module is in `engine/math/`; `engine/math/math.hpp` includes all of it. Types and the
@@ -360,6 +370,8 @@ struct Sphere { Vec3 center; f32 radius; };
 struct Plane { Vec3 normal; f32 d; };             // dot(normal, p) + d >= 0 is in front
 struct alignas(16) Frustum { Vec4 nx[2], ny[2], nz[2], d[2]; };   // six planes, transposed (below)
 struct Color { u8 r, g, b, a; };                  // alpha in the native scale: kColorAlphaOpaque is 0x80 (GS) / 0xFF (PC) (D-27)
+struct Rgb555 { u16 bits; };                      // 5:5:5 + alpha bit 15: the GS's PSMCT16 texel, the save icon's
+                                                  // from_rgb/from_color truncate to 5 bits; r()/g()/b() widen back
 
 namespace math {                                   // scalar.hpp
 constexpr f32 kPi, kTwoPi, kHalfPi;                // bit patterns, rounded to nearest on both platforms
