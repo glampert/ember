@@ -118,6 +118,11 @@ proofs are in performance.md.
     same cards in a new session, a disc boot (`--expect-file no`), `ember-unit-tests --card-tests`.
   Every ember-run run has its own `host:` folder, so only cards keep saves between runs. Plain unit
   test runs probe cards read-only and never write them.
+- **Pads and keyboard** (`samples/input-test`): the user's PCSX2 binds pad 1 to a host gamepad and
+  has `[USB1] Type = hidkbd` (the host keyboard passed through; PCSX2's own hotkeys such as Esc,
+  Space, Tab and the F-keys reach PCSX2 first). A second pad is `[Pad2] Type = DualShock2` under the
+  ini procedure above. The agent can check detection (both ports ready, motors, the keyboard driver
+  up) but not presses: the user presses buttons and keys and watches the log and colours.
 - Start hand-run emulators at normal priority: zsh runs `&` jobs at nice 5 and with other work on the
   cores PCSX2 crawls (104 s to start an ELF vs 2 s). Run ELFs from a short path; one run died in the
   kernel before `main` from a very long scratch path.

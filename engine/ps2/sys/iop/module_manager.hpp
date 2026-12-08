@@ -45,6 +45,7 @@ enum class ModuleId : u8
 
     // Embedded when a game asks for it (IRX_MODULES).
     Libsd,
+    Ps2kbd, // the USB keyboard (sys::input::Keyboard); needs Usbd
 
     Count,
 };

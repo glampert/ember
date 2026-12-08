@@ -157,6 +157,14 @@ EE-side DMA and cache rules are in ps2-platform.md.
 - PCSX2 holds a card busy for 300 vsyncs after its last write or erase (`MemcardBusy`) and asks
   before shutting down, warning of corruption. Runs that wrote a card wait it out before exiting
   (`fs::settle_memory_cards()`, in `game::run`).
+- Pads (`sys::input::Pads`, measured in PCSX2 2.6, HostFs boot): `require(Padman)` started the ROM's
+  SIO2MAN (3 ms) and PADMAN (12 ms); `padInit` then binds at once. Both ports reach ready as
+  DualShocks with motors a few frames after open ("DS2 Config Finished … AL: On - AB: Locked - VS:
+  Normal - VL: Normal" in the emulog). PADMAN 1.x cannot `padInit` again after `padEnd`: the
+  driver stays bound for the run.
+- The keyboard is `ModuleId::Ps2kbd` (embedded on request, `IRX_MODULES ps2kbd`; IRX name "PS2 USB
+  keyboard driver"; needs usbd). On a HostFs boot usbd (26 KB) and ps2kbd (15 KB) started in 12 ms.
+  libkbd opens `usbkbd:dev` through libcglue, which fileXio serves once fs has started it.
 - A BIOS-browsable save needs a directory with `icon.sys` and an `.icn` model, or the browser says
   "Corrupted Data". The browser ignores the icon texture's alpha bit (transparent texels draw black).
   The `.icn` convention negates Y/Z and rotates about (0, 2.5, 0); verify in the real browser.

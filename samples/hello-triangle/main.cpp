@@ -69,4 +69,4 @@ private:
     u32 m_frame = 0;
 };
 
-EMBER_IMPL_GAME_MAIN(HelloTriangle);
+EMBER_IMPL_GAME_MAIN(HelloTriangle)

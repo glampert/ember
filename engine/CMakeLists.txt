@@ -28,6 +28,7 @@ add_library(ember_engine STATIC
     sys/fs/file.cpp
     sys/fs/log_file.cpp
     sys/fs/memory_card_tracker.cpp
+    sys/input/input.cpp
     sys/fs/path.cpp
     sys/save/icon.cpp
     sys/save/slot_archive.cpp
@@ -54,19 +55,23 @@ if(EMBER_PLATFORM_PS2)
         ps2/sys/fs/data_root.cpp
         ps2/sys/fs/memory_card.cpp
         ps2/sys/fs/native.cpp
+        ps2/sys/input/keyboard.cpp
+        ps2/sys/input/pads.cpp
         ps2/sys/interrupt.cpp
         ps2/sys/iop/module_manager.cpp
         ps2/sys/thread.cpp
         ps2/sys/window.cpp
         ps2/time/time.cpp)
     ember_add_vu_programs(ember_engine SOURCES ps2/renderer/vu1progs/canvas_triangles.vusl)
-    target_link_libraries(ember_engine PUBLIC draw graph packet2 dma fileXio cdvd mc patches)
+    target_link_libraries(ember_engine PUBLIC draw graph packet2 dma fileXio cdvd mc pad kbd patches)
 else()
     target_sources(ember_engine PRIVATE
         pc/mem/heap.cpp
         pc/sys/boot.cpp
         pc/sys/fs/memory_card.cpp
         pc/sys/fs/native.cpp
+        pc/sys/input/keyboard.cpp
+        pc/sys/input/pads.cpp
         pc/sys/thread.cpp
         pc/sys/window.cpp
         pc/time/time.cpp)

@@ -84,7 +84,8 @@ Both are one declaration with a definition per platform (D-31).
 ## 3. What comes later
 
 - Display mode, frame-buffer and depth formats in `game::Config` (M3; `TODO(M3)` in the code).
-- Input (`sys::input`, M2) reaches the game through `update()`; until then the PC window's Esc
-  key is the only input.
+- Input (`sys::input`, system.md §5) is the game's own: it creates `Pads` and a `Keyboard` in
+  `init()` if it wants them and calls their `update()` at the start of its `update()`. `run` never
+  touches them, so a game without input loads and links none. The PC window's Esc still quits.
 - The IOP boot (`sys::iop::ModuleManager`, M2) runs before `Game::init`.
 - `world::World` and its systems (M6) are driven from `update()`.

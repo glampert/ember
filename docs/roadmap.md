@@ -129,10 +129,9 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] `sys::save::SaveStorage` (D-49): asynchronous on a save thread made by its first request;
       slot archive, `engine/compression/` (miniz), CRC, A/B writes, icons from an
       `IconGenerator`; file device on PC and PS2 drives; `samples/save-test`.
-- [ ] Input:
-  - pad with port 0/1 detection, rumble and dead zone;
-  - opt-in `Keyboard`; glfw on PC;
-  - `InputRecorder`/`InputPlayer`.
+- [x] Input (D-50): `Pads` in both ports with rumble, dead zone and `invert_y`; opt-in
+      `Keyboard` (`IRX_MODULES ps2kbd`); glfw gamepads and keys on PC; `samples/input-test`.
+- [ ] `InputRecorder`/`InputPlayer`.
 - [ ] Crash handler, fatal screen, stack trace, symbolization in `ember-run`.
 - [ ] `ember-mcp` v0.
 

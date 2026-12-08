@@ -10,6 +10,7 @@
 #include "ember/engine/sys/window.hpp"
 
 #include "ember/engine/log.hpp"
+#include "ember/engine/pc/sys/window_keys.hpp"
 
 #if EMBER_PC_RENDERER_VK
     #include "ember/engine/pc/gfx/vk/vulkan_loader.hpp"
@@ -28,8 +29,16 @@ void on_glfw_error(int code, const char* description)
     log::error(log::Channel::Sys, "glfw error %d: %s", code, description);
 }
 
+static detail::KeyListener s_key_listener = nullptr;
+static void* s_key_listener_user = nullptr;
+
 void on_glfw_key(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods*/)
 {
+    if (s_key_listener != nullptr && action != GLFW_REPEAT)
+    {
+        s_key_listener(s_key_listener_user, key, action == GLFW_PRESS);
+    }
+
     if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
     {
         glfwSetWindowShouldClose(window, GLFW_TRUE);
@@ -37,6 +46,12 @@ void on_glfw_key(GLFWwindow* window, int key, int /*scancode*/, int action, int 
 }
 
 } // namespace
+
+void detail::set_key_listener(KeyListener listener, void* user)
+{
+    s_key_listener = listener;
+    s_key_listener_user = user;
+}
 
 Window::~Window()
 {

@@ -169,6 +169,11 @@ const FS_QUALIFIED_FUNCTIONS: &[&str] = &["remove", "rename", "unlink", "open"];
 const FS_SETUP_FUNCTIONS: &[&str] = &["fileXioInit", "fileXioExit", "fileXioSetRWBufferSize"];
 const FS_ALLOWED: &[&str] = &["engine/sys/fs/", "engine/ps2/sys/fs/", "engine/pc/sys/fs/"];
 
+/// Pad and keyboard driver calls: only ember::sys::input (system.md §5, D-50). libpad's `pad*`
+/// and libkbd's `PS2Kbd*` calls, a lower-case prefix followed by an upper-case letter.
+const INPUT_PREFIXES: &[&str] = &["pad", "PS2Kbd"];
+const INPUT_ALLOWED: &[&str] = &["engine/ps2/sys/input/"];
+
 /// The heap's own implementation: the only place that may allocate raw (D-34).
 const RAW_ALLOCATION_ALLOWED: &[&str] = &["engine/mem/", "engine/ps2/mem/", "engine/pc/mem/"];
 
@@ -220,6 +225,12 @@ pub fn check(context: &FileContext<'_>, source: &str) -> Vec<Finding> {
         }
         if !FS_ALLOWED.iter().any(|dir| context.path.starts_with(dir)) {
             check_fs_calls(line, &mut report);
+        }
+        if !INPUT_ALLOWED
+            .iter()
+            .any(|dir| context.path.starts_with(dir))
+        {
+            check_input_calls(line, &mut report);
         }
         initializer_lists.check(line, &mut report);
         // `#include <new>` names a header, not an allocation; a `#define` is still checked.
@@ -389,6 +400,42 @@ fn check_iop_calls(line: &str, report: &mut impl FnMut(usize, &'static str, Stri
             ),
         );
     });
+}
+
+/// `pad*`/`PS2Kbd*` driver calls outside the input module.
+fn check_input_calls(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            i += 1;
+        }
+        let word = &line[start..i];
+        let before = line[..start].trim_end();
+        let is_driver_call = INPUT_PREFIXES.iter().any(|prefix| {
+            word.strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+        });
+        if is_driver_call
+            && line[i..].trim_start().starts_with('(')
+            && !before.ends_with('.')
+            && !before.ends_with("->")
+            && !before.ends_with("::")
+        {
+            report(
+                start,
+                "input-api",
+                format!(
+                    "`{word}()`: pads and keyboards go through ember::sys::input (Pads, Keyboard)"
+                ),
+            );
+        }
+    }
 }
 
 fn check_fs_calls(line: &str, report: &mut impl FnMut(usize, &'static str, String)) {
@@ -948,6 +995,29 @@ mod tests {
         assert!(flagged("fileXioInit();\n").is_empty());
         assert!(flagged("// SifIopReset() drops host:\n").is_empty());
         assert!(lint("engine/ps2/sys/iop/module_manager.cpp", "SifIopSync();\n").is_empty());
+    }
+
+    #[test]
+    fn input_calls() {
+        let flagged = |source: &str| lint("engine/game/run.cpp", source);
+        assert_eq!(flagged("padInit(0);\n"), ["input-api"]);
+        assert_eq!(
+            flagged("if (padRead(port, 0, &data) == 0) {}\n"),
+            ["input-api"]
+        );
+        assert_eq!(flagged("PS2KbdReadRaw(&raw);\n"), ["input-api"]);
+        assert_eq!(lint("samples/x/main.cpp", "PS2KbdInit();\n"), ["input-api"]);
+
+        assert!(flagged("pads.update(); padding(x); pad(y); keyboard.PS2KbdInit();\n").is_empty());
+        assert!(flagged("u32 padRead = 1; int x = padState;\n").is_empty());
+        assert!(flagged("input::padInfo(x);\n").is_empty());
+        assert!(
+            lint(
+                "engine/ps2/sys/input/pads.cpp",
+                "padInit(0); padPortOpen(0, 0, area); PS2KbdInit();\n"
+            )
+            .is_empty()
+        );
     }
 
     #[test]

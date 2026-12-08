@@ -505,59 +505,90 @@ This is a port of quake2-ps2's `src/ps2/save/` (slot archive, memory card and dr
 
 ## 5. Input (`ember::sys::input`)
 
+`engine/sys/input.hpp` (D-50) includes the pads (`input/pads.hpp`), the keyboard
+(`input/keyboard.hpp`) and the keys (`input/keys.hpp`). Each is an object the game creates
+only if it wants it; nothing in the engine touches them. A game without input loads no IOP
+driver and links no input code (`--gc-sections`: hello-triangle has no `padInit` or
+`PS2KbdInit`).
+
 ```cpp
 namespace ember::sys::input {
-enum class Button : u8 { Up, Down, Left, Right, Cross, Circle, Square, Triangle,
-                         L1, R1, L2, R2, L3, R3, Start, Select, Count };
+enum class PadButton : u8 { Up, Down, Left, Right, Cross, Circle, Square, Triangle,
+                            L1, R1, L2, R2, L3, R3, Start, Select, Count };
+enum class PadPort : u8 { Port0, Port1 };                 // controller ports 1 and 2, no multitap
 struct PadState {
-    u32 buttons;                  // held, bit per Button
-    u32 pressed;                  // went down this frame
-    u32 released;                 // went up this frame
-    f32 left_x, left_y, right_x, right_y;   // dead zone applied, [-1, 1]
-    bool connected;
+    bool connected, analog, rumble;
+    u32 held, pressed, released;                         // a bit per PadButton; edges since the last update
+    f32 left_x, left_y, right_x, right_y;                // [-1, 1], dead zone applied; x right, y down (up when inverted)
 };
-struct KeyEvent { u8 usage; bool down; };   // USB HID usage
-struct InputFrame { u32 frame; PadState pad; FixedArray<KeyEvent, 16> keys; };
+struct PadsConfig { f32 dead_zone = 0.25f; bool invert_y = false; };
 
-class InputSystem {
+class Pads {
 public:
-    bool init();
-    void poll(InputFrame* out);
-    s32  active_pad_port() const;    // -1 when no controller is connected
-    void set_rumble(u8 small_motor, u8 large_motor);
+    bool init(const PadsConfig& = {});  void shutdown();
+    void update();                                       // once a frame, before reading
+    bool is_connected(PadPort) const;  const PadState& state(PadPort) const;
+    void set_invert_y(bool);  bool invert_y() const;
+    void set_rumble(PadPort, bool small_motor, u8 large_motor);   // sent only on a change
 };
 
-class Keyboard {                     // optional, opt-in
+enum class Key : u8 { A = 0x04, ..., Escape = 0x29, ..., RightGui = 0xE7 };   // USB HID usages
+struct KeyEvent { Key key; bool down; };
+const char* key_name(Key);  const char* pad_button_name(PadButton);
+
+class Keyboard {
 public:
-    bool init();                     // loads usbd + ps2kbd on demand
-    void poll(InputFrame* out);
+    bool init();  void shutdown();                       // PS2: in Game::init, IRX_MODULES ps2kbd
+    void update(bool loader_busy = false);               // loader_busy: AsyncReader::busy()
+    std::span<const KeyEvent> events() const;  bool is_held(Key) const;  bool was_pressed(Key) const;
 };
-
-class InputRecorder { public: bool start(const char* path); void record(const InputFrame& frame); void stop(); };
-class InputPlayer   { public: bool load(const char* path); bool next(InputFrame* out); };   // .einp, delta-coded
 }
 ```
 
-**Pad (PS2).** Ported from quake2-ps2's `pad.cpp` and `rumble.cpp`.
-- Both ports are opened (`padPortOpen` with a 64-byte-aligned DMA area), and the libpad state
-  machine runs per port: `padInfoMode` → `padSetMainMode(DUALSHOCK, LOCK)` → `padInfoAct` /
-  `padSetActAlign` for the actuators → `padRead`.
-- The first controller that connects, on port 0 or port 1, becomes the active pad. Unplugging
-  it re-runs detection, and the active pad switches if a controller is connected to the other
-  port.
-- The dead zone is 0.25, because worn pads drift.
+The decoding is shared and unit-tested on both platforms (`engine/sys/input/decode.hpp`): libpad's
+active-low buttons, stick bytes, the dead zone (per axis, rescaled to ramp from 0 at its edge),
+inverted Y, press/release edges, and glfw's gamepad and key tables.
 
-**USB keyboard.** Opt-in.
-- The application creates a `Keyboard` itself. If it never does, the IRX modules are not loaded,
-  nothing is polled, and `--gc-sections` drops the code.
-- Once enabled, it uses `ps2kbd` in raw non-blocking mode and maps HID usages to engine keys.
-- Each poll is a file read on the IOP, which was measured stalling a frame for about 300 ms
-  behind a loader read. So the poll rate drops while the loader is busy, and drops to 4 Hz
-  while the keyboard is idle.
+**Pads (PS2).** Ported from quake2-ps2's `pad.cpp`, for both ports.
+- **Driver:** the ROM's SIO2MAN and PADMAN (the family the ROM's MCMAN/MCSERV belong to), found
+  resident before `padInit`, which binds forever without them. When a launcher's PADMAN was
+  already resident, both ports are closed first: its open ports may still DMA into what is now
+  the game's memory.
+- **Ports:** both ports open with a 256-byte, 64-byte-aligned static DMA area each, and run a
+  state machine each: disconnected → DualShock mode, locked (`padSetMainMode`) → the motors'
+  alignment (`padSetActAlign`, after the mode, which resets it) → ready. A digital pad skips to
+  ready with buttons only. Unplugging releases everything held and starts over.
+- **Reads:** a `padRead` of 0 is a poll with no fresh data, so the last state stands.
+- **Rumble:** `padSetActDirect`, sent only when a value changes (each send is a blocking RPC).
+- **Thread:** main only, since libpad's RPC calls share one buffer with no lock. The driver stays
+  bound for the run, because PADMAN 1.x cannot `padInit` again after `padEnd`.
+- **PCSX2:** both ports reach ready as DualShocks with motors ("DS2 Config Finished … AL: On - AB:
+  Locked - VS: Normal - VL: Normal").
 
-**PC.** glfw gamepad and keyboard map to the same structures.
+**USB keyboard (PS2).** Ported from quake2-ps2's `keyboard.cpp`.
+- **Opt-in twice:** the game embeds the driver (`IRX_MODULES ps2kbd`) and calls
+  `Keyboard::init` in `Game::init`, before `release_boot_data` frees the embedded images.
+- **Driver:** usbd (already running on a USB boot, shared with mass storage; started from the
+  embedded copy otherwise), then `ps2kbd`, then libkbd in raw, non-blocking mode. There is no
+  keyboard on a Disc boot, where a USB loader such as OPL may run its own usbd.
+- **Keys:** raw codes are HID usages (modifiers 0xE0-0xE7), with no repeat. Only changes become
+  events (at most 32 per update), and held keys are a 256-bit set.
+- **Polling:** each poll is a file read on the IOP, which stalled a frame by about 300 ms behind a
+  loader read on a console. So the keyboard polls every update while keys are in use (one held,
+  or one pressed in the last 10 s), otherwise every 250 ms. It never polls while
+  `update(loader_busy)` says the loader is reading; a skipped poll is retried on the next
+  update.
 
-**Recording and playback.**
+**PC.**
+- **Pads:** glfw's gamepads (joysticks with a mapping from glfw's SDL database). The first two
+  connected take the two ports and keep them until they disconnect. Cross/Circle/Square/Triangle
+  are A/B/X/Y, L2/R2 are the triggers past halfway, and Select is Back; y keeps pointing down.
+  glfw has no rumble.
+- **Keyboard:** the window's glfw keys, mapped to HID usages. They arrive through a listener the
+  window's key callback forwards to; it is null until a `Keyboard` sets it. Repeats are not keys,
+  and Esc still closes the window.
+
+**Recording and playback** (the next M2 step; the frame type is defined there).
 - `.einp` files hold a header, then delta-coded `InputFrame`s.
 - Playback injects input at `poll()`, so the game sees exactly what was recorded.
 - Determinism contract: gameplay runs on a fixed tick, the RNG is seeded, and smoketests run

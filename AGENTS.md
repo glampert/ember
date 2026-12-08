@@ -45,6 +45,7 @@ tools/target/debug/ember-run test build/pc-asan/bin/ember-unit-tests [-- Filter]
 tools/target/debug/ember-run test build/ps2-debug/bin/ember-unit-tests.elf -- --filter Suite.  # PCSX2, filtered
 tools/target/debug/ember-run run  build/ember-disc.iso -- --frames 300          # boots a disc image (scripts/make_iso.py)
 tools/target/debug/ember-run run  build/ps2-debug/bin/save-test.elf -- --expect-cards 1 --format  # scratch cards only (testing.md)
+tools/target/debug/ember-run run  build/ps2-debug/bin/input-test.elf            # pads and keyboard: logs presses, colours the screen
 tools/target/debug/ember-lint                                                 # banned APIs in engine/, samples/
 ```
 

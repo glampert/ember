@@ -57,6 +57,7 @@ EMBER_DECLARE_IRX(ps2atad);
 EMBER_DECLARE_IRX(ps2hdd);
 EMBER_DECLARE_IRX(ps2fs);
 EMBER_DECLARE_IRX(libsd);
+EMBER_DECLARE_IRX(ps2kbd);
 
 namespace ember::sys::iop
 {
@@ -127,6 +128,8 @@ constexpr ModuleDesc kModules[] = {
     { "rom0:MCMAN", Source::Rom, nullptr, kNoArgs, "mcman", nullptr, bit(ModuleId::Sio2man) },
     { "rom0:MCSERV", Source::Rom, nullptr, kNoArgs, "mcserv", nullptr, bit(ModuleId::Mcman) },
     { "libsd", Source::Embedded, [] { return EMBER_IRX_IMAGE(libsd); }, kNoArgs, "freesd", nullptr, 0 },
+    { "ps2kbd", Source::Embedded, [] { return EMBER_IRX_IMAGE(ps2kbd); }, kNoArgs, "PS2 USB keyboard driver", nullptr,
+      bit(ModuleId::Usbd) },
 };
 static_assert(array_length(kModules) == static_cast<u32>(ModuleId::Count));
 

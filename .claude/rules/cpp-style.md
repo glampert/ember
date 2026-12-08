@@ -107,6 +107,8 @@ paths:
   `fopen`, `opendir`, `mkdir`, `std::remove`, `fio*`, `fileXio*`, libcdvd `sceCd*` or libmc
   `mc*` calls elsewhere (ember-lint `fs-api`). Saves go through `sys::save::SaveStorage`. Engine
   paths are mount-relative (`data/...`, `user/...`).
+- Pads and keyboards go through `ember::sys::input` (`Pads`, `Keyboard`): no libpad `pad*` or
+  libkbd `PS2Kbd*` calls outside `engine/ps2/sys/input/` (ember-lint `input-api`).
 - Use Ember's containers (`Array`, `FixedArray`, `HashMap`, `Pool`, ...); capacity is fixed at
   `init()`, nothing grows implicitly. A full container is a Debug assert (D-38): size capacity from
   the real need, and use the `try_` variants where running out is expected.
