@@ -50,6 +50,10 @@ public:
     bool is_held(Key key) const { return (m_held[key_usage(key) / 32] & (1u << (key_usage(key) % 32))) != 0; }
     bool was_pressed(Key key) const;
 
+    // Input playback (replay.hpp): this update's events replaced by recorded ones, instead of an
+    // update; the held set follows them.
+    void replace_events(std::span<const KeyEvent> events);
+
 private:
     void push(Key key, bool down); // records the event and the held set
 

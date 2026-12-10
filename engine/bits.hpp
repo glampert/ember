@@ -21,6 +21,14 @@
 namespace ember
 {
 
+// A four-character code in file order: the u32 whose little-endian bytes are a, b, c, d. Every
+// binary format's magic ("EMBS", "EINP"): a file starting with those four bytes reads as this.
+constexpr u32 make_4cc(char a, char b, char c, char d)
+{
+    return static_cast<u32>(static_cast<u8>(a)) | (static_cast<u32>(static_cast<u8>(b)) << 8) |
+           (static_cast<u32>(static_cast<u8>(c)) << 16) | (static_cast<u32>(static_cast<u8>(d)) << 24);
+}
+
 // The bits of `from` reinterpreted as a `To` of the same size, usable in constant expressions.
 // The one place Ember names the compiler builtin (GCC and Clang both have it), so another
 // compiler only needs this changed.

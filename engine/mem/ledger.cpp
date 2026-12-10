@@ -69,6 +69,7 @@ const char* tag_name(Tag tag)
     case Tag::Containers: return "Containers";
     case Tag::Fs: return "Fs";
     case Tag::Save: return "Save";
+    case Tag::Input: return "Input";
     case Tag::Assets: return "Assets";
     case Tag::Streaming: return "Streaming";
     case Tag::Renderer: return "Renderer";

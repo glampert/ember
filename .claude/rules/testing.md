@@ -118,6 +118,12 @@ proofs are in performance.md.
     same cards in a new session, a disc boot (`--expect-file no`), `ember-unit-tests --card-tests`.
   Every ember-run run has its own `host:` folder, so only cards keep saves between runs. Plain unit
   test runs probe cards read-only and never write them.
+- **Input record → replay** (D-53, the M2 gate): `replay-test --synthetic-input 7 --record-input
+  user/replay.einp --frames 600`, then `--play-input user/replay.einp` must log `input replay: PASS
+  (600 of 600 frames, 600 hashes matched)`, and with `--replay-perturb 300` `FAIL at frame 300`
+  (exit code 1). In PCSX2 each run has its own `host:` folder: bring the recording along with
+  `ember-run run x.elf --stage <run1>/replay.einp -- --play-input user/replay.einp`. On PC `user/`
+  is the per-user folder, so it persists. Hashes are per platform.
 - **Pads and keyboard** (`samples/input-test`): the user's PCSX2 binds pad 1 to a host gamepad and
   has `[USB1] Type = hidkbd` (the host keyboard passed through; PCSX2's own hotkeys such as Esc,
   Space, Tab and the F-keys reach PCSX2 first). A second pad is `[Pad2] Type = DualShock2` under the

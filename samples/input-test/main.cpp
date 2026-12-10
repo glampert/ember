@@ -7,14 +7,17 @@
 //        screen in the colour of the input held last (each button of each port and each key has
 //        its own); the sticks brighten it. Holding L2 runs a pad's small motor and R2 its large
 //        one; Triangle toggles inverted Y (the stick log shows the flip); Start + Select quits.
+//        The devices go through the engine's input hook (D-53), so a session can be recorded and
+//        played back: the same lines and colours again.
 //
-//   input-test [--frames N]
+//   input-test [--frames N] [--record-input user/mine.einp | --play-input user/mine.einp]
 // ================================================================================================
 
 #include "ember/engine/float_conv.hpp"
 #include "ember/engine/game/game.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/sys/input.hpp"
+#include "ember/engine/sys/input/replay.hpp"
 
 using namespace ember;
 using sys::input::Key;
@@ -102,11 +105,11 @@ public:
         m_keyboard.shutdown();
     }
 
+    // run updates the devices, records or plays them back, before every update (D-53).
+    game::InputHook& input_hook() override { return m_replay; }
+
     void update(const game::FrameInfo&) override
     {
-        m_pads.update();
-        m_keyboard.update();
-
         for (u32 port = 0; port < sys::input::kPadPorts; ++port)
         {
             update_pad(port);
@@ -240,6 +243,7 @@ private:
 
     sys::input::Pads m_pads;
     sys::input::Keyboard m_keyboard;
+    sys::input::InputReplay m_replay{ &m_pads, &m_keyboard };
     u32 m_active = kNoInput;
     bool m_was_connected[sys::input::kPadPorts] = {};
     s32 m_left_zone[sys::input::kPadPorts][2] = {};

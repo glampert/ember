@@ -107,7 +107,7 @@ Smoketests load whole scenes and exercise modules together.
 EMBER_SMOKETEST(Graybox, WalkTheCourse) {
     SmokeScene scene;
     EMBER_REQUIRE(scene.load("data/levels/graybox.epk"));
-    EMBER_REQUIRE(scene.play_input("data/tests/graybox_course.einp"));   // BlockingAtFence mode
+    EMBER_REQUIRE(scene.play_input("data/tests/graybox_course.einp"));   // InputReplay::play_from; BlockingAtFence mode
     scene.run_until_end([&](u32 frame) {
         if (frame == 600) { EMBER_CHECK(scene.capture_matches("graybox_course_600", kTolerance)); }
     });
@@ -118,7 +118,7 @@ EMBER_SMOKETEST(Graybox, WalkTheCourse) {
 
 Each smoketest:
 - loads a scene;
-- plays an `.einp` input recording;
+- plays an `.einp` input recording (system.md §5, D-53), checking its per-frame state hashes;
 - captures frames at marked points and compares them with reference images, within a
   tolerance;
 - unloads the scene and asserts that memory ledgers are back to baseline;

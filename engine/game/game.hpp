@@ -16,6 +16,7 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/game/input_hook.hpp"
 #include "ember/engine/renderer/renderer.hpp"
 #include "ember/engine/types.hpp"
 
@@ -73,6 +74,16 @@ public:
 
     // Called once after the last frame, before the renderer and window shut down.
     virtual void shutdown() {}
+
+    // Input: a game with Pads or a Keyboard returns its sys::input::InputReplay, which run
+    // then updates before every update() (the game no longer calls their update()) and records or
+    // plays back with --record-input, --play-input and --synthetic-input. The default does
+    // nothing: a game without input links none of it.
+    virtual InputHook& input_hook();
+
+    // Optional: a hash of the game's state after update(), stored in a recording and checked on
+    // playback, which reports the first frame that differs. 0 is no hash.
+    virtual u64 state_hash() const { return 0; }
 
     // Ends the loop after the current frame.
     void request_quit() { m_quit_requested = true; }

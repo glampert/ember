@@ -52,9 +52,9 @@ The git repo and these documents already exist.
       sample in PCSX2 or under lldb on PC.
 
 **Gate**
-- All 5 PS2 presets and the PC presets build in CI.
-  *Locally on macOS: all 11 presets build. The CI workflows haven't run yet (no remote).*
-- A test ELF reports `EMBER_TESTS_DONE passed=N failed=0` in PCSX2, and on PC under `pc-asan`.
+- [ ] All 5 PS2 presets and the PC presets build in CI.
+  *Locally on macOS: all 12 presets build. The CI workflows haven't run yet (no remote).*
+- [x] A test ELF reports `EMBER_TESTS_DONE passed=N failed=0` in PCSX2, and on PC under `pc-asan`.
   *Done: 13/13 in PCSX2 via `ember-run test`, and 13/13 under `pc-asan`.*
 
 ## M0.5: Game framework (tangent before M1)
@@ -72,10 +72,10 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] Unit tests: canvas, batching, colour, game.
 
 **Gate**
-- hello-triangle runs from the same source on PS2 (PCSX2) and PC, showing the same picture.
+- [x] hello-triangle runs from the same source on PS2 (PCSX2) and PC, showing the same picture.
   *PCSX2: 600 frames in 10.0 s (60 Hz). PC (macOS, MoltenVK): 120 frames, 0 validation messages,
   clean under ASan. Picture confirmed by eye on both.*
-- Unit tests pass under `pc-asan` and in PCSX2; every preset builds.
+- [x] Unit tests pass under `pc-asan` and in PCSX2; every preset builds.
   *Done: 23/23 in PCSX2 and under `pc-asan`; all 11 presets build locally.*
 
 ## M1: Core
@@ -102,12 +102,15 @@ D-31). The renderer slice it needs is pulled forward from M3.
       `FrameProfiler` (`engine/profile/`), with the game loop's scopes and exit report.
 
 **Gate**
-- At least 90% line coverage of core on host.
+- [x] At least 90% line coverage of core on host.
   *Done: 92.0% (5184/5633 lines) under `pc-coverage` (D-43), checked in CI.*
-- Every core test passes on PC (`pc-asan`), in PCSX2 and on hardware.
-- Math results match between EE and host within documented tolerances.
-- A heap stress test (random alloc/free, mixed sizes and alignments) returns all ledgers to
-  baseline.
+- [ ] Every core test passes on PC (`pc-asan`), in PCSX2 and on hardware.
+  *PC and PCSX2: every test passes (347 in ps2-debug as of M2). Hardware runs are deferred with
+  the other console gates.*
+- [x] Math results match between EE and host within documented tolerances.
+  *Golden values from target runs (`math/*_tests.cpp`), checked on PC and in PCSX2.*
+- [x] A heap stress test (random alloc/free, mixed sizes and alignments) returns all ledgers to
+  baseline. *PC and PCSX2.*
 
 ## M2: System
 
@@ -131,21 +134,28 @@ D-31). The renderer slice it needs is pulled forward from M3.
       `IconGenerator`; file device on PC and PS2 drives; `samples/save-test`.
 - [x] Input (D-50): `Pads` in both ports with rumble, dead zone and `invert_y`; opt-in
       `Keyboard` (`IRX_MODULES ps2kbd`); glfw gamepads and keys on PC; `samples/input-test`.
-- [ ] `InputRecorder`/`InputPlayer`.
+- [x] `InputRecorder`/`InputPlayer` (D-53): `.einp` recordings driven by `game::run` through the
+      game's input hook, optional per-frame state hashes, synthetic input; `samples/replay-test`.
 - [x] Crash reports (D-51), PS2, each behind a switch (off in Release): EE exception handler,
       call stack collector, debug screen; symbolization in `ember-run`; `samples/crash-test`.
       Graphics path dumps (D-52): renderer wait deadlines, registers, chain trail, VU1 memory.
-- [ ] `ember-mcp` v0.
+- `ember-mcp` v0 moved to M5: it is most useful once rendering and VRAM capture exist.
 
 **Gate**
-- Boots from USB, HDD, a disc image, and `host:` in PCSX2.
-- Async read soak test: 1 GiB of random reads with checksums, on USB and HDD.
-- Input record → replay produces identical per-frame state hashes.
-- Saves round-trip on memory card and file, including a simulated write failure (A/B recovery).
+- [x] Boots from USB, HDD, a disc image, and `host:` in PCSX2.
+- [ ] Async read soak test: 1 GiB of random reads with checksums, on USB and HDD. Met in PCSX2
+  on `host:` and, at reduced sizes, on the USB and HDD images (PCSX2's emulated USB moves
+  ~155 KiB/s); the full 1 GiB on real drives is a console run.
+- [x] Input record → replay produces identical per-frame state hashes.
+  *PC, and PCSX2 in ps2-debug and ps2-profile: 600 synthetic frames, every hash matched in a
+  second run; a perturbed run fails at its frame. ps2-release's recording is byte-identical to
+  ps2-debug's (Release logs no verdict).*
+- [x] Saves round-trip on memory card and file, including a simulated write failure (A/B recovery).
   Met in PCSX2 on scratch cards in either slot and both, and on the file device, with the
   write fault in every part of a copy (unit tests on PC and PCSX2, `samples/save-test`); a real
   card pulled by hand on a console is still to do.
-- With the keyboard disabled, its symbols are absent from the ELF.
+- [x] With the keyboard disabled, its symbols are absent from the ELF (`nm`: only
+  `samples/input-test` links `PS2KbdInit`).
 
 ## M3: Low-level graphics
 
@@ -189,6 +199,8 @@ D-31). The renderer slice it needs is pulled forward from M3.
       Sprite, Debug (`add_debug`).
 - [ ] Materials (pass tables); `TextureCache` with plan, repack and Belady eviction.
 - [ ] Bitmap fonts and HUD.
+- [ ] `ember-mcp` v0 (moved from M2): an MCP server over `ember-run` and the logs, with VRAM
+      captures (M3) so an agent can check a frame without a person looking.
 - [ ] ImGui on both platforms with pad navigation; profiler, memory and VRAM windows; GPU
       sampler; frame log.
 

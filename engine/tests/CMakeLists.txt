@@ -53,6 +53,7 @@ ember_add_test_executable(ember-unit-tests
         unit/sys/save/save_storage_tests.cpp
         unit/sys/save/slot_archive_tests.cpp
         unit/sys/input/decode_tests.cpp
+        unit/sys/input/replay_tests.cpp
         unit/sys/interrupt_tests.cpp
         unit/sys/iop_tests.cpp
         unit/sys/thread_tests.cpp

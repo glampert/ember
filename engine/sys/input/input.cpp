@@ -402,6 +402,43 @@ void Keyboard::push(Key key, bool down)
     }
 }
 
+void Keyboard::replace_events(std::span<const KeyEvent> events)
+{
+    m_event_count = 0;
+    for (const KeyEvent& event : events)
+    {
+        push(event.key, event.down);
+    }
+}
+
+PadSnapshot Pads::snapshot(PadPort port) const
+{
+    const PadState& state = m_states[pad_index(port)];
+    PadSnapshot out;
+    out.connected = state.connected;
+    out.analog = state.analog;
+    out.rumble = state.rumble;
+    out.held = state.held;
+    out.left_x = state.left_x;
+    out.left_y = state.left_y;
+    out.right_x = state.right_x;
+    out.right_y = state.right_y;
+    return out;
+}
+
+void Pads::replace_state(PadPort port, const PadSnapshot& snapshot)
+{
+    PadState& state = m_states[pad_index(port)];
+    state.connected = snapshot.connected;
+    state.analog = snapshot.analog;
+    state.rumble = snapshot.rumble;
+    detail::apply_buttons(state, snapshot.held);
+    state.left_x = snapshot.left_x;
+    state.left_y = snapshot.left_y;
+    state.right_x = snapshot.right_x;
+    state.right_y = snapshot.right_y;
+}
+
 bool Keyboard::was_pressed(Key key) const
 {
     for (u32 i = 0; i < m_event_count; ++i)

@@ -55,6 +55,20 @@ constexpr const char* kBuildConfigName = "Profile";
 constexpr const char* kBuildConfigName = "Release";
 #endif
 
+// The platform as a value, for formats that record where they were made (an input recording).
+// unsigned char is u8: types.hpp includes this file, not the other way.
+enum class Platform : unsigned char
+{
+    Ps2 = 1,
+    Pc = 2,
+};
+
+#if EMBER_PLATFORM_PS2
+constexpr Platform kPlatform = Platform::Ps2;
+#else
+constexpr Platform kPlatform = Platform::Pc;
+#endif
+
 #if EMBER_PLATFORM_PS2
 constexpr const char* kPlatformName = "PS2";
 #elif EMBER_PLATFORM_WINDOWS

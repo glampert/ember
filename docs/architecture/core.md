@@ -50,6 +50,12 @@ Code-generation rules from the earlier PS2 ports:
   `plzcw` (`<bit>` on PC).
 - Count memory operations, not instructions, when optimizing EE code.
 
+Two small shared pieces for binary formats:
+- **`make_4cc(a, b, c, d)`** (`engine/bits.hpp`) is a format's magic as the `u32` whose
+  little-endian bytes are the four characters (`"EMBS"`, `"EINP"`).
+- **`Platform`** (`engine/config.hpp`, `Ps2 = 1`, `Pc = 2`, `kPlatform`) is for files that record
+  where they were made.
+
 ## 2. Assert, log and fatal error (`engine/assert.hpp`, `engine/log.hpp`)
 
 ```cpp
@@ -186,7 +192,7 @@ EE RAM ────────────────────────�
 
 ```cpp
 namespace ember::mem {
-enum class Tag : u8 { Untagged, Core, Containers, Fs, Save, Assets, Streaming, Renderer, DisplayList,
+enum class Tag : u8 { Untagged, Core, Containers, Fs, Save, Input, Assets, Streaming, Renderer, DisplayList,
                       Textures, Models, Animation, Audio, Video, World, Physics, Net, Debug, ImGui,
                       Tests, Game, Count };
 constexpr Tag kInvalidTag = Tag::Count;   // no tag (an out-parameter with nothing to name)

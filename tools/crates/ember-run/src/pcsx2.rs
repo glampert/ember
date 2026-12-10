@@ -29,6 +29,8 @@ pub struct Options {
     pub timeout: Option<Duration>,
     /// Arguments for the ELF, passed with PCSX2's `-gameargs`.
     pub args: Vec<String>,
+    /// Files copied into the run directory before launch (`user/` and `host:` there).
+    pub stage: Vec<PathBuf>,
     /// Test mode: stop at the summary line (or a FATAL report) and judge the run.
     pub test: bool,
 }
@@ -73,7 +75,13 @@ pub fn run(executable: &Path, options: &Options, interrupted: Arc<AtomicBool>) -
     }
 
     let game_args = game_args(&disc_boot_args(executable, &options.args))?;
+    let staged_names = staged_names(&options.stage)?;
     let run_dir = stage(executable, options.runs_dir.as_deref())?;
+    for (source, name) in options.stage.iter().zip(&staged_names) {
+        fs::copy(source, run_dir.join(name))
+            .with_context(|| format!("cannot stage {}", source.display()))?;
+        println!("ember-run: staged {}", source.display());
+    }
     let staged = run_dir.join(executable.file_name().context("path has no file name")?);
     let log_path = run_dir.join("emulog.txt");
     let stdout_log = File::create(run_dir.join("stdout.txt"))?;
@@ -257,6 +265,22 @@ fn game_args(args: &[String]) -> Result<Option<String>> {
         );
     }
     Ok(Some(args.join(" ")))
+}
+
+/// The names staged files take in the run directory: their own, which must be unique.
+fn staged_names(files: &[PathBuf]) -> Result<Vec<std::ffi::OsString>> {
+    let mut names: Vec<std::ffi::OsString> = Vec::with_capacity(files.len());
+    for file in files {
+        let name = file
+            .file_name()
+            .with_context(|| format!("--stage {}: not a file", file.display()))?
+            .to_os_string();
+        if names.contains(&name) {
+            bail!("--stage: two files named {}", name.to_string_lossy());
+        }
+        names.push(name);
+    }
+    Ok(names)
 }
 
 /// Copies the ELF or ISO into a fresh run directory: `host:` maps to its directory, and the
@@ -443,6 +467,19 @@ fn running_emulator() -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_files_keep_their_names() {
+        let names = staged_names(&[
+            PathBuf::from("build/ps2-debug/runs/replay-test-1/replay.einp"),
+            PathBuf::from("other.bin"),
+        ])
+        .unwrap();
+        assert_eq!(names, vec!["replay.einp", "other.bin"]);
+        assert!(staged_names(&[PathBuf::from("a/x.einp"), PathBuf::from("b/x.einp")]).is_err());
+        assert!(staged_names(&[PathBuf::from("..")]).is_err());
+        assert!(staged_names(&[]).unwrap().is_empty());
+    }
 
     #[test]
     fn a_report_is_complete_at_its_end_line() {

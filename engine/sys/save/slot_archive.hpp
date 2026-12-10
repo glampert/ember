@@ -16,6 +16,7 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/bits.hpp"
 #include "ember/engine/containers/fixed_string.hpp"
 #include "ember/engine/sys/save.hpp"
 
@@ -24,7 +25,9 @@
 namespace ember::sys::save::detail
 {
 
-constexpr u32 kArchiveMagic = 0x53424D45u; // "EMBS" in file order
+constexpr u32 kArchiveMagic = make_4cc('E', 'M', 'B', 'S');
+static_assert(kArchiveMagic == 0x53424D45u, "the archive magic is unchanged");
+
 constexpr u32 kArchiveVersion = 1;
 constexpr u32 kArchiveHeaderBytes = 96;
 constexpr u32 kArchiveLabelBytes = 32;

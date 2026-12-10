@@ -77,7 +77,7 @@ conventions.
   runs without local data (an inline program or a small fixture).
 - `ember-run` follows testing.md: it launches PCSX2 only with `-batch -elf ... -logfile ...`, or
   `-batch -fastboot -logfile ... -- image.iso` for a disc image (plus `-gameargs` for the
-  program's arguments), checks the user's settings read-only, never edits them,
+  program's arguments, and `--stage` files copied into the run folder), checks the user's settings read-only, never edits them,
   stops its own child with SIGINT (at the test summary, the end of a crash report or `Goodbye (exit code N)`) and
   refuses to touch other PCSX2 processes. It parses `[EMBER-TEST]` markers and `EMBER_TESTS_DONE`, rejects a run
   with a crash/TLB/bus error even if PASS was printed, and symbolizes addresses against the same

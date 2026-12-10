@@ -70,6 +70,10 @@ struct Common {
     /// Print the whole emulator log instead of only the engine's lines.
     #[arg(long)]
     full_log: bool,
+    /// PCSX2: copy this file into the run directory before launch, where the program finds it
+    /// under `user/` and `host:` (a recording from an earlier run). Repeatable.
+    #[arg(long = "stage", value_name = "FILE")]
+    stage: Vec<PathBuf>,
     /// Arguments for the program (after `--`). PCSX2 gets them through `-gameargs`.
     #[arg(last = true)]
     args: Vec<String>,
@@ -151,6 +155,7 @@ fn execute(cli: Cli) -> Result<bool> {
                 full_log: common.full_log,
                 timeout: timeout.map(Duration::from_secs_f64),
                 args: common.args,
+                stage: common.stage,
                 test,
             };
             let outcome = pcsx2::run(&common.executable, &options, interrupted)?;
@@ -174,6 +179,11 @@ fn execute(cli: Cli) -> Result<bool> {
                 }
                 Ok(!outcome.fatal && outcome.exit_code.is_none_or(|code| code == 0))
             }
+        }
+        _ if !common.stage.is_empty() => {
+            anyhow::bail!(
+                "--stage is for PCSX2 runs; a PC program reads user/ from its own per-user folder"
+            )
         }
         _ if test => native::test(&common.executable, &common.args),
         _ => Ok(native::run(&common.executable, &common.args)? == 0),

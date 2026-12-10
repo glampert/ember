@@ -32,7 +32,8 @@ static (off the 256 KiB main stack) and calls `ember::game::run(game, argc, argv
 
 ```
 crash handlers ─▶ config() ─▶ [log file] ─▶ sys::boot ─▶ fs::init ─▶ sys::Window::init ─▶ renderer::Renderer::init ─▶ Game::init
-    loop:  window.poll_events ─▶ Game::update ─▶ begin_frame ─▶ Game::render ─▶ end_frame
+    loop:  window.poll_events ─▶ input.begin_frame ─▶ Game::update ─▶ input.end_frame(state_hash)
+           ─▶ begin_frame ─▶ Game::render ─▶ end_frame
            until request_quit(), the window closes (PC: close button or Esc) or --frames N
       (after Game::init: sys::release_boot_data)
 Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown ─▶ fs::shutdown
@@ -69,6 +70,23 @@ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown ─▶ fs::shut
 - **Crash reports.** `run` calls `debug::install_crash_handlers()` first (PS2, D-51): CPU
   exceptions, fatal errors and failed asserts then log the registers and call stack and show on
   the debug screen (core.md §2). `samples/crash-test` exercises them.
+- **Input** (`sys::input`, system.md §5, D-53). A game creates `Pads` and a `Keyboard` if it wants
+  them, and returns an `InputReplay` built over them from `input_hook()`:
+
+  ```cpp
+  sys::input::Pads m_pads;  sys::input::Keyboard m_keyboard;
+  sys::input::InputReplay m_replay{ &m_pads, &m_keyboard };
+  game::InputHook& input_hook() override { return m_replay; }
+  u64 state_hash() const override { ... }                     // optional
+  ```
+
+  - **Every frame:** before `Game::update`, `run` has the hook update the devices (the game no
+    longer calls their `update()`), record them, or play a recording back into them.
+  - **After update:** the frame's `state_hash()` is recorded, or checked against the recording.
+  - **Flags:** `--record-input user/x.einp`, `--play-input …` and `--synthetic-input SEED`.
+  - **End of a playback:** the run ends with the recording, with exit code 1 when a hash differed.
+  - **Without input:** the default hook is a blank `game::InputHook`, so a game with no input
+    loads and links none of it (`nm`: hello-triangle has no `padInit` and no `InputReplay`).
 - **Command line.** `run` saves `argc`/`argv` with `sys::cmdline::init` first thing; the flags
   above and a game's own (`sys::cmdline::flag_u32("--name", fallback)`) are read from there
   (system.md §2.3).
@@ -87,8 +105,6 @@ Both are one declaration with a definition per platform (D-31).
 ## 3. What comes later
 
 - Display mode, frame-buffer and depth formats in `game::Config` (M3; `TODO(M3)` in the code).
-- Input (`sys::input`, system.md §5) is the game's own: it creates `Pads` and a `Keyboard` in
-  `init()` if it wants them and calls their `update()` at the start of its `update()`. `run` never
-  touches them, so a game without input loads and links none. The PC window's Esc still quits.
+- The PC window's Esc still quits.
 - The IOP boot (`sys::iop::ModuleManager`, M2) runs before `Game::init`.
 - `world::World` and its systems (M6) are driven from `update()`.

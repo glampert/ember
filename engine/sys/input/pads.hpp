@@ -83,6 +83,20 @@ struct PadState
     bool was_released(PadButton button) const { return (released & pad_button_bit(button)) != 0; }
 };
 
+// What a game saw of one pad in one frame, without the edges (they come from consecutive held
+// sets): an input recording's unit (engine/sys/input/replay.hpp).
+struct PadSnapshot
+{
+    bool connected = false;
+    bool analog = false;
+    bool rumble = false;
+    u32 held = 0;
+    f32 left_x = 0.0f;
+    f32 left_y = 0.0f;
+    f32 right_x = 0.0f;
+    f32 right_y = 0.0f;
+};
+
 struct PadsConfig
 {
     // Per axis: 0 inside it, then rescaled to ramp up from 0. A worn DualShock 2 can rest more
@@ -122,6 +136,11 @@ public:
     // The small motor runs or not; the large one at a speed (0 stops it). Sent to the pad only
     // when a value changes (each send is a blocking IOP call on the PS2); ignored without motors.
     void set_rumble(PadPort port, bool small_motor, u8 large_motor);
+
+    // Input playback (replay.hpp): what a port reports, without its edges; and a port set to a
+    // recorded snapshot instead of an update, the edges from the held bits before it.
+    PadSnapshot snapshot(PadPort port) const;
+    void replace_state(PadPort port, const PadSnapshot& snapshot);
 
 private:
     PadsConfig m_config;

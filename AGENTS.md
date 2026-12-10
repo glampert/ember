@@ -47,6 +47,7 @@ tools/target/debug/ember-run run  build/ember-disc.iso -- --frames 300          
 tools/target/debug/ember-run run  build/ps2-debug/bin/save-test.elf -- --expect-cards 1 --format  # scratch cards only (testing.md)
 tools/target/debug/ember-run run  build/ps2-debug/bin/input-test.elf            # pads and keyboard: logs presses, colours the screen
 tools/target/debug/ember-run run  build/ps2-debug/bin/crash-test.elf -- --crash trap  # a crash report, symbolized (testing.md)
+tools/target/debug/ember-run run  build/pc-debug/bin/replay-test -- --synthetic-input 7 --record-input user/replay.einp --frames 600  # then --play-input user/replay.einp
 tools/target/debug/ember-lint                                                 # banned APIs in engine/, samples/
 ```
 

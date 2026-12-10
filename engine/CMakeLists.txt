@@ -31,6 +31,7 @@ add_library(ember_engine STATIC
     sys/fs/log_file.cpp
     sys/fs/memory_card_tracker.cpp
     sys/input/input.cpp
+    sys/input/replay.cpp
     sys/fs/path.cpp
     sys/save/icon.cpp
     sys/save/slot_archive.cpp

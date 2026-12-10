@@ -507,9 +507,9 @@ This is a port of quake2-ps2's `src/ps2/save/` (slot archive, memory card and dr
 
 `engine/sys/input.hpp` (D-50) includes the pads (`input/pads.hpp`), the keyboard
 (`input/keyboard.hpp`) and the keys (`input/keys.hpp`). Each is an object the game creates
-only if it wants it; nothing in the engine touches them. A game without input loads no IOP
-driver and links no input code (`--gc-sections`: hello-triangle has no `padInit` or
-`PS2KbdInit`).
+only if it wants it, and hands to `game::run` through its input hook (D-53), which updates,
+records and plays them back. A game without input loads no IOP driver and links no input code
+(`--gc-sections`: hello-triangle has no `padInit`, `PS2KbdInit` or `InputReplay`).
 
 ```cpp
 namespace ember::sys::input {
@@ -588,10 +588,35 @@ inverted Y, press/release edges, and glfw's gamepad and key tables.
   window's key callback forwards to; it is null until a `Keyboard` sets it. Repeats are not keys,
   and Esc still closes the window.
 
-**Recording and playback** (the next M2 step; the frame type is defined there).
-- `.einp` files hold a header, then delta-coded `InputFrame`s.
-- Playback injects input at `poll()`, so the game sees exactly what was recorded.
-- Determinism contract: gameplay runs on a fixed tick, the RNG is seeded, and smoketests run
-  with `assets::Mode::BlockingAtFence` so streaming timing cannot change gameplay.
-- Replays are deterministic per platform, not across platforms, because EE and host float
-  rounding differ.
+**Recording and playback** (`engine/sys/input/replay.hpp`, D-53).
+- **Driven by `game::run`** through `Game::input_hook()` (game.md). A game returns an
+  `InputReplay` built over its devices. The hook is a virtual interface whose default does nothing,
+  so a game without input links none of it.
+- **Recorded:** what the game saw. The pads go in as `PadSnapshot`: connected, analog, rumble, the
+  held bits, and the sticks after the dead zone and `invert_y`. An invert toggled during play is
+  itself recorded input. The keyboard's events go in too. Edges are rebuilt from consecutive held
+  sets (`Pads::replace_state`, `Keyboard::replace_events`).
+- **Hashes:** optional, 64-bit per frame, from `Game::state_hash()` (0 is none). Playback checks
+  each one and reports the first frame that differs: `input replay: FAIL at frame N`, exit code 1.
+  Otherwise it logs `input replay: PASS (N of N frames, M hashes matched)`.
+- **`.einp`, version 1, little-endian:**
+  - a 32-byte header: magic `make_4cc('E','I','N','P')`, version, flags (pads, keyboard,
+    hashes), `Platform`, tick rate, frame count, payload size, payload CRC-32;
+  - then delta-coded frames. Each frame is a change mask; for each changed pad, a field mask and
+    only those fields (stick floats as bit patterns); the key events; the hash.
+  - An idle frame is 1 byte. replay-test's synthetic sessions run to about 23 bytes a frame with a
+    hash every frame.
+- **Memory:** a recording fills an `Array<u8>` (`mem::Tag::Input`, 256 KiB by default,
+  `--record-input-kib`) and is written once when the run ends. A playback reads its file whole.
+  Nothing is allocated until a recording or playback starts.
+- **Synthetic input:** `--synthetic-input SEED` (`SyntheticInput`) is pad 0 with wandering sticks,
+  random buttons and now and then a letter key. The sticks are multiples of 1/1024 stepping by
+  1/64, which is exact on every float unit, so a seed gives the same input on PS2 and PC. Tests
+  record and replay it without hands.
+- **Determinism contract:** gameplay runs on a fixed tick, the RNG is seeded, and smoketests run
+  with `assets::Mode::BlockingAtFence` so streaming timing cannot change gameplay. The input
+  replays on any platform, but state hashes are per platform: EE and host float rounding differ.
+  A recording from the other platform warns that its hashes will not match.
+- **Gate:** `samples/replay-test` records 600 synthetic frames, then plays them in a second run
+  (`ember-run --stage` brings the file to a PCSX2 run) with every hash matching. A run with
+  `--replay-perturb 300` must fail at frame 300.

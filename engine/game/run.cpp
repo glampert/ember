@@ -29,7 +29,15 @@ constexpr f32 kFixedFrameSeconds = 1.0f / 60.0f;
 static sys::Window s_window;
 static renderer::Renderer s_renderer;
 
+// Game::input_hook's default: no input.
+static InputHook s_no_input;
+
 } // namespace
+
+InputHook& Game::input_hook()
+{
+    return s_no_input;
+}
 
 int run(Game& game, int argc, char** argv)
 {
@@ -95,7 +103,16 @@ int run(Game& game, int argc, char** argv)
     u32 frame_index = 0;
     profile::FrameProfiler& profiler = profile::frame_profiler();
 
-    if (game.init())
+    InputHook& input = game.input_hook();
+    const bool game_started = game.init();
+    const bool input_started = game_started && input.start();
+    if (game_started && !input_started)
+    {
+        log::error(log::Channel::Game, "Input recording or playback did not start");
+        game.shutdown();
+        exit_code = 1;
+    }
+    else if (input_started)
     {
         // Subsystems started their embedded IOP modules in init.
         sys::release_boot_data();
@@ -104,15 +121,28 @@ int run(Game& game, int argc, char** argv)
         {
             profiler.begin_frame(frame_index);
 
+            bool playback_ended = false;
             {
                 EMBER_PROFILE_SCOPE("update");
                 mem::check_stack();
                 s_window.poll_events();
 
-                FrameInfo frame;
-                frame.index = frame_index;
-                frame.dt = kFixedFrameSeconds;
-                game.update(frame);
+                // The game's input: its devices updated, recorded or played back.
+                playback_ended = !input.begin_frame(frame_index);
+                if (!playback_ended)
+                {
+                    FrameInfo frame;
+                    frame.index = frame_index;
+                    frame.dt = kFixedFrameSeconds;
+                    game.update(frame);
+                    input.end_frame(frame_index, game.state_hash());
+                }
+            }
+
+            if (playback_ended)
+            {
+                profiler.end_frame();
+                break;
             }
 
             {
@@ -130,6 +160,8 @@ int run(Game& game, int argc, char** argv)
             ++frame_index;
         }
 
+        // A recording written, a playback's verdict: its exit code when nothing else failed.
+        exit_code = input.stop();
         game.shutdown();
     }
     else
