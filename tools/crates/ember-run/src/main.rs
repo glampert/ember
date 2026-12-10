@@ -15,12 +15,14 @@
 //!
 //! `.elf` files run in PCSX2, anything else natively. Arguments after `--` go to the program (in
 //! PCSX2 through `-gameargs`, which allows no whitespace inside an argument). A PCSX2 run stops when
-//! the engine logs `Goodbye (exit code N)`. Exit status: 0 success, 1 test failure or
+//! the engine logs `Goodbye (exit code N)`, or at the end of a crash report, whose call stack it
+//! resolves against the ELF (`crash.txt` in the run's folder). Exit status: 0 success, 1 test failure or
 //! engine fatal error, 2 tool or environment error.
 
 mod markers;
 mod native;
 mod pcsx2;
+mod symbolize;
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -152,6 +154,7 @@ fn execute(cli: Cli) -> Result<bool> {
                 test,
             };
             let outcome = pcsx2::run(&common.executable, &options, interrupted)?;
+            report_call_stack(&common.executable, &outcome);
             println!("ember-run: artefacts in {}", outcome.run_dir.display());
             if test {
                 Ok(report_verdict(
@@ -174,6 +177,40 @@ fn execute(cli: Cli) -> Result<bool> {
         }
         _ if test => native::test(&common.executable, &common.args),
         _ => Ok(native::run(&common.executable, &common.args)? == 0),
+    }
+}
+
+/// Resolves a crash report's frames against the ELF that ran, prints them and keeps them in the
+/// run's folder as `crash.txt`. A failure to resolve is a warning: the report itself is in the log.
+fn report_call_stack(executable: &Path, outcome: &pcsx2::Outcome) {
+    if outcome.frames.is_empty() {
+        return;
+    }
+    let is_elf = executable
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("elf"));
+    if !is_elf {
+        println!(
+            "ember-run: resolve the call stack against the ELF inside the image: \
+             mips64r5900el-ps2-elf-addr2line -f -C -i -e build/<preset>/bin/<name>.elf <address>..."
+        );
+        return;
+    }
+    match symbolize::symbolize(executable, &outcome.frames) {
+        Ok(lines) => {
+            println!("ember-run: call stack ({}):", executable.display());
+            for line in &lines {
+                println!("  {line}");
+            }
+            let path = outcome.run_dir.join("crash.txt");
+            if let Err(error) = std::fs::write(&path, lines.join("\n") + "\n") {
+                eprintln!(
+                    "ember-run: warning: cannot write {}: {error}",
+                    path.display()
+                );
+            }
+        }
+        Err(error) => eprintln!("ember-run: warning: cannot resolve the call stack: {error:#}"),
     }
 }
 

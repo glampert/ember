@@ -31,7 +31,7 @@ ember_add_game_executable(hello-triangle SOURCES main.cpp)
 static (off the 256 KiB main stack) and calls `ember::game::run(game, argc, argv)`:
 
 ```
-config() ─▶ [log file] ─▶ sys::boot ─▶ fs::init ─▶ sys::Window::init ─▶ renderer::Renderer::init ─▶ Game::init
+crash handlers ─▶ config() ─▶ [log file] ─▶ sys::boot ─▶ fs::init ─▶ sys::Window::init ─▶ renderer::Renderer::init ─▶ Game::init
     loop:  window.poll_events ─▶ Game::update ─▶ begin_frame ─▶ Game::render ─▶ end_frame
            until request_quit(), the window closes (PC: close button or Esc) or --frames N
       (after Game::init: sys::release_boot_data)
@@ -66,6 +66,9 @@ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown ─▶ fs::shut
   mounts `mc0/` and `mc1/` (system.md §3.5); a game saves through `sys::save::SaveStorage`
   (§4). Before `Goodbye`, `run` waits until no card has been written for 6.5 s, since PCSX2 holds
   a written card busy for 300 vsyncs and asks before shutting down.
+- **Crash reports.** `run` calls `debug::install_crash_handlers()` first (PS2, D-51): CPU
+  exceptions, fatal errors and failed asserts then log the registers and call stack and show on
+  the debug screen (core.md §2). `samples/crash-test` exercises them.
 - **Command line.** `run` saves `argc`/`argv` with `sys::cmdline::init` first thing; the flags
   above and a game's own (`sys::cmdline::flag_u32("--name", fallback)`) are read from there
   (system.md §2.3).

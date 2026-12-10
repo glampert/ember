@@ -101,8 +101,13 @@ constexpr int array_length(const T (&)[N])
 #define EMBER_CONCAT(a, b) EMBER_CONCAT_IMPL(a, b)
 #define EMBER_UNIQUE_NAME(prefix) EMBER_CONCAT(prefix, __COUNTER__)
 
+// EMBER_NOIPA: a function kept whole and called for real, with no inlining, cloning or
+// interprocedural assumptions (GCC's noipa; noinline on Clang). For tests and samples that need a
+// real call chain, such as the call stack's.
 #if defined(__clang__)
     #define EMBER_COLD_FN __attribute__((cold, noinline))
+    #define EMBER_NOIPA __attribute__((noinline))
 #else // __clang__
     #define EMBER_COLD_FN __attribute__((cold, noinline, optimize("Os")))
+    #define EMBER_NOIPA __attribute__((noipa))
 #endif // __clang__

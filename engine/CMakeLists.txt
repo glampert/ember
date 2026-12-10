@@ -9,6 +9,7 @@ add_library(ember_engine STATIC
     assert.cpp
     compression/compression.cpp
     containers/fixed_string.cpp
+    debug/mips_unwind.cpp
     float_conv.cpp
     log.cpp
     math/geometry.cpp
@@ -64,6 +65,21 @@ if(EMBER_PLATFORM_PS2)
         ps2/time/time.cpp)
     ember_add_vu_programs(ember_engine SOURCES ps2/renderer/vu1progs/canvas_triangles.vusl)
     target_link_libraries(ember_engine PUBLIC draw graph packet2 dma fileXio cdvd mc pad kbd patches)
+
+    # The debug features (D-51), each under its switch: what is off is not compiled at all.
+    if(EMBER_ENABLE_EXCEPTION_HANDLER OR EMBER_ENABLE_CALLSTACK OR EMBER_ENABLE_DEBUG_SCREEN)
+        target_sources(ember_engine PRIVATE ps2/debug/crash_report.cpp)
+    endif()
+    if(EMBER_ENABLE_CALLSTACK)
+        target_sources(ember_engine PRIVATE ps2/debug/callstack.cpp)
+    endif()
+    if(EMBER_ENABLE_DEBUG_SCREEN)
+        target_sources(ember_engine PRIVATE ps2/debug/font.cpp ps2/debug/screen.cpp)
+    endif()
+    if(EMBER_ENABLE_EXCEPTION_HANDLER)
+        # libeedebug replaces the EE's level 1 exception vectors (ps2/debug/crash_report.cpp).
+        target_link_libraries(ember_engine PUBLIC eedebug)
+    endif()
 else()
     target_sources(ember_engine PRIVATE
         pc/mem/heap.cpp

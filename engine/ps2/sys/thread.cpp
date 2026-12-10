@@ -263,4 +263,10 @@ void sleep_forever()
     }
 }
 
+bool suspend_thread(ThreadId id)
+{
+    // ThreadIds are kernel ids plus one (current_thread_id).
+    return id != 0 && SuspendThread(static_cast<s32>(id - 1)) >= 0;
+}
+
 } // namespace ember::sys

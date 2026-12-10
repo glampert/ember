@@ -111,6 +111,34 @@ else()
     list(APPEND _ember_features TESTS=0)
 endif()
 
+# The PS2 debug features (engine/debug/, D-51): the EE exception handler, the call stack collector
+# and the debug screen. Each cache variable left empty (undefined) is ON except in Release; an
+# application overrides one build-wide, e.g. -DEMBER_DEBUG_SCREEN=OFF, or set(... CACHE STRING "")
+# before it adds Ember. Build-wide because the engine library is shared by every executable of
+# the build: a define on one executable alone would disagree with the library's copy. PC: all 0.
+foreach(_debug_feature EXCEPTION_HANDLER CALLSTACK DEBUG_SCREEN)
+    set(EMBER_${_debug_feature} "" CACHE STRING "PS2: ON, OFF, or empty for ON except in Release")
+    set(_value "${EMBER_${_debug_feature}}")
+    if(_value STREQUAL "")
+        if(EMBER_PLATFORM_PS2 AND NOT EMBER_BUILD_RELEASE)
+            set(_enabled 1)
+        else()
+            set(_enabled 0)
+        endif()
+    elseif(_value STREQUAL "ON")
+        if(NOT EMBER_PLATFORM_PS2)
+            message(FATAL_ERROR "EMBER_${_debug_feature} is PS2 only")
+        endif()
+        set(_enabled 1)
+    elseif(_value STREQUAL "OFF")
+        set(_enabled 0)
+    else()
+        message(FATAL_ERROR "EMBER_${_debug_feature} must be ON, OFF or empty (got '${_value}')")
+    endif()
+    list(APPEND _ember_features ${_debug_feature}=${_enabled})
+    set(EMBER_ENABLE_${_debug_feature} ${_enabled})
+endforeach()
+
 # ---- PS2 SDK paths and tools -----------------------------------------------------------------
 
 if(EMBER_PLATFORM_PS2)

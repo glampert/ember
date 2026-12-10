@@ -11,6 +11,7 @@
 //        `--data-probe X`, where X is found (a drive image's marker, scripts/make_*_image.py).
 // ================================================================================================
 
+#include "ember/engine/debug/crash.hpp"
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/cmdline.hpp"
@@ -45,6 +46,7 @@ const char* parse_filter()
 
 int main(int argc, char** argv)
 {
+    ember::debug::install_crash_handlers(); // first: a fault after it is reported (PS2, D-51)
     ember::mem::enter_main();
     ember::sys::cmdline::init(argc, argv);
 

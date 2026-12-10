@@ -188,7 +188,9 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
   `-Wl,--defsym=_stack_size=...` from `EMBER_MAIN_STACK_SIZE` (default 256 KiB). A menu session in
   doom3-bfg-ps2 peaked at 154 KB, past 128 KiB. Tracking builds paint the stack and check the high
   water mark every frame (memory.md).
-- Assert builds install libeedebug level-1 exception handlers first in every EE `main`.
+- With `EMBER_ENABLE_EXCEPTION_HANDLER` (D-51; on except in Release), `debug::install_crash_handlers()`
+  installs libeedebug's level 1 exception handlers first in every EE `main` (`game::run`, the test
+  runner).
 
 ## Fatal paths and crash reports
 
@@ -209,7 +211,13 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
   hides the fault only localizes layout sensitivity.
 - To test the handler use an unconditional trap (`teq $zero, $zero`); `move $sp, $zero` first
   gives a smashed stack. A null load/store is useless in PCSX2: it logs `TLB Miss` and skips the
-  access without raising an exception.
+  access without raising an exception. `samples/crash-test` does all of these (testing.md).
+- **Unwinding traps.** A capture must not end in a tail call to the walker: `return
+  walk(...)` compiled to `j walk` from a function that never spilled `$ra`, and the walk decoded
+  nothing (`capture_callstack` uses the result after the call). An exception can strike where the
+  function has no frame (a leaf, or a path GCC shrink-wrapped before the frame opens): the backward
+  scan then reads the previous function's prologue. `walk_fault` checks the live `$ra`: when its
+  call is a `jal` to the faulting function, that call is the first frame (mips_unwind.hpp).
 - A VU1 data-memory dump that repeats one output shape throughout means a microprogram looped on a
   corrupt count (see vu-microprograms.md).
 

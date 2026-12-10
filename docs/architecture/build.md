@@ -77,13 +77,13 @@ only (decision D-2).
 
 | Preset | Toolchain | Optimization | Features (`EMBER_*` = 1) |
 |---|---|---|---|
-| `ps2-debug` | ee-gcc | `-O2 -g` | DEBUG, ASSERTS, LOG, PROFILER, IMGUI, MEM_TRACKING, DEBUG_LINK |
-| `ps2-profile` / `ps2-profile-lto` | ee-gcc | `-O3` (+`-flto`) | PROFILE, LOG, PROFILER, IMGUI (optional), DEBUG_LINK |
+| `ps2-debug` | ee-gcc | `-O2 -g` | DEBUG, ASSERTS, LOG, PROFILER, IMGUI, MEM_TRACKING, DEBUG_LINK, EXCEPTION_HANDLER, CALLSTACK, DEBUG_SCREEN |
+| `ps2-profile` / `ps2-profile-lto` | ee-gcc | `-O3` (+`-flto`) | PROFILE, LOG, PROFILER, IMGUI (optional), DEBUG_LINK, EXCEPTION_HANDLER, CALLSTACK, DEBUG_SCREEN |
 | `ps2-release` / `ps2-release-lto` | ee-gcc | `-O3` (+`-flto`) | RELEASE only |
-| `pc-debug` | clang | `-O0 -g` | same as ps2-debug |
+| `pc-debug` | clang | `-O0 -g` | same as ps2-debug, less the three PS2-only debug features |
 | `pc-asan` | clang | `-O1 -g -fno-omit-frame-pointer` + ASan/UBSan | same as ps2-debug |
 | `pc-coverage` | clang | `-O0 -g` + source-based coverage | same as ps2-debug; builds the `coverage` target |
-| `pc-profile` / `pc-profile-lto` | clang | `-O3` (+`-flto`) | same as ps2-profile |
+| `pc-profile` / `pc-profile-lto` | clang | `-O3` (+`-flto`) | same as ps2-profile, less the three PS2-only debug features |
 | `pc-release` / `pc-release-lto` | clang | `-O3` (+`-flto`) | RELEASE only |
 | `iop` (sub-build) | iop-gcc | `-Os` | builds `ember_audio.irx` |
 
@@ -92,6 +92,14 @@ Notes:
 - Profile has **no asserts**, so its performance stays close to Release. It keeps logging, the
   profiler and the debug link.
 - ASan/UBSan builds use `-O1`, so they run fast enough for smoketests.
+- The PS2 debug features (D-51; core.md §2): `EXCEPTION_HANDLER` (libeedebug's level 1 vectors),
+  `CALLSTACK` (the unwinder) and `DEBUG_SCREEN` (the 8x8 text screen). Each has a CMake cache
+  variable, `EMBER_EXCEPTION_HANDLER`, `EMBER_CALLSTACK` and `EMBER_DEBUG_SCREEN`: empty (the
+  default) is ON except in Release, `ON`/`OFF` overrides it. An application overrides one for the
+  whole build (`-DEMBER_DEBUG_SCREEN=OFF`, or `set(EMBER_DEBUG_SCREEN OFF CACHE STRING "")` before
+  adding Ember), since the engine library is shared by every executable of a build. A feature that
+  is off is not compiled, and its libraries are not linked. On PC all three are 0 and `ON` is a
+  configure error.
 - `pc-coverage` (`EMBER_COVERAGE`) instruments with `-fprofile-instr-generate -fcoverage-mapping`
   and skips dead stripping. Its workflow builds the `coverage` target: the unit tests run, and
   `cmake/EmberCoverage.cmake` reports core's line coverage and fails below
@@ -135,6 +143,7 @@ All configuration macros are defined to 0 or 1, never left undefined. Code tests
 // EMBER_BUILD_DEBUG   EMBER_BUILD_PROFILE  EMBER_BUILD_RELEASE   EMBER_BUILD_LTO
 // EMBER_ENABLE_ASSERTS  EMBER_ENABLE_LOG  EMBER_ENABLE_PROFILER  EMBER_ENABLE_IMGUI
 // EMBER_ENABLE_MEM_TRACKING  EMBER_ENABLE_DEBUG_LINK  EMBER_ENABLE_TESTS
+// EMBER_ENABLE_EXCEPTION_HANDLER  EMBER_ENABLE_CALLSTACK  EMBER_ENABLE_DEBUG_SCREEN  (PS2 only, D-51)
 static_assert(EMBER_PLATFORM_PS2 + EMBER_PLATFORM_PC == 1);
 static_assert(EMBER_PC_RENDERER_VK == EMBER_PLATFORM_PC);
 static_assert(EMBER_BUILD_DEBUG + EMBER_BUILD_PROFILE + EMBER_BUILD_RELEASE == 1);

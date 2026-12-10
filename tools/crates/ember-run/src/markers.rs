@@ -44,6 +44,33 @@ pub fn is_fatal(line: &str) -> bool {
     line.contains("[EMBER] FATAL")
 }
 
+/// The last line of every fatal report (engine/debug/crash.hpp): the report is complete.
+const CRASH_REPORT_END: &str = "crash report end";
+
+pub fn is_crash_report_end(line: &str) -> bool {
+    is_fatal(line) && line.trim_end().ends_with(CRASH_REPORT_END)
+}
+
+/// One frame of a crash report's call stack, `[EMBER] FATAL core: #N 0x00123456`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Frame {
+    pub index: u32,
+    pub address: u32,
+}
+
+pub fn parse_frame(line: &str) -> Option<Frame> {
+    if !is_fatal(line) {
+        return None;
+    }
+    let rest = line[line.find(": #")? + 3..].trim_end();
+    let (index, address) = rest.split_once(' ')?;
+    let address = address.trim().strip_prefix("0x")?;
+    Some(Frame {
+        index: index.parse().ok()?,
+        address: u32::from_str_radix(address, 16).ok()?,
+    })
+}
+
 /// Lines the engine printed (log lines, test markers), as opposed to emulator output.
 pub fn is_engine_line(line: &str) -> bool {
     line.contains("[EMBER") || line.contains(SUMMARY_MARKER)
@@ -121,6 +148,31 @@ mod tests {
             None
         );
         assert_eq!(parse_goodbye("[EMBER] info game: Ran 300 frames"), None);
+    }
+
+    #[test]
+    fn parses_crash_reports() {
+        assert_eq!(
+            parse_frame("[    3.1] [EMBER] FATAL core: #12 0x001597d8"),
+            Some(Frame {
+                index: 12,
+                address: 0x0015_97d8
+            })
+        );
+        assert_eq!(parse_frame("[EMBER] info core: #1 0x00100000"), None); // not a FATAL line
+        assert_eq!(parse_frame("[EMBER] FATAL core: #x 0x00100000"), None);
+        assert_eq!(parse_frame("[EMBER] FATAL core: #1 00100000"), None);
+        assert_eq!(
+            parse_frame("[EMBER] FATAL core: call stack, innermost first:"),
+            None
+        );
+        assert!(is_crash_report_end(
+            "[ 3.2] [EMBER] FATAL core: crash report end"
+        ));
+        assert!(!is_crash_report_end("[EMBER] info core: crash report end"));
+        assert!(!is_crash_report_end(
+            "[EMBER] FATAL core: VERIFY failed: x (a.cpp:1)"
+        ));
     }
 
     #[test]

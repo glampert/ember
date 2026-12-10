@@ -83,7 +83,7 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] Types, attributes, `Qword`, `copy_qword`/`store_qword`, `count_leading_zeros`
       (`engine/qword.hpp`, `engine/bits.hpp`).
 - [x] Assert, log (sinks, channels, runtime level/channel filters, compile-out), `fatal_error`.
-      The log-file sink arrived with `fs` (M2); the fatal screen is the M2 crash handler.
+      The log-file sink arrived with `fs` (M2); the fatal screen with the M2 crash reports (D-51).
 - [x] `mem`:
   - small tier + TLSF, tags and ledgers, poison checks (port from doom3-bfg-ps2);
   - `Alignment`, `LinearArena`, `DeferredObject`, `enter_main`;
@@ -132,7 +132,8 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] Input (D-50): `Pads` in both ports with rumble, dead zone and `invert_y`; opt-in
       `Keyboard` (`IRX_MODULES ps2kbd`); glfw gamepads and keys on PC; `samples/input-test`.
 - [ ] `InputRecorder`/`InputPlayer`.
-- [ ] Crash handler, fatal screen, stack trace, symbolization in `ember-run`.
+- [x] Crash reports (D-51), PS2, each behind a switch (off in Release): EE exception handler,
+      call stack collector, debug screen; symbolization in `ember-run`; `samples/crash-test`.
 - [ ] `ember-mcp` v0.
 
 **Gate**

@@ -99,13 +99,48 @@ Log sinks:
   opens, appends and closes on every line, because FatFs only persists data on close; that costs
   about 23 ms per line on USB. Registered before `sys::boot`, it buffers lines (16 KiB) until
   `fs::init` mounts `user/`, so the file starts with the boot. The first failure turns it off.
-  Fatal reports reaching the file with logging off is the crash handler's (M2).
+  Fatal reports use `write_always`, so they reach it whatever the filters say.
 - **Debug link** and the **ImGui console**.
 
-Fatal error screen (PS2): it resets the GS paths, then prints the message and a stack trace
-with a built-in font. Ported from doom3-bfg-ps2's `scr_print`, `crash_report` and
-`stack_trace` (libeedebug exception handlers). Addresses are symbolized on the host by
-`ember-run`.
+Crash reports (PS2, `ember::debug`, D-51). Three features, each behind its own switch, on in
+Debug and Profile and off in Release unless the build overrides them (build.md §2.1):
+
+| Switch | Header | What it does |
+|---|---|---|
+| `EMBER_ENABLE_EXCEPTION_HANDLER` | `engine/debug/crash.hpp` | libeedebug's level 1 vectors catch TLB, address, bus, reserved-instruction, coprocessor, overflow and trap exceptions. The handler copies the registers at exception level, then resumes the faulting thread in the report on a 16 KiB stack of its own; a fault in the report retries it without the unwind. |
+| `EMBER_ENABLE_CALLSTACK` | `engine/debug/callstack.hpp` | `capture_callstack()` and `log_callstack()`: the call sites above the caller, innermost first, by MIPS prologue scanning (`engine/debug/mips_unwind.hpp`). |
+| `EMBER_ENABLE_DEBUG_SCREEN` | `engine/debug/screen.hpp` | `debug::screen`: 64x22 characters of an 8x8 font in a private frame buffer, with no renderer. `begin()` resets every path into the GS first (DMA, VIF1, VU1, GIF), so it works after the renderer wedged. A game may use it for a last message. |
+
+With the switches off, the headers' functions are empty inline stubs and nothing is linked.
+`debug::install_crash_handlers()` runs first in `game::run` and the test runner. A report comes
+from `fatal_error`, a failed `EMBER_VERIFY`/`EMBER_ASSERT`, or an exception:
+
+```
+[EMBER] FATAL core: EE CPU EXCEPTION: Trap (cause 13), thread 1 (main)
+[EMBER] FATAL core: EPC 0x00140fc0  BadVAddr 0x00000000  Status 0x70030c13
+[EMBER] FATAL core: ra  0x00141010  sp 0x01ffe910  fp 0x00189700  gp 0x00166e70   (and a0-a3, v0-v1)
+[EMBER] FATAL core: call stack, innermost first:
+[EMBER] FATAL core: #0 0x00140fc0
+[EMBER] FATAL core: #1 0x00141008
+[EMBER] FATAL core: crash report end
+```
+
+- Every line goes through `log::write_always`, so it reaches stdout and the log file. The last line is
+  always `crash report end`, also without the switches. A crash on another thread suspends main
+  after the log, so its next frame cannot draw over the report. The report then shows in red on
+  the debug screen, and the thread sleeps for good.
+- A frame is a call instruction (the return address - 8), so `addr2line` names the calling line.
+  `ember-run` resolves every report against the ELF that ran and writes `crash.txt` beside the run
+  (tools.md).
+- **The unwinder.** It scans back from the pc to the first negative `addiu $sp` that has a `$ra`
+  spill, then reads that frame. It never guesses: it stops at a frame sized from a register, a
+  `$ra` slot outside RAM, or a return address outside our code. An exception can strike where no
+  frame exists, in a leaf function or a shrink-wrapped path. There the live `$ra` decides: when
+  the call at `$ra - 8` is a `jal` to the faulting function, the caller is that call (`walk_fault`).
+  Captures are `always_inline` and keep the walker's call from being a tail call: a sibling call
+  leaves the capturing function without a `$ra` spill, and the walk could not decode it.
+- Ported from quake2-ps2's `exception_handler`, `stack_trace` and `scr_print`, with
+  doom3-bfg-ps2's fatal-error report and GS path reset (reuse.md).
 
 ## 3. Memory (`ember::mem`)
 

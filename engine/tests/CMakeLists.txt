@@ -20,6 +20,8 @@ ember_add_test_executable(ember-unit-tests
         unit/containers/pool_tests.cpp
         unit/containers/ring_buffer_tests.cpp
         unit/core_tests.cpp
+        unit/debug/callstack_tests.cpp
+        unit/debug/mips_unwind_tests.cpp
         unit/float_conv_tests.cpp
         unit/game/game_tests.cpp
         unit/hash_tests.cpp

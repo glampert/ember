@@ -321,4 +321,11 @@ void sleep_us(u32 microseconds);
 // Sleeps the calling thread for good (the fatal halt).
 [[noreturn]] void sleep_forever();
 
+#if EMBER_PLATFORM_PS2
+// Stops another thread until resumed; false if the kernel refused (no such thread, or the caller).
+// The crash report stops the main thread with it when another thread crashed, so main's next frame
+// cannot draw over the report (engine/ps2/debug/crash_report.cpp).
+bool suspend_thread(ThreadId id);
+#endif // EMBER_PLATFORM_PS2
+
 } // namespace ember::sys

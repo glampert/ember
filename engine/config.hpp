@@ -11,6 +11,8 @@
 //   EMBER_BUILD_DEBUG   EMBER_BUILD_PROFILE  EMBER_BUILD_RELEASE   EMBER_BUILD_LTO
 //   EMBER_ENABLE_ASSERTS  EMBER_ENABLE_LOG  EMBER_ENABLE_PROFILER  EMBER_ENABLE_IMGUI
 //   EMBER_ENABLE_MEM_TRACKING  EMBER_ENABLE_DEBUG_LINK  EMBER_ENABLE_TESTS  EMBER_ENABLE_ASAN
+//   EMBER_ENABLE_EXCEPTION_HANDLER  EMBER_ENABLE_CALLSTACK  EMBER_ENABLE_DEBUG_SCREEN  (PS2 only,
+//     D-51: on except in Release unless the build overrides them; always 0 on PC)
 //
 // One numeric setting, also always defined by CMake:
 //   EMBER_MEM_ARENA_MB  the general heap's arena cap in MiB (32-255; D-36)
@@ -29,11 +31,15 @@ static_assert(!(EMBER_BUILD_DEBUG && EMBER_BUILD_LTO), "LTO is for Profile/Relea
 static_assert(!(EMBER_BUILD_PROFILE && EMBER_ENABLE_ASSERTS), "Profile builds have no asserts");
 
 static_assert(EMBER_ENABLE_ASSERTS + EMBER_ENABLE_LOG + EMBER_ENABLE_PROFILER + EMBER_ENABLE_IMGUI +
-                      EMBER_ENABLE_MEM_TRACKING + EMBER_ENABLE_DEBUG_LINK + EMBER_ENABLE_TESTS + EMBER_ENABLE_ASAN >=
+                      EMBER_ENABLE_MEM_TRACKING + EMBER_ENABLE_DEBUG_LINK + EMBER_ENABLE_TESTS + EMBER_ENABLE_ASAN +
+                      EMBER_ENABLE_EXCEPTION_HANDLER + EMBER_ENABLE_CALLSTACK + EMBER_ENABLE_DEBUG_SCREEN >=
                   0,
               "every feature macro is defined");
 
 static_assert(!(EMBER_PLATFORM_PS2 && EMBER_ENABLE_ASAN), "ASan is PC only");
+static_assert(!(EMBER_PLATFORM_PC &&
+                (EMBER_ENABLE_EXCEPTION_HANDLER || EMBER_ENABLE_CALLSTACK || EMBER_ENABLE_DEBUG_SCREEN)),
+              "the exception handler, call stack and debug screen are PS2 only");
 static_assert(EMBER_MEM_ARENA_MB >= 32 && EMBER_MEM_ARENA_MB <= 255, "EMBER_MEM_ARENA_MB is 32 to 255");
 
 namespace ember

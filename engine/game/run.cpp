@@ -9,6 +9,7 @@
 #include "ember/engine/game/game.hpp"
 
 #include "ember/engine/config.hpp"
+#include "ember/engine/debug/crash.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/profile/frame_profiler.hpp"
@@ -32,6 +33,8 @@ static renderer::Renderer s_renderer;
 
 int run(Game& game, int argc, char** argv)
 {
+    // First, so a fault anywhere after it is reported.
+    debug::install_crash_handlers();
     mem::enter_main();
     sys::cmdline::init(argc, argv);
 

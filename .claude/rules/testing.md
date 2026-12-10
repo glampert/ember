@@ -170,10 +170,19 @@ proofs are in performance.md.
 
 ## Crash triage
 
-- Resolve addresses against the **same build's unstripped ELF** (`addr2line`, or `ember-run`'s
-  symbolizer on the log). Debug builds log a call stack after every fatal error and CPU exception and
-  halt on the crash screen; the runner stops the emulator at the FATAL line. On a console the log file
-  is the only report: fatal reports are written even with logging off.
+- Resolve addresses against the **same build's unstripped ELF**. `ember-run` does it for every
+  crash report it sees (the `#N 0x...` lines) and writes `crash.txt` in the run's folder; by hand,
+  `mips64r5900el-ps2-elf-addr2line -f -C -i -e <elf> <address>...`. Debug and Profile log the
+  registers and the call stack after every fatal error and CPU exception and halt on the red debug
+  screen (D-51, core.md §2); the runner reads the log up to `crash report end` and then stops the
+  emulator. On a console the log file is the only report: fatal reports reach every sink whatever
+  the filters say.
+- **Testing the reports:** `samples/crash-test` (`ember-run run build/ps2-debug/bin/crash-test.elf
+  -- --crash trap|smashed|thread|fatal|verify|assert|screen`) crashes on frame 30, while the renderer
+  has work queued. The agent checks the log and the symbolized frames (`crash_test_level_3`, `_2`,
+  `_1`, then `game::run`; a tail call can leave a function out, as GCC does with
+  `CrashTest::update`); the red screen and `screen`'s test page need the user's eyes. `screen`
+  waits forever, so run it with `--timeout`.
 - **Known flake, never engine code:** one to three `TLB Miss, pc=<same> addr=0x10|0x18` lines in
   `_request_end` (ps2sdk `sifrpc.c`, `SIF_CMD_RPC_END`) during `host:` file IO, or a wild `pc` below
   `.text` (e.g. `pc=0x82000 addr=0x0`). One HostFs RPC completed twice under PCSX2's faked IOP;

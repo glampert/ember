@@ -29,7 +29,7 @@ pub struct Options {
     pub timeout: Option<Duration>,
     /// Arguments for the ELF, passed with PCSX2's `-gameargs`.
     pub args: Vec<String>,
-    /// Test mode: stop at the summary line (or the first FATAL) and judge the run.
+    /// Test mode: stop at the summary line (or a FATAL report) and judge the run.
     pub test: bool,
 }
 
@@ -37,6 +37,8 @@ pub struct Options {
 pub struct Outcome {
     pub summary: Option<markers::TestSummary>,
     pub fatal: bool,
+    /// The frames of the crash report's call stack, in the log's order.
+    pub frames: Vec<markers::Frame>,
     pub emulator_fault: bool,
     pub timed_out: bool,
     /// The exit code from the engine's `Goodbye (exit code N)` line, if the program ended.
@@ -99,6 +101,7 @@ pub fn run(executable: &Path, options: &Options, interrupted: Arc<AtomicBool>) -
     let mut outcome = Outcome {
         summary: None,
         fatal: false,
+        frames: Vec::new(),
         emulator_fault: false,
         timed_out: false,
         exit_code: None,
@@ -107,17 +110,19 @@ pub fn run(executable: &Path, options: &Options, interrupted: Arc<AtomicBool>) -
     let mut tail = LogTail::new(log_path);
     let started = Instant::now();
     let mut stop_requested_at: Option<Instant> = None;
+    let mut report = ReportWait::default();
 
     loop {
         for line in tail.read_lines() {
             observe(&line, options.full_log, &mut outcome);
+            report.observe(&line);
         }
         if child.try_wait()?.is_some() {
             break;
         }
-        // A test run ends at its summary; any run ends at a FATAL line or when the program says
-        // goodbye (PCSX2 -batch would otherwise idle for 30-90 s before quitting).
-        let done = outcome.fatal
+        // A test run ends at its summary; any run ends at a complete FATAL report or when the
+        // program says goodbye (PCSX2 -batch would otherwise idle for 30-90 s before quitting).
+        let done = report.complete()
             || outcome.exit_code.is_some()
             || (options.test && outcome.summary.is_some());
         let timed_out = options
@@ -149,11 +154,41 @@ pub fn run(executable: &Path, options: &Options, interrupted: Arc<AtomicBool>) -
     Ok(outcome)
 }
 
+/// A fatal report runs over several FATAL lines (the message, the registers, the call stack) and
+/// ends with `crash report end` (engine/debug/crash.hpp). The run stops at that line, or after
+/// QUIET_AFTER_FATAL without another FATAL line, for a build or path that never sends it.
+#[derive(Default)]
+struct ReportWait {
+    last_fatal: Option<Instant>,
+    ended: bool,
+}
+
+const QUIET_AFTER_FATAL: Duration = Duration::from_secs(3);
+
+impl ReportWait {
+    fn observe(&mut self, line: &str) {
+        if markers::is_fatal(line) {
+            self.last_fatal = Some(Instant::now());
+            self.ended |= markers::is_crash_report_end(line);
+        }
+    }
+
+    fn complete(&self) -> bool {
+        self.ended
+            || self
+                .last_fatal
+                .is_some_and(|at| at.elapsed() >= QUIET_AFTER_FATAL)
+    }
+}
+
 fn observe(line: &str, full_log: bool, outcome: &mut Outcome) {
     if full_log || markers::is_engine_line(line) || markers::is_emulator_fault(line) {
         println!("{line}");
     }
     outcome.fatal |= markers::is_fatal(line);
+    if let Some(frame) = markers::parse_frame(line) {
+        outcome.frames.push(frame);
+    }
     outcome.emulator_fault |= markers::is_emulator_fault(line);
     if let Some(summary) = markers::parse_summary(line) {
         outcome.summary = Some(summary);
@@ -408,6 +443,34 @@ fn running_emulator() -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_is_complete_at_its_end_line() {
+        let mut report = ReportWait::default();
+        assert!(!report.complete());
+
+        report.observe("[    2.1] [EMBER] info game: frame 30");
+        assert!(!report.complete());
+
+        // The first FATAL line starts the report; the frames come after it.
+        report.observe(
+            "[    2.2] [EMBER] FATAL core: EE CPU EXCEPTION: Trap (cause 13), thread 1 (main)",
+        );
+        report.observe("[    2.2] [EMBER] FATAL core: #0 0x00140fc0");
+        assert!(!report.complete());
+
+        report.observe("[    2.3] [EMBER] FATAL core: crash report end");
+        assert!(report.complete());
+    }
+
+    #[test]
+    fn a_report_without_an_end_line_completes_after_quiet() {
+        let report = ReportWait {
+            last_fatal: Instant::now().checked_sub(QUIET_AFTER_FATAL),
+            ended: false,
+        };
+        assert!(report.complete());
+    }
 
     fn strings(args: &[&str]) -> Vec<String> {
         args.iter().map(|a| a.to_string()).collect()
