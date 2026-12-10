@@ -102,7 +102,7 @@ Log sinks:
   Fatal reports use `write_always`, so they reach it whatever the filters say.
 - **Debug link** and the **ImGui console**.
 
-Crash reports (PS2, `ember::debug`, D-51). Three features, each behind its own switch, on in
+Crash reports (PS2, `ember::debug`, D-51, D-52). Four features, each behind its own switch, on in
 Debug and Profile and off in Release unless the build overrides them (build.md ยง2.1):
 
 | Switch | Header | What it does |
@@ -110,6 +110,7 @@ Debug and Profile and off in Release unless the build overrides them (build.md ย
 | `EMBER_ENABLE_EXCEPTION_HANDLER` | `engine/debug/crash.hpp` | libeedebug's level 1 vectors catch TLB, address, bus, reserved-instruction, coprocessor, overflow and trap exceptions. The handler copies the registers at exception level, then resumes the faulting thread in the report on a 16 KiB stack of its own; a fault in the report retries it without the unwind. |
 | `EMBER_ENABLE_CALLSTACK` | `engine/debug/callstack.hpp` | `capture_callstack()` and `log_callstack()`: the call sites above the caller, innermost first, by MIPS prologue scanning (`engine/debug/mips_unwind.hpp`). |
 | `EMBER_ENABLE_DEBUG_SCREEN` | `engine/debug/screen.hpp` | `debug::screen`: 64x22 characters of an 8x8 font in a private frame buffer, with no renderer. `begin()` resets every path into the GS first (DMA, VIF1, VU1, GIF), so it works after the renderer wedged. A game may use it for a last message. |
+| `EMBER_ENABLE_GPU_DUMP` | `engine/debug/gpu.hpp` | The graphics path dumps. Every renderer wait on the path gives up after a second and calls `report_stall()`; a crash report adds the registers, and the rest when they show the path busy. |
 
 With the switches off, the headers' functions are empty inline stubs and nothing is linked.
 `debug::install_crash_handlers()` runs first in `game::run` and the test runner. A report comes
@@ -141,6 +142,35 @@ from `fatal_error`, a failed `EMBER_VERIFY`/`EMBER_ASSERT`, or an exception:
   leaves the capturing function without a `$ra` spill, and the walk could not decode it.
 - Ported from quake2-ps2's `exception_handler`, `stack_trace` and `scr_print`, with
   doom3-bfg-ps2's fatal-error report and GS path reset (reuse.md).
+- **Unwinding through `noreturn`.** A caller's frame is decoded from its call instruction, not its
+  return address: a call that ends a `noreturn` function (`report_stall`'s into `fatal_error`)
+  returns to the first instruction of the next function.
+
+**Graphics path dumps** (`ember::debug::gpu`, quake2-ps2's `pipeline_dump`). A dump reads, in order:
+
+1. The registers, raw and decoded:
+   - D1/D2 CHCR, MADR, QWC and TADR;
+   - VIF1 STAT, CODE, ERR, MARK, BASE, OFST, TOPS, TOP and ITOP;
+   - VPU-STAT;
+   - GIF STAT, TAG and P3TAG (read with the GIF paused);
+   - GS CSR.
+2. The VIF1 chain around `D1_TADR`. This is the qwords there, then the trail of tags from qword 0, with each VIFcode
+   decoded and each DIRECT's GIF packet followed to its end.
+3. The renderer's `describe_vu1`, which says:
+   - which program it started last;
+   - the batch head;
+   - whether the program's XGKICK packet ends with EOP.
+4. All 16 KiB of VU1 data memory as hex, read once into a snapshot so every part agrees.
+
+The decoders (`engine/debug/gpu_decode.hpp`) are pure and tested on both platforms. Three lines answer most stalls:
+
+| Line | What it means |
+|---|---|
+| `VIF1_STAT VEW=1` | VIF1 waits on a microprogram that is not ending; `VPU_STAT VBS1=1` confirms VU1 is still running. |
+| `GIF_STAT OPH=1` with its `APATH` | A GS packet has not reached EOP on that path. |
+| `D1_CHCR STR=1` | The chain itself has not finished. |
+
+`samples/crash-test --crash gif-stall|vu-stall` sends both kinds of stall through the renderer.
 
 ## 3. Memory (`ember::mem`)
 

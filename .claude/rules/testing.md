@@ -183,6 +183,13 @@ proofs are in performance.md.
   `_1`, then `game::run`; a tail call can leave a function out, as GCC does with
   `CrashTest::update`); the red screen and `screen`'s test page need the user's eyes. `screen`
   waits forever, so run it with `--timeout`.
+- **Graphics path stalls:** `--crash gif-stall` (a DIRECT whose GIF tag wants more data: `GIF_STAT
+  OPH=1 APATH=PATH2`, `VIF1_STAT VGW=1` at a FLUSH) and `--crash vu-stall` (an endless microprogram:
+  `VIF1_STAT VEW=1`, `VPU_STAT VBS1=1`, "last MSCAL was 1024"). Each dumps within about a second and
+  names `report_stall` <- `Backend::submit` <- `Renderer::end_frame`. **`vu-stall` needs PCSX2's
+  MTVU off** (`[EmuCore/Speedhacks] vuThread = false`, under the ini backup rule): with the VU thread
+  on, PCSX2 blocks the EE behind a VU1 that never ends, so no EE code runs and the watchdog never
+  fires. A console's EE keeps running.
 - **Known flake, never engine code:** one to three `TLB Miss, pc=<same> addr=0x10|0x18` lines in
   `_request_end` (ps2sdk `sifrpc.c`, `SIF_CMD_RPC_END`) during `host:` file IO, or a wild `pc` below
   `.text` (e.g. `pc=0x82000 addr=0x0`). One HostFs RPC completed twice under PCSX2's faked IOP;

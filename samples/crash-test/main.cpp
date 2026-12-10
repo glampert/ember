@@ -12,15 +12,19 @@
 //          verify   a failed EMBER_VERIFY
 //          assert   a failed EMBER_ASSERT (Debug; elsewhere it logs that asserts are off)
 //          screen   the debug screen's test page (every glyph, colours), then waits
+//          gif-stall  a GIF packet short of its data on PATH2: the renderer's next wait stalls
+//          vu-stall   a VU1 microprogram that never ends: the same
 //        Without --crash it runs on (--frames N ends it). The exception kinds are PS2 only: PCSX2
 //        skips a null access with a TLB Miss line instead of raising an exception, so the trap
-//        (teq $zero, $zero) is what reaches the handler. On PC they trap through the compiler and
-//        `screen` does nothing.
+//        (teq $zero, $zero) is what reaches the handler. On PC they trap through the compiler, and
+//        `screen` and the stalls do nothing. The stalls need EMBER_ENABLE_GPU_DUMP (D-52): the
+//        renderer then gives up after a second and dumps the graphics path.
 //
 //   ember-run run build/ps2-debug/bin/crash-test.elf -- --crash trap
 // ================================================================================================
 
 #include "ember/engine/assert.hpp"
+#include "ember/engine/debug/gpu.hpp"
 #include "ember/engine/debug/screen.hpp"
 #include "ember/engine/game/game.hpp"
 #include "ember/engine/log.hpp"
@@ -44,6 +48,8 @@ enum class Kind : u8
     Verify,
     Assert,
     Screen,
+    GifStall,
+    VuStall,
 };
 
 constexpr u32 kCrashFrame = 30;
@@ -59,8 +65,9 @@ Kind parse_kind(const char* name)
         Kind kind;
     };
     constexpr Entry kKinds[] = {
-        { "trap", Kind::Trap },     { "smashed", Kind::Smashed }, { "thread", Kind::Thread }, { "fatal", Kind::Fatal },
-        { "verify", Kind::Verify }, { "assert", Kind::Assert },   { "screen", Kind::Screen },
+        { "trap", Kind::Trap },     { "smashed", Kind::Smashed },    { "thread", Kind::Thread },
+        { "fatal", Kind::Fatal },   { "verify", Kind::Verify },      { "assert", Kind::Assert },
+        { "screen", Kind::Screen }, { "gif-stall", Kind::GifStall }, { "vu-stall", Kind::VuStall },
     };
 
     if (name == nullptr)
@@ -76,7 +83,9 @@ Kind parse_kind(const char* name)
         }
     }
 
-    fatal_error("crash-test: unknown --crash %s (trap, smashed, thread, fatal, verify, assert, screen)", name);
+    fatal_error("crash-test: unknown --crash %s (trap, smashed, thread, fatal, verify, assert, screen, "
+                "gif-stall, vu-stall)",
+                name);
 }
 
 void trap()
@@ -217,6 +226,14 @@ public:
             log::info(log::Channel::Game, "crash-test: the debug screen's test page is up; close PCSX2 to end");
             show_test_page();
             sys::sleep_forever();
+
+        case Kind::GifStall:
+        case Kind::VuStall:
+            debug::gpu::inject_fault(m_kind == Kind::GifStall ? debug::gpu::Fault::GifPacketOpen
+                                                              : debug::gpu::Fault::Vu1Loop);
+            log::info(log::Channel::Game, "crash-test: a broken packet goes out with this frame%s",
+                      EMBER_ENABLE_GPU_DUMP ? "" : " (not in this build: no EMBER_ENABLE_GPU_DUMP)");
+            break;
 
         case Kind::None: break;
         }

@@ -276,8 +276,11 @@ u32 walk_stack(const MemoryImage& code, const MemoryImage& stack, u32 pc, u32 sp
             break;
         }
 
+        // The caller's frame is decoded from the call, not the return address: a call that ends a
+        // noreturn function (report_stall's into fatal_error) returns to the first instruction of
+        // the next function, whose prologue the scan would read instead.
         sp += static_cast<u32>(layout.frame_size);
-        frame_pc = return_address;
+        frame_pc = return_address - kCallToReturn;
         frames[count] = return_address - kCallToReturn;
         ++count;
     }

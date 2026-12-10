@@ -284,6 +284,44 @@ EMBER_TEST(MipsUnwind, StopsAtAReturnOutsideTheCode)
     EMBER_CHECK_EQ(walk_stack(chain.code.image(), chain.stack.image(), chain.inner_pc, chain.inner_sp, frames), 1u);
 }
 
+EMBER_TEST(MipsUnwind, CallerEndingInANoreturnCall)
+{
+    // stalled (16-byte frame, $ra at 8) ends with a call that never returns, so its return address
+    // is the first instruction of next, whose prologue (64 bytes, $ra at 56) must not be read for
+    // stalled's frame. outer (32 bytes, $ra at 16) called stalled.
+    Code code;
+    code.emit(addiu_sp(-32));
+    code.emit(sd_ra(16));
+    const u32 outer_call = code.emit(jal(0));
+    code.emit(kNop);
+    const u32 outer_return = code.emit(ld_ra(16));
+    code.emit(kJrRa);
+    code.emit(addiu_sp(32));
+
+    code.emit(addiu_sp(-16));
+    code.emit(sd_ra(8));
+    const u32 noreturn_call = code.emit(jal(0));
+    code.emit(kNop);
+
+    code.emit(addiu_sp(-64)); // next, right after the delay slot
+    code.emit(sd_ra(56));
+    const u32 callee_pc = code.emit(kNop);
+
+    // The callee's frame (64 bytes, $ra at 56: next's layout, reused) holds stalled's return.
+    Stack stack;
+    const u32 callee_sp = kStackBase + 0x100u;
+    const u32 stalled_sp = callee_sp + 64u;
+    const u32 outer_sp = stalled_sp + 16u;
+    stack.store(callee_sp + 56u, noreturn_call + 8u);
+    stack.store(stalled_sp + 8u, outer_return);
+    stack.store(outer_sp + 16u, 0);
+
+    std::array<u32, 4> frames{};
+    EMBER_REQUIRE(walk_stack(code.image(), stack.image(), callee_pc, callee_sp, frames) == 2);
+    EMBER_CHECK_EQ(frames[0], noreturn_call);
+    EMBER_CHECK_EQ(frames[1], outer_call);
+}
+
 EMBER_TEST(MipsUnwind, FaultInAFramelessFunction)
 {
     // previous (a framed function), then leaf (no frame), then caller (32-byte frame, $ra at 16)

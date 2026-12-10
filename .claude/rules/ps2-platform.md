@@ -212,7 +212,9 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
 - To test the handler use an unconditional trap (`teq $zero, $zero`); `move $sp, $zero` first
   gives a smashed stack. A null load/store is useless in PCSX2: it logs `TLB Miss` and skips the
   access without raising an exception. `samples/crash-test` does all of these (testing.md).
-- **Unwinding traps.** A capture must not end in a tail call to the walker: `return
+- **Unwinding traps.** A call that ends a `noreturn` function returns to the first instruction of
+  the next function: decode the caller's frame from the call (`return address - 8`), never from
+  the return address (mips_unwind.cpp). A capture must not end in a tail call to the walker: `return
   walk(...)` compiled to `j walk` from a function that never spilled `$ra`, and the walk decoded
   nothing (`capture_callstack` uses the result after the call). An exception can strike where the
   function has no frame (a leaf, or a path GCC shrink-wrapped before the frame opens): the backward

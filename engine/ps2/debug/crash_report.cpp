@@ -23,6 +23,7 @@
 #include "ember/engine/debug/crash.hpp"
 
 #include "ember/engine/debug/callstack.hpp"
+#include "ember/engine/debug/gpu.hpp"
 #include "ember/engine/debug/mips_unwind.hpp"
 #include "ember/engine/debug/screen.hpp"
 #include "ember/engine/log.hpp"
@@ -126,6 +127,10 @@ EMBER_COLD_FN void append_frames(std::span<const usize> frames)
 // frames.
 [[noreturn]] EMBER_COLD_FN void finish_report(std::span<const usize> frames)
 {
+    // The graphics path as the crash left it (EMBER_ENABLE_GPU_DUMP): read now, since the screen
+    // resets VIF1, VU1 and the GIF.
+    gpu::dump_for_crash();
+
     if (!frames.empty())
     {
         log_callstack(frames);

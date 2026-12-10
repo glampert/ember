@@ -121,6 +121,13 @@ many of them (see testing.md): validate GS display, texture-precision and cohere
   drawing context, texture copies wait for the fence, a program's MPG chain is rewritten only after
   idle. Resetting a cursor inside a helper can overwrite an earlier draw; reserve storage first.
 - Device init resets/claims VIF1 and GIF along with the GS (CSR reset alone stalled PATH2 DIRECT).
+- **Every wait on the graphics path goes through the renderer's wait helpers** (`wait_vif1`,
+  `wait_gif`, `wait_gs_finish` in `engine/ps2/renderer/backend.cpp`; the M3 gfx layer keeps the
+  rule). With `EMBER_ENABLE_GPU_DUMP` they give up after a second and dump the path (D-52,
+  core.md §2); a bare `dma_channel_wait`/`draw_wait_finish` spin is a silent hang. A renderer
+  hands the dumps its chain and a `describe_vu1` through `debug::gpu::set_context`.
+- The GIF's tag registers (`GIF_TAG0-3`, `GIF_CNT`, `GIF_P3TAG`) are readable only while the GIF
+  is paused (`GIF_CTRL.PSE`); PCSX2 does not care, a console returns junk. Resume after.
 - Frame completion has three distinct events: construction flush, FINISH (rendering done) and
   vblank/scanout. A SIGNAL marker and FINISH differ. Double buffering is storage, not a completion
   proof; reuse a buffer only after its consumers retire.

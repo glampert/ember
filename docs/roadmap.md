@@ -134,6 +134,7 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [ ] `InputRecorder`/`InputPlayer`.
 - [x] Crash reports (D-51), PS2, each behind a switch (off in Release): EE exception handler,
       call stack collector, debug screen; symbolization in `ember-run`; `samples/crash-test`.
+      Graphics path dumps (D-52): renderer wait deadlines, registers, chain trail, VU1 memory.
 - [ ] `ember-mcp` v0.
 
 **Gate**

@@ -8,8 +8,9 @@
 // (canvas_triangles.vusl), which transforms them to the GS window and XGKICKs them; then the EE
 // waits for vsync, asleep on a semaphore the VBLANK_S interrupt signals, so lower-priority threads
 // run meanwhile (system.md §1.1). Every transfer completes before the next one starts, and there
-// is a single frame buffer. Ember's own gfx layer (gs::Device, dma::DisplayList, pipelined frames, double
-// buffering) replaces all of this in milestone M3.
+// is a single frame buffer. With EMBER_ENABLE_GPU_DUMP every wait on the graphics path gives up after
+// about a second and dumps it (engine/debug/gpu.hpp, D-52). Ember's own gfx layer (gs::Device, dma::DisplayList,
+// pipelined frames, double buffering) replaces all of this in milestone M3.
 //
 // Derived from oxide-vcl: samples/hello_triangle/main.cpp (MIT OR Apache-2.0).
 // ================================================================================================
@@ -17,17 +18,21 @@
 #include "ember/engine/renderer/backend.hpp"
 
 #include "ember/engine/assert.hpp"
+#include "ember/engine/debug/gpu.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/ps2/sys/interrupt.hpp"
 #include "ember/engine/renderer/batching.hpp"
 #include "ember/engine/sys/thread.hpp"
+#include "ember/engine/time/time.hpp"
 
 #include <dma.h>
 #include <draw.h>
 #include <draw3d.h>
+#include <ee_regs.h>
 #include <gif_tags.h>
 #include <graph.h>
 #include <gs_gp.h>
+#include <gs_privileged.h>
 #include <gs_psm.h>
 #include <packet2.h>
 #include <packet2_utils.h>
@@ -45,6 +50,9 @@ namespace ember::renderer
 {
 namespace
 {
+
+// ------------------------------------------------------------------------------------------------
+// Backend internal state
 
 namespace vu = vusl::CanvasTriangles;
 
@@ -77,6 +85,16 @@ struct State
 static State s_state;
 static vu::Screen s_screen;
 static TriangleBatch s_batch;
+
+#if EMBER_ENABLE_GPU_DUMP
+// The micro address of the last MSCAL that went out, for the dumps: the chain buffer is reused for
+// every batch, so the trail sees only the MSCALs of the chain in flight. Set once a chain is
+// through.
+static u32 s_last_program = 0;
+#endif // EMBER_ENABLE_GPU_DUMP
+
+// ------------------------------------------------------------------------------------------------
+// V-blank handlers
 
 // The vsync wait. Without the handler (setup failed) it falls back to libgraph's spin.
 constinit static sys::Semaphore s_vblank;
@@ -131,6 +149,75 @@ void wait_vblank()
 #endif // EMBER_ENABLE_ASSERTS
 }
 
+// ------------------------------------------------------------------------------------------------
+// The graphics path's waits
+
+// Every wait on the path goes through these. With EMBER_ENABLE_GPU_DUMP one that outlasts a second
+// is a stall, not slow hardware: a frame's drawing takes tens of microseconds and a frame 16 ms
+// (quake2-ps2's figure), and a second is well inside COP0 Count's 14.6 s wrap. The dump then
+// shows a microprogram that did not end, a GS packet that never reached EOP, or a chain that did
+// not finish, while the registers still hold it. Without the switch they are libdma's and
+// libdraw's own waits, with no deadline.
+
+constexpr u32 kDmaChcrStart = 1u << 8; // Dn_CHCR.STR: set while the channel transfers
+constexpr u32 kGsCsrFinish = 1u << 1;  // CSR.FINISH: the GS drew everything before a FINISH
+
+#if EMBER_ENABLE_GPU_DUMP
+constexpr u32 kStallCycles = time::kCyclesPerSecond;
+
+template<typename Done>
+void wait_until(Done done, const char* what)
+{
+    const u32 start = time::cycles();
+    while (!done())
+    {
+        if (time::cycles() - start >= kStallCycles) [[unlikely]]
+        {
+            debug::gpu::report_stall(what);
+        }
+    }
+}
+#endif // EMBER_ENABLE_GPU_DUMP
+
+// VIF1's DMA channel (VU1 batches, microprogram uploads).
+void wait_vif1(const char* what)
+{
+#if EMBER_ENABLE_GPU_DUMP
+    wait_until([] { return (*R_EE_D1_CHCR & kDmaChcrStart) == 0; }, what);
+#else // EMBER_ENABLE_GPU_DUMP
+    static_cast<void>(what);
+    dma_channel_wait(DMA_CHANNEL_VIF1, 0);
+#endif
+}
+
+// The GIF's DMA channel (PATH3: GS state, clears).
+void wait_gif(const char* what)
+{
+#if EMBER_ENABLE_GPU_DUMP
+    wait_until([] { return (*R_EE_D2_CHCR & kDmaChcrStart) == 0; }, what);
+#else  // EMBER_ENABLE_GPU_DUMP
+    static_cast<void>(what);
+    dma_wait_fast();
+#endif // EMBER_ENABLE_GPU_DUMP
+}
+
+// The GS's FINISH event, then acknowledged, as libdraw's draw_wait_finish does.
+void wait_gs_finish(const char* what)
+{
+    volatile u64* const csr = GS_REG_CSR;
+
+#if EMBER_ENABLE_GPU_DUMP
+    wait_until([csr] { return (*csr & kGsCsrFinish) != 0; }, what);
+#else  // EMBER_ENABLE_GPU_DUMP
+    static_cast<void>(what);
+    while ((*csr & kGsCsrFinish) == 0)
+    {
+    }
+#endif // EMBER_ENABLE_GPU_DUMP
+
+    *csr = *csr | kGsCsrFinish;
+}
+
 void upload_vu_program()
 {
     const ::u32 size =
@@ -141,7 +228,7 @@ void upload_vu_program()
     packet2_utils_vu_add_end_tag(packet);
 
     dma_channel_send_packet2(packet, DMA_CHANNEL_VIF1, 1);
-    dma_channel_wait(DMA_CHANNEL_VIF1, 0);
+    wait_vif1("VIF1 chain (the microprogram upload)");
     packet2_free(packet);
 }
 
@@ -181,7 +268,7 @@ void init_gs(u16 width, u16 height)
     packet2_update(packet, draw_finish(packet->next));
 
     dma_channel_send_packet2(packet, DMA_CHANNEL_GIF, 1);
-    dma_wait_fast();
+    wait_gif("GIF DMA (the GS setup)");
     packet2_free(packet);
 }
 
@@ -212,8 +299,8 @@ void clear(Color color)
     packet2_update(packet, draw_finish(packet->next));
 
     dma_channel_send_packet2(packet, DMA_CHANNEL_GIF, 1);
-    dma_wait_fast();
-    draw_wait_finish();
+    wait_gif("GIF DMA (the clear)");
+    wait_gs_finish("GS FINISH (the clear)");
 }
 
 // Sends one batch to VU1 and runs the program. The leading FLUSH waits for the previous batch's
@@ -251,10 +338,104 @@ void draw_batch(const CanvasVertex* vertices, u32 count)
     packet2_utils_vu_add_end_tag(packet);
 
     dma_channel_send_packet2(packet, DMA_CHANNEL_VIF1, 1); // Flushes the data cache: the REFs read EE memory.
-    dma_channel_wait(DMA_CHANNEL_VIF1, 0);
+    wait_vif1("VIF1 chain (a CanvasTriangles batch)");
+
+#if EMBER_ENABLE_GPU_DUMP
+    s_last_program = 0; // only once the chain is through: a stall at its FLUSH is before its MSCAL
+#endif                  // EMBER_ENABLE_GPU_DUMP
 }
 
+#if EMBER_ENABLE_GPU_DUMP
+
+// Where send_fault puts its endless microprogram: in micro memory past CanvasTriangles.
+constexpr u32 kLoopAddress = 1024;
+
+// For the graphics path dumps: what CanvasTriangles was doing. The layout is the generated
+// header's: the batch at kBatchAddress, its count in qword 0's w lane, the XGKICK packet at
+// BatchPacket(count) (a tag, then two qwords per vertex).
+EMBER_COLD_FN void describe_vu1(s32 last_mscal)
+{
+    const char* const program = s_last_program == 0              ? "CanvasTriangles"
+                                : s_last_program == kLoopAddress ? "the injected endless loop"
+                                                                 : "unknown";
+    log::write_always(log::Level::Fatal, log::Channel::Core,
+                      "VU1: the renderer's last MSCAL was %u (%s); the chain's last MSCAL %d", s_last_program, program,
+                      last_mscal);
+
+    const u32 count = debug::gpu::vu1_data_word(vu::kBatchAddress, 3) & 0xFFFFu;
+    log::write_always(log::Level::Fatal, log::Channel::Core,
+                      "VU1: the CanvasTriangles batch at qword %u holds %u vertices",
+                      static_cast<u32>(vu::kBatchAddress), count);
+
+    if (count == 0 || count > kMaxBatchVertices)
+    {
+        log::write_always(log::Level::Fatal, log::Channel::Core,
+                          "VU1: THE BATCH COUNT IS %u, NOT 3..%u: something overwrote the batch head", count,
+                          kMaxBatchVertices);
+    }
+    else
+    {
+        const u32 packet = static_cast<u32>(vu::kBatchAddress + vu::BatchPacket(count));
+        debug::gpu::dump_vu1_gif_packet("CanvasTriangles' XGKICK packet", packet,
+                                        static_cast<u32>(vu::kPacketQwords) + 2 * count);
+    }
+
+    debug::gpu::dump_vu1_data("the screen and the batch head", vu::kScreenAddress, 4);
+}
+
+// samples/crash-test's broken packets (debug::gpu::inject_fault), sent through the renderer's own
+// VIF1 path so its next wait meets a real stall.
+EMBER_COLD_FN void send_fault(debug::gpu::Fault fault)
+{
+    // A microprogram that branches to itself, as dvp-as assembles `nop b loop` then `nop nop` (its
+    // delay slot): each instruction is its lower word, then its upper. Placed in micro memory past
+    // CanvasTriangles.
+    alignas(16) static u32 s_loop_program[4] = { 0x400007FFu, 0x000002FFu, 0x8000033Cu, 0x000002FFu };
+    static_assert(vu::kInstructions <= kLoopAddress, "the loop must not overwrite CanvasTriangles");
+
+    packet2_t* packet = s_state.vif_packet;
+    packet2_reset(packet, 0);
+
+    switch (fault)
+    {
+    case debug::gpu::Fault::GifPacketOpen:
+        // A DIRECT of 2 qwords whose IMAGE tag wants 8: the GIF holds PATH2 open for the rest,
+        // and the next batch's FLUSH waits for it.
+        log::warning(log::Channel::Renderer, "injecting a fault: a GIF packet short of its data on PATH2");
+        packet2_chain_open_cnt(packet, 0, 0, 0);
+        packet2_vif_nop(packet, 0);
+        packet2_vif_open_direct(packet, 0);
+        packet2_add_2x_s64(packet, static_cast<s64>(GIF_SET_TAG(8, 1, 0, 0, GIF_FLG_IMAGE, 0)), 0);
+        packet2_add_2x_s64(packet, 0, 0);
+        packet2_vif_close_direct_manual(packet, 2);
+        packet2_chain_close_tag(packet);
+        break;
+
+    case debug::gpu::Fault::Vu1Loop:
+        // VU1 never ends: the next batch's FLUSH waits for it.
+        log::warning(log::Channel::Renderer, "injecting a fault: a VU1 microprogram that never ends");
+        packet2_vif_add_micro_program(packet, kLoopAddress, s_loop_program, s_loop_program + 4);
+        packet2_chain_open_cnt(packet, 0, 0, 0);
+        packet2_vif_nop(packet, 0);
+        packet2_vif_mscal(packet, kLoopAddress, 0);
+        packet2_chain_close_tag(packet);
+        break;
+
+    case debug::gpu::Fault::None: return;
+    }
+
+    packet2_utils_vu_add_end_tag(packet);
+    dma_channel_send_packet2(packet, DMA_CHANNEL_VIF1, 1); // flushes the data cache: the MPG REFs it
+    wait_vif1("VIF1 chain (the injected fault)");
+    s_last_program = fault == debug::gpu::Fault::Vu1Loop ? kLoopAddress : s_last_program;
+}
+
+#endif // EMBER_ENABLE_GPU_DUMP
+
 } // namespace
+
+// ------------------------------------------------------------------------------------------------
+// Backend
 
 bool Backend::init(const Config& config, sys::Window& /*window*/)
 {
@@ -276,6 +457,16 @@ bool Backend::init(const Config& config, sys::Window& /*window*/)
     s_state.vif_packet = packet2_create(16, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
     EMBER_VERIFY(s_state.gif_packet != nullptr && s_state.vif_packet != nullptr);
 
+    // The dumps walk the VIF1 chain to where the DMAC stopped (engine/debug/gpu.hpp).
+    debug::gpu::Context dump_context;
+    dump_context.chain = { static_cast<const Qword*>(static_cast<const void*>(s_state.vif_packet->base)),
+                           s_state.vif_packet->max_qwords_count };
+#if EMBER_ENABLE_GPU_DUMP
+    dump_context.describe_vu1 = &describe_vu1;
+#endif // EMBER_ENABLE_GPU_DUMP
+
+    debug::gpu::set_context(dump_context);
+
     // Generated constants are std::uint32_t (unsigned long on the EE): cast for printf.
     log::info(log::Channel::Renderer,
               "GS %ux%u PSMCT32, VU1 program CanvasTriangles (%u instructions, %u vertices per batch)",
@@ -294,6 +485,7 @@ void Backend::shutdown()
     }
 
     shutdown_vblank_wait();
+    debug::gpu::set_context({});
     packet2_free(s_state.vif_packet);
     packet2_free(s_state.gif_packet);
     s_state.vif_packet = nullptr;
@@ -307,6 +499,10 @@ void Backend::submit(const FrameData& frame)
     EMBER_ASSERT(m_initialized);
 
     clear(frame.clear_color);
+
+#if EMBER_ENABLE_GPU_DUMP
+    send_fault(debug::gpu::take_fault());
+#endif // EMBER_ENABLE_GPU_DUMP
 
     u32 done = 0;
     while (done < frame.vertex_count)

@@ -9,6 +9,7 @@ add_library(ember_engine STATIC
     assert.cpp
     compression/compression.cpp
     containers/fixed_string.cpp
+    debug/gpu_decode.cpp
     debug/mips_unwind.cpp
     float_conv.cpp
     log.cpp
@@ -75,6 +76,9 @@ if(EMBER_PLATFORM_PS2)
     endif()
     if(EMBER_ENABLE_DEBUG_SCREEN)
         target_sources(ember_engine PRIVATE ps2/debug/font.cpp ps2/debug/screen.cpp)
+    endif()
+    if(EMBER_ENABLE_GPU_DUMP)
+        target_sources(ember_engine PRIVATE ps2/debug/gpu.cpp)
     endif()
     if(EMBER_ENABLE_EXCEPTION_HANDLER)
         # libeedebug replaces the EE's level 1 exception vectors (ps2/debug/crash_report.cpp).
