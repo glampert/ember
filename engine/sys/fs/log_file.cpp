@@ -14,6 +14,9 @@
 //              reach the file once the appender's memory is back (game::run's ledger check).
 //   Off        a write failed, or there is no user/ to write to.
 //
+// Builds without logging (EMBER_ENABLE_LOG 0, Release) compile all of it out: --log-file then
+// creates no file.
+//
 // Derived from doom3-bfg-ps2: src/ps2/debug/log_mirror.cpp (a boot buffer until the root is known,
 // one open/append/close per flush, off at the first failure). Only close puts data on a FAT drive
 // (iop.md), so the file never stays open between flushes.
@@ -31,6 +34,9 @@
 
 namespace ember::sys::fs
 {
+
+#if EMBER_ENABLE_LOG
+
 namespace
 {
 
@@ -291,4 +297,27 @@ EMBER_COLD_FN void log_file_unavailable(const char* reason)
 }
 
 } // namespace detail
+
+#else // !EMBER_ENABLE_LOG
+
+// Logging is compiled out: no sink, no buffer, and no file, not even an empty one.
+void begin_log_file(const char*) {}
+void end_log_file() {}
+
+bool log_file_active()
+{
+    return false;
+}
+
+namespace detail
+{
+
+void attach_log_file() {}
+void detach_log_file() {}
+void log_file_unavailable(const char*) {}
+
+} // namespace detail
+
+#endif // EMBER_ENABLE_LOG
+
 } // namespace ember::sys::fs

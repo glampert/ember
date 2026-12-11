@@ -120,6 +120,8 @@ fatal report reaches each destination before the program halts; at most `kMaxSin
   - The first failure turns it off. Fatal reports use `write_always`, so they reach it whatever the
     filters say, and its `flush` drains every appender (the frame log too) for up to 2 s. A crash
     on the writer's own thread skips the file rather than wait for a job that cannot finish.
+  - Builds without logging (`EMBER_ENABLE_LOG` 0, Release) compile it out: `--log-file` creates
+    no file, and fatal reports there reach stdout and the screen only.
 - **Debug link** and the **ImGui console**.
 
 Crash reports (PS2, `ember::debug`, D-51, D-52). Four features, each behind its own switch, on in

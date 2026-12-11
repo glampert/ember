@@ -316,6 +316,8 @@ EMBER_TEST(Fs, WriteMakesParentFolders)
     EMBER_CHECK(!fs::remove_directory("user/")); // a mount's root
 }
 
+#if EMBER_ENABLE_LOG
+
 EMBER_TEST(Fs, LogFileGetsBufferedThenLiveLines)
 {
     const char* path = "user/fs-tests/test.log";
@@ -389,6 +391,23 @@ EMBER_TEST(Fs, LogFileOffWithoutUser)
     fs::end_log_file();
     EMBER_CHECK(!fs::exists(path));
 }
+
+#else // !EMBER_ENABLE_LOG
+
+EMBER_TEST(Fs, LogFileCompiledOut)
+{
+    // Release: --log-file asks for a file, but there is nothing to log, so none is created.
+    const char* path = "user/fs-tests/release.log";
+    fs::begin_log_file("fs-tests/release.log");
+    EMBER_CHECK(!fs::log_file_active());
+    ember::log::write_always(ember::log::Level::Info, ember::log::Channel::Test, "goes nowhere");
+    fs::detail::attach_log_file();
+    fs::detail::detach_log_file();
+    fs::end_log_file();
+    EMBER_CHECK(!fs::exists(path));
+}
+
+#endif // EMBER_ENABLE_LOG
 
 // ------------------------------------------------------------------------------------------------
 // AsyncReader

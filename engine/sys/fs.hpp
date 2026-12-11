@@ -107,10 +107,10 @@ bool directory_exists(const ResolvedPath& path);
 bool make_directory(const ResolvedPath& path); // true when it exists afterwards
 
 // The log file (core.md §2): a log sink that buffers lines (16 KiB) until init() mounts user/,
-// then writes them to user/<file_name> ("ember.log" when null) and appends every later line,
-// opening and closing the file each time (only close persists data on FAT, iop.md). Opt-in: about
-// 23 ms a line on a console over USB. The first failure turns it off. Call before sys::boot so the
-// boot lines reach the file.
+// then writes them to user/<file_name> ("ember.log" when null) through an Appender, whose
+// BackgroundWriter flushes them off the main thread; after shutdown() each line is appended
+// directly. The first failure turns it off. Call before sys::boot so the boot lines reach the
+// file. Without EMBER_ENABLE_LOG (Release) these do nothing and no file is created.
 void begin_log_file(const char* file_name);
 void end_log_file();
 bool log_file_active(); // registered and not turned off
