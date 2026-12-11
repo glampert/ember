@@ -12,11 +12,15 @@
 //        progress, writing and reading: an emulated USB drive moves ~150 KiB/s.
 //
 //   fs-soak [--file-mib N] [--read-mib N] [--seed N]     (defaults 64, 256, 1)
+//           [--log-lines N]   N log lines a frame while it reads, inside a "log lines" profile
+//                             scope: with --log-file and --frame-log, what logging costs main
+//                             and the loader (the log file's appender, system.md §1.2)
 // ================================================================================================
 
 #include "ember/engine/game/game.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
+#include "ember/engine/profile/frame_profiler.hpp"
 #include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/fs.hpp"
 #include "ember/engine/sys/fs/async_reader.hpp"
@@ -86,6 +90,7 @@ public:
         m_file_bytes = sys::cmdline::flag_u32("--file-mib", 64) * 1024ull * 1024ull;
         m_target_bytes = sys::cmdline::flag_u32("--read-mib", 256) * 1024ull * 1024ull;
         m_random = sys::cmdline::flag_u32("--seed", 1);
+        m_log_lines = sys::cmdline::flag_u32("--log-lines", 0);
         if (m_random == 0)
         {
             m_random = 1;
@@ -126,8 +131,18 @@ public:
         return true;
     }
 
-    void update(const game::FrameInfo&) override
+    void update(const game::FrameInfo& frame) override
     {
+        if (m_log_lines > 0 && !m_reported)
+        {
+            EMBER_PROFILE_SCOPE("log lines");
+            for (u32 i = 0; i < m_log_lines; ++i)
+            {
+                log::info(log::Channel::Game, "fs-soak: log line %u of frame %u, %llu MiB checked so far", i,
+                          frame.index, m_landed >> 20);
+            }
+        }
+
         for (Request& request : m_requests)
         {
             if (request.ticket.valid())
@@ -366,6 +381,7 @@ private:
     const char* m_pattern_path = kUserPatternPath;
     u32 m_random = 1;
     u32 m_failures = 0;
+    u32 m_log_lines = 0;
     bool m_reported = false;
 };
 

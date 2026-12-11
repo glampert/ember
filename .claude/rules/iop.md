@@ -89,9 +89,11 @@ EE-side DMA and cache rules are in ps2-platform.md.
   fileXio and newlib descriptors.
 - **Only `close()` puts a file on a FAT drive**: FatFs keeps the last partial sector in its own buffer
   and updates the directory size on `f_sync`/`f_close`; bdmfs_fatfs `sync` returns EIO and `fsync()`
-  is ENOSYS. A file open across power-off can come back empty. Hence the log file opens, appends and
-  closes on every line, ~23 ms per line on a console: keep file logging opt-in and off during
-  captures. Check close/sync results and disable logging on failure.
+  is ENOSYS. A file open across power-off can come back empty. Hence every flush of an Appender's
+  `FileTarget` (the log file, the frame log) opens, appends and closes, on the BackgroundWriter's
+  thread (system.md §1.2). Done per line on main it cost ~23 ms a line on a console; batched
+  there, main pays a copy, and a flush waits for an idle loader. Check close/sync results and
+  disable logging on failure.
 - A USB read ends at a cluster boundary (FatFs `f_read`) and usbmass_bd caps a SCSI command at 128
   sectors (64 KB); a stick with 8 KB clusters yields 8 KB commands. Format sticks with 32 KB
   clusters when measuring. BDM caches reads under 8 sectors.

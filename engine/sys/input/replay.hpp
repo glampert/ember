@@ -36,11 +36,6 @@
 
 #include <span>
 
-namespace ember::sys::fs
-{
-class AsyncReader;
-}
-
 namespace ember::sys::input
 {
 
@@ -198,10 +193,9 @@ private:
 class InputReplay final : public game::InputHook
 {
 public:
+    // The keyboard skips polls while a loader reads or a flush is written
+    // (fs::loaders_busy(), sys::background_writer_busy(); Keyboard::update).
     InputReplay(Pads* pads, Keyboard* keyboard);
-
-    // The game's background reader, so the keyboard skips polls while it reads (Keyboard::update).
-    void set_loader(const fs::AsyncReader* loader) { m_loader = loader; }
 
     // What the hook's start() does from the command line, for code that drives it directly (a
     // smoketest). Each before start().
@@ -226,7 +220,6 @@ private:
 
     Pads* m_pads;
     Keyboard* m_keyboard;
-    const fs::AsyncReader* m_loader = nullptr;
 
     InputRecorder m_recorder;
     InputPlayer m_player;

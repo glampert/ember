@@ -201,8 +201,11 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [ ] Bitmap fonts and HUD.
 - [ ] `ember-mcp` v0 (moved from M2): an MCP server over `ember-run` and the logs, with VRAM
       captures (M3) so an agent can check a frame without a person looking.
+- [x] Frame log (D-54, pulled forward): binary rows through an `Appender` and its
+      BackgroundWriter, `--frame-log`, `EMBER_PROFILE_COUNTER`, decoded by `ember-prof summary`/`csv`.
+      The log file flushes through the same writer; stdout is a sink, off on a standalone console.
 - [ ] ImGui on both platforms with pad navigation; profiler, memory and VRAM windows; GPU
-      sampler; frame log.
+      sampler.
 
 **Gate**
 - The graybox level plus 8 skinned characters run at 60 fps NTSC / 50 PAL on hardware, in the

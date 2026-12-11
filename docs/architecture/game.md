@@ -33,10 +33,10 @@ static (off the 256 KiB main stack) and calls `ember::game::run(game, argc, argv
 ```
 crash handlers ─▶ config() ─▶ [log file] ─▶ sys::boot ─▶ fs::init ─▶ sys::Window::init ─▶ renderer::Renderer::init ─▶ Game::init
     loop:  window.poll_events ─▶ input.begin_frame ─▶ Game::update ─▶ input.end_frame(state_hash)
-           ─▶ begin_frame ─▶ Game::render ─▶ end_frame
+           ─▶ begin_frame ─▶ Game::render ─▶ end_frame ─▶ frame log row ─▶ sys::update_appenders
            until request_quit(), the window closes (PC: close button or Esc) or --frames N
-      (after Game::init: sys::release_boot_data)
-Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown ─▶ fs::shutdown
+      (after Game::init: sys::release_boot_data, then --frame-log starts)
+frame log stop ─▶ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown ─▶ fs::shutdown (log file: Direct)
 ```
 
 - **Pacing.** `end_frame()` waits for vsync on PS2 and presents through a FIFO swapchain on PC,
@@ -47,6 +47,8 @@ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::shutdown ─▶ fs::shut
   (input poll and `Game::update`), `render` and `present` (`end_frame()`, which holds the PS2's
   vsync wait). In profiler builds (Debug, Profile) the loop logs a report after `Ran N frames`:
   the mean and maximum frame time and the slowest frame's scopes ([core.md §7](core.md#7-time-and-profiling)).
+  `--frame-log user/frames.eflg` also writes every frame's scopes and counters as a binary row
+  (core.md §7.3), and `sys::update_appenders()` starts the flushes its interval made due.
 - **Hooks are virtual** (one call per hook per frame), as `world::System` is (D-19, D-26).
 - **`--frames N`** ends the run after N frames (smoketests, CI); 0 or absent runs until quit.
   The scan starts at `argv[0]`: PCSX2's `-gameargs "--frames N"` passes the arguments with no

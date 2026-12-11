@@ -33,7 +33,7 @@ namespace
 {
 
 // Indexed by ThreadPriority. ps2sdk's InitThread puts main() at 1; its helper thread is at 0.
-constexpr s32 kKernelPriorities[] = { 0, 1, 2, 3, 4, 127 };
+constexpr s32 kKernelPriorities[] = { 0, 1, 2, 3, 4, 5, 127 };
 static_assert(array_length(kKernelPriorities) == static_cast<int>(ThreadPriority::Idle) + 1);
 
 #if EMBER_ENABLE_MEM_TRACKING

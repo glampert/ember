@@ -163,6 +163,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-prof"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+]
+
+[[package]]
 name = "ember-run"
 version = "0.1.0"
 dependencies = [

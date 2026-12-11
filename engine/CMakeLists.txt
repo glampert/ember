@@ -21,13 +21,17 @@ add_library(ember_engine STATIC
     mem/heap.cpp
     mem/ledger.cpp
     mem/linear_arena.cpp
+    profile/frame_log.cpp
     profile/frame_profiler.cpp
     string_id.cpp
+    sys/appender.cpp
+    sys/background_writer.cpp
     sys/boot.cpp
     sys/cmdline.cpp
     sys/fs/async_reader.cpp
     sys/fs/disc_reader.cpp
     sys/fs/file.cpp
+    sys/fs/file_target.cpp
     sys/fs/log_file.cpp
     sys/fs/memory_card_tracker.cpp
     sys/input/input.cpp

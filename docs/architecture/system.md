@@ -16,7 +16,7 @@ uses `std::thread`, plus a counting semaphore built from `std::mutex` and
 namespace ember::sys {
 using ThreadId = u64;  ThreadId current_thread_id();     // nonzero, stable, distinct between live threads
 
-enum class ThreadPriority : u8 { HiresPass, Main, Loader, Network, Save, Idle };   // §1.1
+enum class ThreadPriority : u8 { HiresPass, Main, Loader, Network, BackgroundWriter, Save, Idle };   // §1.1
 
 class Semaphore final {            // pinned (the PC mutex cannot move)
 public:
@@ -110,7 +110,8 @@ carries out `iWakeupThread` and friends for interrupt handlers) runs at 0.
 | Main | 1 | always, except while it sleeps (vsync, `aio` wait, SIF RPC) |
 | Loader | 2 | main sleeps (the vsync wait sleeps on a semaphore, never spins) |
 | Network / debug link | 3 | main and loader both sleep |
-| Save (`sys::save`) | 4 | main, loader and network all sleep: compression and card commands never delay a read |
+| BackgroundWriter (`sys::Appender`, §1.2) | 4 | main, loader and network all sleep: the log file's and frame log's flushes |
+| Save (`sys::save`) | 5 | every thread above sleeps: compression and card commands never delay a read |
 | Idle | 127 | nothing else is ready |
 
 `Thread.PriorityContract` checks this in PCSX2, which runs the real kernel: a Loader thread has
@@ -123,6 +124,54 @@ Other rules carried over:
   interrupt mask on the way out, because the INTC is edge-triggered. Read the mask with
   `GsGetIMR`: `GsPutIMR` returns the new mask, not the old one.
 - ps2sdk uses timers T2 and T3. T0 and T1 are free for Ember; T1 is the hi-res H-blank counter.
+
+### 1.2 Buffered output (`engine/sys/appender.hpp`, `ember::sys`, D-54)
+
+Output that must not stall the frame: main copies bytes into a buffer, and one background thread
+hands them to the device.
+
+```cpp
+class AppendTarget {                     // where the bytes go: a file today, a network link later
+    virtual bool begin() = 0;            // main, in Appender::start: create or truncate, connect
+    virtual bool write(std::span<const u8> bytes) = 0;  // the BackgroundWriter: one flush
+    virtual void end() {}                // main, in Appender::stop
+    virtual bool yields_to_loader() const { return true; }
+};
+struct AppenderConfig { u32 buffer_bytes = 64 * 1024; mem::Tag tag = mem::Tag::Debug; u32 flush_interval_ms = 1000; };
+class Appender {                         // main thread; pinned
+    explicit Appender(AppendTarget& target);
+    bool start(const AppenderConfig& config);   bool started() const;
+    bool append(std::span<const u8> bytes);     // a copy; false: dropped (counted)
+    std::span<u8> reserve(u32 bytes);  void commit(u32 bytes);   // in-place encoding
+    void update();                              // the interval policy
+    bool drain(u32 timeout_ms);  void stop();
+    bool failed() const;  AppenderStats stats() const;  u64 take_dropped();
+};
+void update_appenders();                 // game::run, once a frame
+bool drain_appenders(u32 timeout_ms);    // the fatal path (the log file's flush)
+bool background_writer_busy();           // a flush is being written
+```
+
+- **Double buffer.** Two halves (64-byte aligned, the config's tag), allocated by `start`. Main
+  fills one; a flush hands it to the writer and main fills the other. One half per appender is in
+  flight at most; when both are taken, bytes are dropped and counted (`take_dropped` lets the owner
+  write a note), never waited for.
+- **Policy** (`detail::decide_flush`, pure): a flush is due when a half is half full or holds bytes
+  older than the interval. It starts only when the target does not yield to the loader or no
+  `fs::AsyncReader` has a request queued (`fs::loaders_busy()`, §3.4): both go through the IOP's
+  file server, which serves one request at a time, and fileXio's EE client holds one lock for a
+  whole call. At 7/8 full it starts anyway (counted as forced). So the loader waits behind at most
+  one flush, and only one it could not avoid.
+- **The BackgroundWriter** (`engine/sys/background_writer.hpp`): one thread for every appender, at
+  `ThreadPriority::BackgroundWriter`, with an 8 KiB stack (`Tag::Fs`). The first `start` starts it
+  and the last `stop` joins it, so a run that writes nothing has no thread and no buffers. Jobs run
+  one after another; each is one `AppendTarget::write` of a whole half, timed for the stats. It
+  never logs or allocates: a failed write marks the appender, and main stops writing to it.
+- **Fatal paths.** `drain` and the locks it takes have deadlines: a crash report may run while main
+  is suspended holding the writer's lock, or on the writer's own thread (then `drain` returns
+  false at once).
+- **Users:** the log file (core.md §2) and the frame log (core.md §7.3), each through
+  `fs::FileTarget` (§3). The keyboard's poll backs off while a flush is written (§5).
 
 ## 2. Boot and IOP modules (`ember::sys::boot`, `ember::sys::iop`)
 
@@ -282,6 +331,10 @@ class WriteFile { bool open(path, WriteMode); u32 write(src, bytes); bool flush(
                   // open makes missing parent folders; close is false when the data may not have persisted
 
 void begin_log_file(const char* file_name); void end_log_file();   // the log file (core.md §2)
+class FileTarget : public AppendTarget {   // an Appender's file under user/ (§1.2)
+    bool set_path(const char* path);       // main: resolved once, usable after fs::shutdown
+};                                         // begin truncates; each flush opens, appends and closes
+bool loaders_busy();                       // main: an initialized AsyncReader has a request queued
 
 struct FileId { u16 index; u16 generation; };
 struct ReadRequest { FileId file; u64 offset; u32 bytes; void* dest; Priority priority; };
@@ -299,7 +352,7 @@ public:
     void wait(Ticket ticket);     // sleeps; lets the loader run
     void release(Ticket ticket);  // a Done/Failed slot back
     void cancel(Ticket ticket);   // any state; waits out one chunk at most; then released
-    void drain();  bool busy() const;  AsyncReaderStats stats() const;
+    void drain();  bool busy() const;  AsyncReaderStats stats() const;   // init/shutdown register it for loaders_busy()
 };
 }
 ```
@@ -393,6 +446,11 @@ Ported from doom3-bfg-ps2's `aio`. One loader thread per reader at `ThreadPriori
   HDD, measured in doom3-bfg-ps2.
 - The USB keyboard poll is itself a file read on the IOP. While a loader read is in flight it
   can stall a frame for about 300 ms (§5), so it backs off while the loader is busy.
+- `fs::loaders_busy()` asks every initialized reader (they register in `init` and leave in
+  `shutdown`, on main), so neither the keyboard nor the Appender (§1.2) needs a pointer to one.
+- Writes compete with reads the same way: fileXio's EE client holds one lock for a whole call and
+  the IOP's file server takes one request at a time. The Appender starts a flush only while no
+  reader has a request queued, unless a half is 7/8 full, so a read waits behind at most one flush.
 - `samples/fs-soak` is the soak test: random plain and gathered reads at mixed priorities,
   every byte checked against a pattern file under `user/` (testing.md).
 
@@ -539,7 +597,7 @@ const char* key_name(Key);  const char* pad_button_name(PadButton);
 class Keyboard {
 public:
     bool init();  void shutdown();                       // PS2: in Game::init, IRX_MODULES ps2kbd
-    void update(bool loader_busy = false);               // loader_busy: AsyncReader::busy()
+    void update(bool loader_busy = false);               // fs::loaders_busy() || sys::background_writer_busy()
     std::span<const KeyEvent> events() const;  bool is_held(Key) const;  bool was_pressed(Key) const;
 };
 }
@@ -576,8 +634,9 @@ inverted Y, press/release edges, and glfw's gamepad and key tables.
 - **Polling:** each poll is a file read on the IOP, which stalled a frame by about 300 ms behind a
   loader read on a console. So the keyboard polls every update while keys are in use (one held,
   or one pressed in the last 10 s), otherwise every 250 ms. It never polls while
-  `update(loader_busy)` says the loader is reading; a skipped poll is retried on the next
-  update.
+  `update(loader_busy)` says a loader is reading or a flush is being written; a skipped poll is
+  retried on the next update. `InputReplay` passes `fs::loaders_busy() ||
+  sys::background_writer_busy()`, so a game needs no pointer to its reader (D-54).
 
 **PC.**
 - **Pads:** glfw's gamepads (joysticks with a mapping from glfw's SDL database). The first two

@@ -119,8 +119,8 @@ EMBER_TEST(Log, SinkSlotsAreLimited)
         log::remove_sink(&sink);
     }
 
-    // The runner registers no sinks of its own, so every slot was free.
-    EMBER_CHECK_EQ(added, log::kMaxSinks);
+    // stdout holds the first slot; the runner registers no sinks of its own.
+    EMBER_CHECK_EQ(added, log::kMaxSinks - 1);
 }
 
 EMBER_TEST(Log, LongLinesAreTruncated)
@@ -261,4 +261,57 @@ EMBER_TEST(Log, FiltersAreRestored)
 #else  // EMBER_BUILD_DEBUG
     EMBER_CHECK(log::min_level() == log::Level::Info);
 #endif // EMBER_BUILD_DEBUG
+}
+
+namespace
+{
+
+class FlushCountSink final : public log::Sink
+{
+public:
+    void write(log::Level, log::Channel, const char*) override { ++lines; }
+    void flush() override { ++flushes; }
+
+    u32 lines = 0;
+    u32 flushes = 0;
+};
+
+} // namespace
+
+EMBER_TEST(Log, OnlyWriteAlwaysFlushes)
+{
+    FlushCountSink sink;
+    SinkScope scope{ &sink };
+    EMBER_REQUIRE(scope.added());
+
+    log::info(log::Channel::Test, "an ordinary line");
+    EMBER_CHECK_EQ(sink.flushes, 0u);
+
+    log::write_always(log::Level::Info, log::Channel::Test, "a fatal path's line");
+    EMBER_CHECK_EQ(sink.flushes, 1u);
+    EMBER_CHECK_EQ(sink.lines, EMBER_ENABLE_LOG ? 2u : 1u);
+}
+
+EMBER_TEST(Log, StdoutIsASinkThatCanBeTurnedOff)
+{
+    EMBER_REQUIRE(log::stdout_enabled());
+
+    // Off, the other sinks still get every line.
+    FlushCountSink sink;
+    SinkScope scope{ &sink };
+    EMBER_REQUIRE(scope.added());
+    log::set_stdout_enabled(false);
+    EMBER_CHECK(!log::stdout_enabled());
+    log::write_always(log::Level::Info, log::Channel::Test, "not on stdout");
+    log::set_stdout_enabled(true);
+    EMBER_CHECK(log::stdout_enabled());
+    EMBER_CHECK_EQ(sink.lines, 1u);
+}
+
+EMBER_TEST(Log, StdoutWantedWhereSomethingReadsIt)
+{
+    EMBER_CHECK(log::detail::stdout_wanted(Platform::Pc, false));
+    EMBER_CHECK(log::detail::stdout_wanted(Platform::Pc, true));
+    EMBER_CHECK(log::detail::stdout_wanted(Platform::Ps2, true));   // PCSX2's HostFs, ps2link
+    EMBER_CHECK(!log::detail::stdout_wanted(Platform::Ps2, false)); // a standalone console
 }

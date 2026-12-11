@@ -12,7 +12,9 @@
 #include "ember/engine/debug/crash.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
+#include "ember/engine/profile/frame_log.hpp"
 #include "ember/engine/profile/frame_profiler.hpp"
+#include "ember/engine/sys/appender.hpp"
 #include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/fs.hpp"
@@ -102,6 +104,7 @@ int run(Game& game, int argc, char** argv)
     int exit_code = 0;
     u32 frame_index = 0;
     profile::FrameProfiler& profiler = profile::frame_profiler();
+    profile::FrameLog& frame_log = profile::frame_log();
 
     InputHook& input = game.input_hook();
     const bool game_started = game.init();
@@ -116,6 +119,17 @@ int run(Game& game, int argc, char** argv)
     {
         // Subsystems started their embedded IOP modules in init.
         sys::release_boot_data();
+
+        // --frame-log user/frames.eflg: one binary row a frame (Debug and Profile builds).
+        if (const char* frame_log_path = sys::cmdline::flag_value("--frame-log"); frame_log_path != nullptr)
+        {
+            const u32 kib = sys::cmdline::flag_u32("--frame-log-kib", profile::FrameLog::kDefaultBufferKib);
+            if (!frame_log.start(frame_log_path, kib, frame_index))
+            {
+                log::warning(log::Channel::Game, "Frame log %s did not start%s", frame_log_path,
+                             EMBER_ENABLE_PROFILER ? "" : " (it needs a Debug or Profile build)");
+            }
+        }
 
         while (!game.quit_requested() && !s_window.close_requested() && (max_frames == 0 || frame_index < max_frames))
         {
@@ -142,6 +156,7 @@ int run(Game& game, int argc, char** argv)
             if (playback_ended)
             {
                 profiler.end_frame();
+                frame_log.end_frame(profiler.last_frame());
                 break;
             }
 
@@ -157,8 +172,14 @@ int run(Game& game, int argc, char** argv)
             }
 
             profiler.end_frame();
+            frame_log.end_frame(profiler.last_frame());
+
+            // The log file's and the frame log's flushes the interval made due.
+            sys::update_appenders();
             ++frame_index;
         }
+
+        frame_log.stop();
 
         // A recording written, a playback's verdict: its exit code when nothing else failed.
         exit_code = input.stop();

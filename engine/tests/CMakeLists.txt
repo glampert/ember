@@ -39,10 +39,12 @@ ember_add_test_executable(ember-unit-tests
         unit/math/vu0_tests.cpp
         unit/mem/allocator_tests.cpp
         unit/mem/heap_tests.cpp
+        unit/profile/frame_log_tests.cpp
         unit/profile/frame_profiler_tests.cpp
         unit/qword_tests.cpp
         unit/renderer/canvas_tests.cpp
         unit/string_id_tests.cpp
+        unit/sys/appender_tests.cpp
         unit/sys/boot_tests.cpp
         unit/sys/cmdline_tests.cpp
         unit/sys/fs/disc_reader_tests.cpp

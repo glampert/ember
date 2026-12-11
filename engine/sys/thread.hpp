@@ -48,7 +48,8 @@ enum class ThreadPriority : u8
     Main,
     Loader,
     Network,
-    Save, // sys::save's thread: compression and memory card commands, behind every other worker
+    BackgroundWriter, // sys::Appender's flushes (the log file, the frame log): behind the loader
+    Save,             // sys::save's thread: compression and memory card commands, behind every other worker
     Idle,
 };
 

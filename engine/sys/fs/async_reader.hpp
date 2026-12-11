@@ -89,6 +89,11 @@ struct AsyncReaderStats
 
 class AsyncReader;
 
+// Main thread: some initialized AsyncReader has a request queued or in flight. Readers register
+// themselves in init and leave in shutdown, so nobody needs a pointer to one to ask: the keyboard
+// poll and the Appender's flushes back off on it (system.md §3.4).
+bool loaders_busy();
+
 namespace detail
 {
 // Tests: a paused loader picks nothing, so requests can be queued before any of them starts.

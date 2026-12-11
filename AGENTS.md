@@ -48,6 +48,8 @@ tools/target/debug/ember-run run  build/ps2-debug/bin/save-test.elf -- --expect-
 tools/target/debug/ember-run run  build/ps2-debug/bin/input-test.elf            # pads and keyboard: logs presses, colours the screen
 tools/target/debug/ember-run run  build/ps2-debug/bin/crash-test.elf -- --crash trap  # a crash report, symbolized (testing.md)
 tools/target/debug/ember-run run  build/pc-debug/bin/replay-test -- --synthetic-input 7 --record-input user/replay.einp --frames 600  # then --play-input user/replay.einp
+tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --frame-log user/frames.eflg --frames 600
+tools/target/debug/ember-prof summary build/ps2-profile/runs/<run>/frames.eflg  # or csv: binary frame log rows
 tools/target/debug/ember-lint                                                 # banned APIs in engine/, samples/
 ```
 
@@ -120,7 +122,7 @@ tools/target/debug/ember-lint                                                 # 
 cmake/          toolchains, EmberOptions/Warnings/Vu/Irx/Game/Tests helpers
 engine/         ember::engine: core at top level, ps2/ and pc/ platform code, tests/
 samples/        games built through ember_add_game_executable (hello-triangle, ...)
-tools/          Rust workspace: ember-run, ember-lint (more per docs/architecture/tools.md)
+tools/          Rust workspace: ember-run, ember-lint, ember-prof (more per docs/architecture/tools.md)
 scripts/        PCSX2 test images: make_iso.py (disc), make_usb_image.py (FAT32), make_hdd_image.py (APA/PFS), make_memcard.py (blank card)
 external/       pinned submodules (oxide-vcl, glfw, imgui, miniaudio, miniz, volk, Vulkan-Headers, VMA, pl_mpeg)
 docs/           design, architecture, roadmap, decisions, reuse

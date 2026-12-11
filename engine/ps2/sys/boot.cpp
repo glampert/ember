@@ -7,8 +7,12 @@
 //
 // PCSX2 passes host: and the ELF's path as argv[0], but with -gameargs (ember-run's program
 // arguments) argv[0] is the first argument, and some launchers pass no argv at all. Without a
-// device prefix the boot asks host: whether it answers (PCSX2's HostFs, ps2link); on a console
-// without one ROM FILEIO fails at once, and the boot takes the console default, USB.
+// device prefix the boot takes host: if it answers (PCSX2's HostFs, ps2link); on a console without
+// one ROM FILEIO fails at once, and the boot takes the console default, USB.
+//
+// The boot asks host: in every case, before any IOP reset: when nothing answers, nothing reads
+// stdout either (a standalone console), so the log's stdout sink goes off (core.md §2). PCSX2 runs
+// with --boot-profile usb|hdd|disc keep it: their HostFs still answers.
 // ================================================================================================
 
 #include "ember/engine/sys/boot.hpp"
@@ -31,6 +35,7 @@ EMBER_COLD_FN bool boot(int argc, char** argv)
                      kMaxExecutableFolderChars);
     }
 
+    const bool host_answered = fs::detail::host_answers();
     BootProfile profile = launch.profile;
     const char* reason = "launch path";
 
@@ -40,8 +45,15 @@ EMBER_COLD_FN bool boot(int argc, char** argv)
     }
     else if (!launch.recognised)
     {
-        profile = fs::detail::host_answers() ? BootProfile::HostFs : BootProfile::Usb;
+        profile = host_answered ? BootProfile::HostFs : BootProfile::Usb;
         reason = profile == BootProfile::HostFs ? "host: answered" : "no launch path, host: silent";
+    }
+
+    // Logged first, so a debug link that does read stdout sees why the rest went quiet.
+    if (!log::detail::stdout_wanted(kPlatform, host_answered))
+    {
+        log::info(log::Channel::Sys, "host: is silent; logging to stdout is off");
+        log::set_stdout_enabled(false);
     }
 
     detail::set_boot_state(launch, profile);

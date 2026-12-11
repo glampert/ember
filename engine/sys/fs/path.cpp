@@ -313,6 +313,9 @@ EMBER_COLD_FN void shutdown()
         return;
     }
 
+    // The log file's appender and its writer go first: the heap ledger check follows.
+    detail::detach_log_file();
+
     for (Mount& mount : s_mounts)
     {
         mount.prefix.clear();

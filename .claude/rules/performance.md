@@ -40,13 +40,19 @@ docs/architecture/core.md section 7. Code generation facts for the EE are in cpp
 - Missing telemetry is not zero work. Record which scopes were enabled, include collector cost in
   whole-frame comparisons, and verify a repair without the perturbation that first hid the problem.
 - Telemetry has cost and ownership: capture compact records into bounded owned storage and format
-  away from the hot path. Per-line file logging on a console costs ~23 ms/line over USB: keep it off
-  for captures. Do not make rendering wait for diagnostic output.
+  away from the hot path. Per-line file logging on a console cost ~23 ms/line over USB; the log
+  file now batches through an Appender (system.md §1.2), but its flushes still share the IOP with
+  the loader, so record whether `--log-file` was on with each capture. Do not make rendering wait
+  for diagnostic output.
 
 ## Frame log and profiler (`ember::profile`)
 
-- `FrameLog` keeps rows in RAM (one per frame) and writes the file once, so capture does not perturb
-  the run; markers (`EMBER_PROFILE_SCOPE`) are stripped when `EMBER_ENABLE_PROFILER` is 0. New timing
+- `FrameLog` (`--frame-log user/frames.eflg`, core.md §7.3) copies each frame's markers and
+  counters into binary rows and lets the BackgroundWriter flush them, so capture neither formats
+  text on the EE nor stalls a frame on the file (quake2-ps2's 64-frame dumps did both). Each row
+  flags a flush started, the writer busy and a loader busy, so a suspect frame can be checked
+  against them; a `Lost` record means both buffers were taken (raise `--frame-log-kib`). Markers
+  (`EMBER_PROFILE_SCOPE`) are stripped when `EMBER_ENABLE_PROFILER` is 0. New timing
   code goes behind the instrumentation defines with no-op stubs where callers would need `#if`, so
   Profile keeps it and Release drops it.
 - Time spans with `time::cycles()` (COP0 Count on the PS2: one instruction, 3.4 ns, wraps every
@@ -68,8 +74,8 @@ docs/architecture/core.md section 7. Code generation facts for the EE are in cpp
   only with serial frames; a no-fill mode (scissor every pass to one pixel) minus serial gives the GS's
   pixel work. The split is meaningful on a console only: PCSX2 finishes VU1 at once and charges
   nearly everything to VIF. VU-side counters read from VU memory are exact in PCSX2.
-- Capturing on a console: the log goes to stdout, which nobody reads, so profiling builds append the
-  frame log to a file at the end (one open/write/close per dump) and keep per-line logging off.
+- Capturing on a console: stdout is off there (nothing reads it), so the frame log's file is the
+  capture; `ember-prof summary`/`csv` read it on the host.
 - Copy captures out of the build tree before the next run overwrites them; baselines are local and
   untracked.
 

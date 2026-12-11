@@ -39,9 +39,10 @@ public:
     void shutdown();
     bool initialized() const { return m_initialized; }
 
-    // Once a frame. loader_busy: a background read is in flight (fs::AsyncReader::busy()). On the
-    // PS2 each poll is a file read on the IOP, which waits behind the loader's (a frame stalled
-    // by about 300 ms on a console): a busy loader skips the poll until the next update. Polls
+    // Once a frame. loader_busy: a background read or write is in flight
+    // (fs::loaders_busy() || sys::background_writer_busy(), as InputReplay passes). On the PS2 each
+    // poll is a file read on the IOP, which waits behind the loader's (a frame stalled by about
+    // 300 ms on a console): a busy loader skips the poll until the next update. Polls
     // every update while keys are in use (one held, or one pressed in the last 10 s), else every
     // 250 ms.
     void update(bool loader_busy = false);

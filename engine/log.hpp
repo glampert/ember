@@ -2,9 +2,10 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: log.hpp
-// Brief: Logging with C-style format strings, checked by the compiler, to stdout and up to
-//        kMaxSinks extra sinks, filtered at run time by level and channel. When EMBER_ENABLE_LOG
-//        is 0 the functions are empty inline functions: arguments must be free of side effects.
+// Brief: Logging with C-style format strings, checked by the compiler, to up to kMaxSinks sinks
+//        (stdout is the first, built in), filtered at run time by level and channel. When
+//        EMBER_ENABLE_LOG is 0 the functions are empty inline functions: arguments must be free of
+//        side effects.
 // ================================================================================================
 #pragma once
 
@@ -56,14 +57,30 @@ class Sink
 public:
     virtual ~Sink() = default;
     virtual void write(Level level, Channel channel, const char* line) = 0;
+
+    // write_always() calls it after its line (fatal errors, crash reports): whatever the sink
+    // buffered reaches its destination now. Other lines never call it.
+    virtual void flush() {}
 };
 
-constexpr u32 kMaxSinks = 4;
+constexpr u32 kMaxSinks = 6; // stdout's included
 constexpr u32 kMaxLineLength = 1024;
 
-// Adds a sink in addition to stdout. Sinks are not owned. Returns false when full.
+// Adds a sink. Sinks are not owned. Returns false when full.
 bool add_sink(Sink* sink);
 void remove_sink(Sink* sink);
+
+// stdout is a sink in the first slot from static initialisation, on by default. sys::boot turns it
+// off on a PS2 where host: does not answer: a standalone console, where nothing reads stdout and
+// every line would still cost an IOP call (core.md §2).
+void set_stdout_enabled(bool enabled);
+bool stdout_enabled();
+
+namespace detail
+{
+// The boot's choice: always on PC; on the PS2 only when host: answered (PCSX2's HostFs, ps2link).
+bool stdout_wanted(Platform platform, bool host_answered);
+} // namespace detail
 
 void write(Level level, Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(3, 4);
 void trace(Channel channel, const char* fmt, ...) EMBER_PRINTF_FMT(2, 3);

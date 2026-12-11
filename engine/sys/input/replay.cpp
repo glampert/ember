@@ -11,6 +11,7 @@
 #include "ember/engine/assert.hpp"
 #include "ember/engine/compression/compression.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/sys/appender.hpp"
 #include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/fs.hpp"
 #include "ember/engine/sys/fs/async_reader.hpp"
@@ -754,7 +755,7 @@ bool InputReplay::begin_frame(u32 /*frame*/)
 
     if (m_keyboard != nullptr)
     {
-        m_keyboard->update(m_loader != nullptr && m_loader->busy());
+        m_keyboard->update(fs::loaders_busy() || background_writer_busy());
     }
 
     read_devices(m_frame);

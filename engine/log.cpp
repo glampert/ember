@@ -2,8 +2,8 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: log.cpp
-// Brief: Log formatting, filters and sinks. Lines go to stdout (PCSX2's emulog, a terminal,
-//        ps2client) and to every registered sink.
+// Brief: Log formatting, filters and sinks. Lines go to every registered sink; the first is
+//        stdout (PCSX2's emulog, a terminal, ps2client), which sys::boot can turn off.
 // ================================================================================================
 
 #include "ember/engine/log.hpp"
@@ -25,7 +25,39 @@ constexpr Level kDefaultMinLevel = Level::Trace;
 constexpr Level kDefaultMinLevel = Level::Info;
 #endif // EMBER_BUILD_DEBUG
 
-static Sink* s_sinks[kMaxSinks] = {};
+// stdout, in the first slot from the start, so the first line has somewhere to go.
+class StdoutSink final : public Sink
+{
+public:
+    void write(Level level, Channel, const char* line) override
+    {
+        if (!enabled)
+        {
+            return;
+        }
+
+        std::fputs(line, stdout);
+        std::fputc('\n', stdout);
+
+        if (level >= Level::Warning)
+        {
+            std::fflush(stdout);
+        }
+    }
+
+    void flush() override
+    {
+        if (enabled)
+        {
+            std::fflush(stdout);
+        }
+    }
+
+    bool enabled = true;
+};
+
+static StdoutSink s_stdout_sink;
+static Sink* s_sinks[kMaxSinks] = { &s_stdout_sink };
 static Level s_min_level = kDefaultMinLevel;
 static u32 s_channel_mask = kAllChannels;
 
@@ -42,14 +74,6 @@ void emit(Level level, Channel channel, const char* fmt, va_list args)
     if (prefix > 0 && static_cast<usize>(prefix) < sizeof(line))
     {
         std::vsnprintf(line + prefix, sizeof(line) - static_cast<usize>(prefix), fmt, args);
-    }
-
-    std::fputs(line, stdout);
-    std::fputc('\n', stdout);
-
-    if (level >= Level::Warning)
-    {
-        std::fflush(stdout);
     }
 
     for (Sink* sink : s_sinks)
@@ -100,6 +124,26 @@ const char* channel_name(Channel channel)
     }
     return "?";
 }
+
+void set_stdout_enabled(bool enabled)
+{
+    s_stdout_sink.enabled = enabled;
+}
+
+bool stdout_enabled()
+{
+    return s_stdout_sink.enabled;
+}
+
+namespace detail
+{
+
+bool stdout_wanted(Platform platform, bool host_answered)
+{
+    return platform == Platform::Pc || host_answered;
+}
+
+} // namespace detail
 
 bool add_sink(Sink* sink)
 {
@@ -160,7 +204,14 @@ void write_always(Level level, Channel channel, const char* fmt, ...)
     va_start(args, fmt);
     emit(level, channel, fmt, args);
     va_end(args);
-    std::fflush(stdout);
+
+    for (Sink* sink : s_sinks)
+    {
+        if (sink != nullptr)
+        {
+            sink->flush();
+        }
+    }
 }
 
 #if EMBER_ENABLE_LOG

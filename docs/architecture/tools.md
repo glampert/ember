@@ -41,7 +41,7 @@ tools/
 | `ember-cook` | CLI driver. Content-hash incremental cache in `build/cache/` (a no-op re-cook takes under a second), dependency tracking between assets, parallel cooking, deterministic output |
 | `ember-run` | launches PC builds, PCSX2 (`-batch -elf`, HostFs; program arguments via `-gameargs`; stops at the summary, the end of a crash report (`crash report end`, or 3 s after the last FATAL line) or `Goodbye (exit code N)`) or a console via ps2client. Collects logs and captures, parses `[EMBER-TEST]` markers, compares captures, copies `--stage` files into a PCSX2 run's folder (a recording from an earlier run), symbolizes a crash report's `#N 0x...` frames against the ELF that ran (one batched `addr2line -f -C -i`, printed and written to `crash.txt`; core.md §2). Replaces doom3-bfg-ps2's `run_pcsx2_test.py` |
 | `ember-mcp` | MCP server for coding agents ([debug-and-testing.md §2](debug-and-testing.md#2-debug-link-and-mcp)) |
-| `ember-prof` | frame log analysis: per-stage timings, comparisons between runs, VU cost fits |
+| `ember-prof` | frame log analysis (`.eflg`, written with `--frame-log`; core.md §7.3). Today: `summary <file> [--budget-us 16683]` (frame time and each marker path's mean, p95 and max, counters, frames over budget with their costliest chain, notes, `Lost` bytes, whether the End record is there) and `csv <file>` (one row a frame, a column per marker path and counter). A truncated tail is reported, not refused. Later: comparisons between runs, VU cost fits |
 | `ember-lint` | checks engine C++ for banned headers, `double` literals, untagged `new`, side effects in log arguments, and `#ifdef` on `EMBER_*` macros |
 
 ## 2. Cooking flow

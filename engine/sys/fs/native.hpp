@@ -73,7 +73,10 @@ bool write_fault_blocks(Device device);
 // Shared, not native (log_file.cpp): fs::init settles the log file once it knows where user/ is.
 // attach_log_file() writes the buffered lines to user/'s file and goes live;
 // log_file_unavailable() turns it off with one warning, leaving stdout as the only log.
+// detach_log_file() (fs::shutdown) drains and stops the log file's appender; later lines are
+// appended one by one, so the run's last lines still reach the file.
 void attach_log_file();
+void detach_log_file();
 void log_file_unavailable(const char* reason);
 
 } // namespace ember::sys::fs::detail

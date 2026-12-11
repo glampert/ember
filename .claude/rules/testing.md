@@ -169,6 +169,12 @@ proofs are in performance.md.
   function only: PCSX2's HostFs has none of a drive's latency, and no data cache to catch a loader
   destination's coherency. PCSX2's emulated USB moves ~155 KiB/s (64 MiB written in 424 s), so
   drive-image soaks use `--read-mib 128`; the 1 GiB gate soak is for hardware.
+  `--log-lines N` logs N lines a frame inside a `log lines` scope: with `--log-file --frame-log
+  user/soak.eflg` it measures what logging costs main and the loader (D-54 has PCSX2's numbers).
+- **Frame logs** (core.md §7.3): `ember-run run x.elf -- --frame-log user/frames.eflg` (Debug or
+  Profile), then `tools/target/debug/ember-prof summary <run>/frames.eflg` (or `csv`). The file
+  lands in the run's folder in PCSX2 and in the per-user folder on PC. A summary without "complete:
+  End record" is a capture that was cut short.
 - The fs unit tests write under `user/fs-tests/` (the runner's `user/` is the ELF's folder, so
   `host:` in PCSX2) and remove what they made. The runner takes `--boot-profile` and
   `--data-probe` as games do, so `-- --boot-profile usb --data-probe ember-probe.txt --filter Fs.`

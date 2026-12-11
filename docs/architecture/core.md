@@ -98,14 +98,28 @@ Policy (carried over from doom3-bfg-ps2):
 - When logging is compiled out, log calls become empty inline functions. Their arguments must
   be free of side effects, which `ember-lint` checks.
 
-Log sinks:
-- **stdout:** reaches PCSX2's `emulog.txt`, or the ps2client console.
+Log sinks (`log::Sink`: `write` for every line; `flush`, which only `write_always` calls, so a
+fatal report reaches each destination before the program halts; at most `kMaxSinks`, 6):
+- **stdout** is a sink too, in the first slot from static initialisation. It reaches PCSX2's
+  `emulog.txt`, a terminal, or the ps2client console, and flushes on warnings. On the PS2
+  `sys::boot` asks `host:` whether it answers, before any IOP reset; when nothing answers (a
+  standalone console) nothing reads stdout either, so it turns stdout off
+  (`log::set_stdout_enabled`) rather than pay an IOP call per line. PCSX2 runs keep it whatever
+  the boot profile, since HostFs answers; so does ps2link. PC always keeps it (D-54).
 - **Log file** (`sys::fs::begin_log_file`, system.md §3): `user/ember.log`, or the name in
-  `game::Config::log_file_name`. Opt-in through `game::Config::log_file` or `--log-file`. It
-  opens, appends and closes on every line, because FatFs only persists data on close; that costs
-  about 23 ms per line on USB. Registered before `sys::boot`, it buffers lines (16 KiB) until
-  `fs::init` mounts `user/`, so the file starts with the boot. The first failure turns it off.
-  Fatal reports use `write_always`, so they reach it whatever the filters say.
+  `game::Config::log_file_name`. Opt-in through `game::Config::log_file` or `--log-file`.
+  - *Buffering:* registered before `sys::boot`, it keeps lines in a 16 KiB boot buffer until
+    `fs::init` mounts `user/`, so the file starts with the boot.
+  - *Async:* from `fs::init` it copies every line into an `Appender` (32 KiB halves, `Tag::Debug`;
+    system.md §1.2), whose BackgroundWriter appends whole halves to the file off the main thread:
+    a line costs main a copy (about 8 µs in PCSX2), not an open/append/close (about 23 ms on a
+    console over USB, since FatFs persists data only on close). Lines dropped while both halves
+    were taken are counted, and the next flush says how many bytes.
+  - *Direct:* `fs::shutdown` drains and stops the appender, so the heap ledger check finds its
+    memory back; the last lines ("Goodbye") are appended one by one, as before D-54.
+  - The first failure turns it off. Fatal reports use `write_always`, so they reach it whatever the
+    filters say, and its `flush` drains every appender (the frame log too) for up to 2 s. A crash
+    on the writer's own thread skips the file rather than wait for a job that cannot finish.
 - **Debug link** and the **ImGui console**.
 
 Crash reports (PS2, `ember::debug`, D-51, D-52). Four features, each behind its own switch, on in
@@ -132,7 +146,8 @@ from `fatal_error`, a failed `EMBER_VERIFY`/`EMBER_ASSERT`, or an exception:
 [EMBER] FATAL core: crash report end
 ```
 
-- Every line goes through `log::write_always`, so it reaches stdout and the log file. The last line is
+- Every line goes through `log::write_always`, so it reaches every enabled sink (stdout, the log
+  file, drained at once). The last line is
   always `crash report end`, also without the switches. A crash on another thread suspends main
   after the log, so its next frame cannot draw over the report. The report then shows in red on
   the debug screen, and the thread sleeps for good.
@@ -769,15 +784,43 @@ void log_report(const FrameProfiler&); // stats and the slowest frame's scopes
   [EMBER] info core:   present 3868 us
   ```
 
-### 7.3 Later (M5)
+### 7.3 Frame log (`engine/profile/frame_log.hpp`)
 
 ```cpp
 namespace ember::profile {
-class FrameLog;    // FLOG rows kept in RAM, written to a file once (port of doom3 frame_log)
+class FrameLog {                                   // Debug and Profile; an empty stub in Release
+    bool start(const char* path, u32 buffer_kib, u32 first_frame);
+    void end_frame(const FrameView& frame);        // game::run, after FrameProfiler::end_frame
+    void note(const char* text);                   // a marked point between frames
+    void counter(const char* name, u32 value);     // this frame's value; a string literal
+    void stop();                                   // End record, drained, memory freed
+};
+FrameLog& frame_log();
+#define EMBER_PROFILE_COUNTER(name, value)         // nothing in Release (value not evaluated)
+}
+```
+
+- **Turning it on:** `--frame-log user/frames.eflg` (`--frame-log-kib N` per buffer half, 64 by
+  default). `game::run` starts it after `Game::init`, writes a row after every frame, and stops it
+  after the loop, before the ledger check.
+- **Binary rows, no text on the EE** (D-54). A row is the frame's index and cycles, its flags (a
+  flush started, the writer or a loader busy at its end) and a copy of its markers and counters
+  with names replaced by ids; a name is written once, the first time its pointer appears. Rows go
+  through an `Appender` (system.md §1.2), so a flush never stalls the frame it lands in, unlike
+  quake2-ps2's 64-frame dumps. Both halves taken means a `Lost` record and the bytes dropped, not a
+  wait. The format is in the header's comment; `ember-prof` reads it (tools.md).
+- **Size:** about 16 bytes a row plus 12 a marker and 8 a counter: about 15 KiB/s at 60 fps with
+  20 markers, so a 64 KiB half flushes every few seconds.
+
+Later (M5):
+
+```cpp
+namespace ember::profile {
 class GpuSampler;  // PS2: splits the EE's GPU waits into VU, GS, DIRECT, VIF and tail from
                    // VPU-STAT, VIF1_STAT, GIF_STAT and D1_CHCR (doom3's renderer/dma.cpp)
 }
 ```
 
 - The ImGui profiler window shows `last_frame()` live.
-- Frame logs are analysed offline by `ember-prof` ([tools.md](tools.md)).
+- Frame logs are analysed offline by `ember-prof` ([tools.md](tools.md)): `summary` and `csv`
+  today; comparisons between runs and cost fits later.

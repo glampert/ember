@@ -12,6 +12,7 @@
 
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
+#include "ember/engine/sys/appender.hpp"
 #include "ember/engine/sys/fs.hpp"
 #include "ember/engine/sys/fs/async_reader.hpp"
 #include "ember/engine/sys/fs/native.hpp"
@@ -340,6 +341,36 @@ EMBER_TEST(Fs, LogFileGetsBufferedThenLiveLines)
     EMBER_CHECK(std::strstr(text, "buffered before user/\n") != nullptr);
     EMBER_CHECK(std::strstr(text, "appended once live\n") != nullptr);
     EMBER_CHECK(std::strstr(text, "buffered") < std::strstr(text, "appended"));
+    EMBER_CHECK(fs::remove(path));
+}
+
+EMBER_TEST(Fs, LogFileAsyncThenDirect)
+{
+    // Async from attach (the appender), Direct after detach (fs::shutdown's step): every line in
+    // order, with the appender's memory and thread gone before the last ones.
+    const char* path = "user/fs-tests/states.log";
+    fs::begin_log_file("fs-tests/states.log");
+    ember::log::write_always(ember::log::Level::Info, ember::log::Channel::Test, "line 1 boot");
+    fs::detail::attach_log_file();
+    EMBER_CHECK(sys::background_writer_thread() != 0);
+    ember::log::write_always(ember::log::Level::Info, ember::log::Channel::Test, "line 2 async");
+    fs::detail::detach_log_file();
+    EMBER_CHECK(fs::log_file_active());
+    EMBER_CHECK(!sys::background_writer_busy());
+    ember::log::write_always(ember::log::Level::Info, ember::log::Channel::Test, "line 3 direct");
+    fs::end_log_file();
+
+    fs::ReadFile reader;
+    EMBER_REQUIRE(reader.open(path));
+    char text[2048] = {};
+    reader.read(text, sizeof(text) - 1);
+    reader.close();
+
+    const char* one = std::strstr(text, "line 1 boot\n");
+    const char* two = std::strstr(text, "line 2 async\n");
+    const char* three = std::strstr(text, "line 3 direct\n");
+    EMBER_CHECK(one != nullptr && two != nullptr && three != nullptr);
+    EMBER_CHECK(one < two && two < three);
     EMBER_CHECK(fs::remove(path));
 }
 

@@ -28,6 +28,35 @@ namespace
 {
 
 constexpr usize kLoaderStackBytes = 16 * 1024;
+constexpr u32 kMaxRegisteredReaders = 8;
+
+// The initialized readers, for loaders_busy(). Main thread only.
+static AsyncReader* s_readers[kMaxRegisteredReaders] = {};
+
+void register_reader(AsyncReader* reader)
+{
+    for (AsyncReader*& slot : s_readers)
+    {
+        if (slot == nullptr)
+        {
+            slot = reader;
+            return;
+        }
+    }
+    EMBER_ASSERT_MSG(false, "AsyncReader: more than %u readers; loaders_busy() cannot see this one",
+                     kMaxRegisteredReaders);
+}
+
+void unregister_reader(const AsyncReader* reader)
+{
+    for (AsyncReader*& slot : s_readers)
+    {
+        if (slot == reader)
+        {
+            slot = nullptr;
+        }
+    }
+}
 
 bool in_queue(Status status)
 {
@@ -40,6 +69,18 @@ bool is_aligned_64(const void* pointer)
 }
 
 } // namespace
+
+bool loaders_busy()
+{
+    for (const AsyncReader* reader : s_readers)
+    {
+        if (reader != nullptr && reader->busy())
+        {
+            return true;
+        }
+    }
+    return false;
+}
 
 namespace detail
 {
@@ -115,6 +156,7 @@ EMBER_COLD_FN bool AsyncReader::init(u32 max_requests, u32 max_files)
         return false;
     }
 
+    register_reader(this);
     return true;
 }
 
@@ -125,6 +167,7 @@ EMBER_COLD_FN void AsyncReader::shutdown()
         return;
     }
 
+    unregister_reader(this);
     {
         ScopedLock lock{ m_lock };
         m_stop = true;

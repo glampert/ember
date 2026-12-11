@@ -203,8 +203,11 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
   channels 1 and 2 under a DMAC suspend, then reset VIF1, VU1 (if the thread has COP2) and the
   GIF. Otherwise a wedged pipeline leaves the GIF held and the screen spins on a green display.
   Only a console shows the difference. Any new fatal-path screen goes through this reset.
-- Anything printed on a fatal path must reach every sink (stdout and the log file) even when file
-  logging is off, so a console crash always leaves a report.
+- Anything printed on a fatal path goes through `log::write_always`, which reaches every enabled
+  sink whatever the filters say and then calls each sink's `flush`: the log file drains its
+  appender (and the frame log's) synchronously, within 2 s, so a console crash leaves a report in
+  the file. stdout is off on a standalone console (nothing reads it); the debug screen shows the
+  report there.
 - Resolve crash addresses against the **same build's unstripped ELF**
   (`mips64r5900el-ps2-elf-addr2line -f -C -e <elf> <addr>`, or `ember-run`'s symbolizer). Allocator
   faults expose earlier corruption: distinguish the failing reader from the writer; padding that
