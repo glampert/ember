@@ -58,6 +58,41 @@ const BANNED_HEADERS: &[(&str, &str)] = &[
     ("ctime", "use ember::time"),
 ];
 
+/// ps2sdk's graphics libraries and register-packing headers: Ember encodes GS registers, GIF tags,
+/// VIFcodes and DMA tags itself (`engine/ps2/gfx/`, D-55) and kicks DMA with `gfx::dma`. Their
+/// macros leave arguments unparenthesized (`VU_GS_PRIM` lost ABE) or mask signed fields
+/// (`GS_SET_DIMX`). Register addresses (`ee_regs.h`) stay allowed.
+const GFX_SDK_HEADERS: &[&str] = &[
+    "graph.h",
+    "graph_vram.h",
+    "draw.h",
+    "draw2d.h",
+    "draw3d.h",
+    "draw_types.h",
+    "draw_tests.h",
+    "draw_blending.h",
+    "draw_buffers.h",
+    "draw_dithering.h",
+    "draw_fog.h",
+    "draw_primitives.h",
+    "draw_sampling.h",
+    "packet.h",
+    "packet2.h",
+    "packet2_chain.h",
+    "packet2_types.h",
+    "packet2_utils.h",
+    "packet2_vif.h",
+    "dma.h",
+    "dma_tags.h",
+    "gif_tags.h",
+    "gif_registers.h",
+    "gs_gp.h",
+    "gs_psm.h",
+    "gs_privileged.h",
+    "vif_codes.h",
+    "vif_registers.h",
+];
+
 /// Headers that only the PC `sys` layer may include (it implements ember::sys with them).
 /// `engine/sys/thread.hpp` may include them too: its PC classes hold the standard objects.
 const PC_SYS_PATHS: &[&str] = &["engine/pc/sys/", "engine/sys/thread.hpp"];
@@ -275,6 +310,16 @@ fn check_include(
     let Some(end) = rest.find('>') else { return };
     let header = &rest[..end];
     let column = raw_line.find('<').unwrap_or(0);
+    if GFX_SDK_HEADERS.contains(&header) {
+        report(
+            column,
+            "gfx-sdk",
+            format!(
+                "<{header}> is banned: use Ember's encoders and gfx::dma (engine/ps2/gfx/, D-55)"
+            ),
+        );
+        return;
+    }
     if let Some((_, advice)) = BANNED_HEADERS.iter().find(|(name, _)| *name == header) {
         if PC_SYS_ONLY.contains(&header)
             && PC_SYS_PATHS
@@ -773,6 +818,53 @@ mod tests {
         assert!(lint("engine/a.cpp", "#include <algorithm>\n#include <span>\n").is_empty());
         assert!(lint("engine/a.cpp", "#include \"vector\"\n").is_empty());
         assert!(lint("engine/a.cpp", "// #include <vector>\n").is_empty());
+    }
+
+    #[test]
+    fn graphics_sdk_headers() {
+        for header in [
+            "graph.h",
+            "draw.h",
+            "packet2.h",
+            "dma.h",
+            "gif_tags.h",
+            "gs_gp.h",
+            "vif_codes.h",
+        ] {
+            assert_eq!(
+                lint(
+                    "engine/ps2/renderer/a.cpp",
+                    &format!("#include <{header}>\n")
+                ),
+                ["gfx-sdk"],
+                "{header}"
+            );
+        }
+        assert_eq!(
+            lint("samples/x/main.cpp", "#include <gs_psm.h>\n"),
+            ["gfx-sdk"]
+        );
+        assert!(
+            lint(
+                "engine/ps2/gfx/a.cpp",
+                "#include <ee_regs.h>\n#include <kernel.h>\n"
+            )
+            .is_empty()
+        );
+        assert!(
+            lint(
+                "engine/ps2/gfx/a.cpp",
+                "#include \"ember/engine/ps2/gfx/gs/gif.hpp\"\n"
+            )
+            .is_empty()
+        );
+        assert!(
+            lint(
+                "engine/a.cpp",
+                "#include <gs_gp.h> // ember-lint: allow(gfx-sdk)\n"
+            )
+            .is_empty()
+        );
     }
 
     #[test]

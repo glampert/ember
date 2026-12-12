@@ -121,9 +121,9 @@ many of them (see testing.md): validate GS display, texture-precision and cohere
   drawing context, texture copies wait for the fence, a program's MPG chain is rewritten only after
   idle. Resetting a cursor inside a helper can overwrite an earlier draw; reserve storage first.
 - Device init resets/claims VIF1 and GIF along with the GS (CSR reset alone stalled PATH2 DIRECT).
-- **Every wait on the graphics path goes through the renderer's wait helpers** (`wait_vif1`,
-  `wait_gif`, `wait_gs_finish` in `engine/ps2/renderer/backend.cpp`; the M3 gfx layer keeps the
-  rule). With `EMBER_ENABLE_GPU_DUMP` they give up after a second and dump the path (D-52,
+- **Every wait on the graphics path goes through gfx's wait helpers** (`dma::wait`,
+  `gs::wait_finish`, all built on `gfx::wait_until` in `engine/ps2/gfx/wait.hpp`; a wait that must
+  recover, as VRAM capture's, uses `wait_until_for`). With `EMBER_ENABLE_GPU_DUMP` they give up after a second and dump the path (D-52,
   core.md §2); a bare `dma_channel_wait`/`draw_wait_finish` spin is a silent hang. A renderer
   hands the dumps its chain and a `describe_vu1` through `debug::gpu::set_context`.
 - The GIF's tag registers (`GIF_TAG0-3`, `GIF_CNT`, `GIF_P3TAG`) are readable only while the GIF
@@ -142,11 +142,13 @@ many of them (see testing.md): validate GS display, texture-precision and cohere
 
 ## Display modes
 
-- Make the `graph_*` mode calls yourself: libgraph's `graph_initialize` always takes the console's
-  region. libgraph's interlaced FIELD mode shows 448 lines on NTSC and 512 on PAL; DX/DY default to
-  652/50 (NTSC) and 680/72 (PAL). The present clock's field rate follows the chosen standard.
-- 480p: `GRAPH_MODE_HDTV_480P` through `graph_set_mode`, but **not** `graph_set_screen` (it sets DW
-  to the whole 1440 VCK, 720 pixels at the wrong magnification). Write DISPLAY1/2 directly: the
+- Ember links no libgraph (D-55): `gs::Device` calls `SetGsCrt` and writes the display registers
+  from `gs::display_timing` (pure, host-tested). libgraph's `graph_initialize` always took the
+  console's region. Interlaced FIELD mode shows 448 lines on NTSC and 512 on PAL; DX/DY are
+  652/50 (NTSC) and 680/72 (PAL), libgraph's values. The present clock's field rate follows the
+  chosen standard.
+- 480p: `SetGsCrt(0, 0x50, 1)`, never libgraph's `graph_set_screen` (it sets DW to the whole 1440
+  VCK, 720 pixels at the wrong magnification). Write DISPLAY1/2 directly: the
   magnification that fits (MAGH register 1 = 2x, MAGV 0), the picture centred, plus the BIOS's
   `_GetGsDxDyOffset`. `DISPLAY.magH` is 2x for progressive and 4x (register 3) for 640-wide
   interlaced; a stale value doubles the image width on hardware. With the filter off only read
@@ -154,7 +156,9 @@ many of them (see testing.md): validate GS display, texture-precision and cohere
 - FRAME mode (`SMODE2.FFMD = 1`) draws a half-height buffer shown whole on every field (no flicker
   filter). 1080i needs `SMODE2 = (1,1,0)` after `SetGsCrt`.
 - The interlace flicker filter is the two-read-circuit merge: both circuits on the same framebuffer,
-  circuit 1 offset one line (`DISPFB1.DBY = 1`), const-alpha blend (`PMODE.MMOD = 1`, `SLBG = 0`).
+  circuit 2 offset one line (`DISPFB2.DBY = 1`, DISPLAY2 one line shorter), circuit 1 merged over
+  it at a constant alpha (`PMODE.MMOD = 1`, `ALP = 0x70`, `SLBG = 0`), as libgraph's
+  `graph_set_framebuffer_filtered` does.
   Gate it off in progressive modes; repoint **both** circuits on every flip (or two frames blend and
   ghost); a live re-centre must move DISPLAY1 with DISPLAY2.
 - **GS privileged registers are write-only**: recompute DISPLAY's DY, never read it back. The screen

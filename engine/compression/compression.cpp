@@ -2,7 +2,7 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: compression.cpp
-// Brief: compression.hpp over miniz's tdefl (deflate), tinfl (inflate) and mz_crc32, configured by
+// Brief: compression.hpp over miniz's tdefl (deflate), tinfl (inflate), mz_crc32 and mz_adler32, configured by
 //        miniz_config/miniz_export.h.
 //
 // Derived from quake2-ps2: src/ps2/save/working_set.cpp (the deflate flags and the tinfl loop).
@@ -38,6 +38,11 @@ tinfl_decompressor* decompressor(void* state)
 u32 crc32(u32 crc, std::span<const u8> bytes)
 {
     return static_cast<u32>(mz_crc32(crc, bytes.data(), bytes.size()));
+}
+
+u32 adler32(u32 adler, std::span<const u8> bytes)
+{
+    return static_cast<u32>(mz_adler32(adler, bytes.data(), bytes.size()));
 }
 
 u32 deflate_bound(u32 raw_bytes)

@@ -31,7 +31,7 @@ ember_add_game_executable(hello-triangle SOURCES main.cpp)
 static (off the 256 KiB main stack) and calls `ember::game::run(game, argc, argv)`:
 
 ```
-crash handlers ─▶ config() ─▶ [log file] ─▶ sys::boot ─▶ fs::init ─▶ sys::Window::init ─▶ renderer::Renderer::init ─▶ Game::init
+crash handlers ─▶ config() ─▶ [log file] ─▶ sys::Window::init ─▶ renderer::Renderer::init (splash) ─▶ sys::boot ─▶ fs::init ─▶ Game::init ─▶ hold_splash
     loop:  window.poll_events ─▶ input.begin_frame ─▶ Game::update ─▶ input.end_frame(state_hash)
            ─▶ begin_frame ─▶ Game::render ─▶ end_frame ─▶ frame log row ─▶ sys::update_appenders
            until request_quit(), the window closes (PC: close button or Esc) or --frames N
@@ -53,6 +53,20 @@ frame log stop ─▶ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::sh
 - **`--frames N`** ends the run after N frames (smoketests, CI); 0 or absent runs until quit.
   The scan starts at `argv[0]`: PCSX2's `-gameargs "--frames N"` passes the arguments with no
   program name first.
+- **Display and splash** (rendering.md §1.1, D-56). `Config::display` picks the output, standard,
+  interlace and frame and depth formats (by default auto-standard interlaced FIELD, 32/32 with a
+  16-bit depth buffer); `--video auto|ntsc|pal|480p` (480p runs in FRAME mode),
+  `--interlace field|frame`, `--frame-format 32|32-16|16` and `--depth 16|32` override it. The
+  window and renderer start before the IOP boots, so the PS2 shows the splash
+  (`Config::splash`, nullptr for Ember's logo) through the boot and `Game::init`;
+  `Config::splash_min_ms` or `--splash-ms N` keeps it up at least that long, counted from when it
+  appeared. A game changes modes between frames with `Renderer::set_display`.
+- **Captures.** `--capture 60,120` writes frames 60 and 120 to `user/captures/capture-60.png` and
+  `user/captures/capture-120.png` (PS2: read back from VRAM; PC: the swapchain image at the surface's
+  size); `--capture-splash` writes the splash (PS2) to `user/captures/capture-splash.png`. The
+  folder is made on the first capture (`renderer::write_capture`).
+- **Exit code.** `request_quit(code)` sets it when nothing else failed first (a test sample's
+  verdict, `samples/display-test`).
 - **Boot.** `config()` is read first. `sys::boot(argc, argv)` then boots the IOP on the PS2 for
   the profile the launch path gives, and `--boot-profile host|usb|hdd|disc` overrides it
   (system.md §2). After `Game::init` returns, `sys::release_boot_data()` hands the embedded IOP
@@ -100,13 +114,13 @@ frame log stop ─▶ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::sh
 | Piece | PS2 | PC |
 |---|---|---|
 | `sys::Window` (`engine/sys/window.hpp`) | No-op: the GS is the display; never asks to close | glfw window, no client API; Esc or close requests quit |
-| `renderer::Backend` (`engine/renderer/backend.hpp`) | libgraph/libdraw/packet2/libdma + a VU1 program | Vulkan ([rendering.md §2.5](rendering.md#25-minimal-renderer-pre-m3)) |
+| `renderer::Backend` (`engine/renderer/backend.hpp`) | `gfx::gs::Device`, Ember's GIF/VIF/DMA encoders + a VU1 program | Vulkan ([rendering.md §2.5](rendering.md#25-minimal-renderer-pre-m3)) |
 
 Both are one declaration with a definition per platform (D-31).
 
 ## 3. What comes later
 
-- Display mode, frame-buffer and depth formats in `game::Config` (M3; `TODO(M3)` in the code).
+- `FrameInfo::dt` at 1/50 s in PAL modes.
 - The PC window's Esc still quits.
 - The IOP boot (`sys::iop::ModuleManager`, M2) runs before `Game::init`.
 - `world::World` and its systems (M6) are driven from `update()`.

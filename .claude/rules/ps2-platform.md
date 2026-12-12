@@ -135,11 +135,14 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
 - **Register-packing macros are unsafe.** `VU_GS_PRIM`/`VU_GS_GIFTAG` (packet2_utils.h) do not
   parenthesize parameters, so `blended ? 1 : 0` as ABE parsed as `blended ? 1 : (0 << 6)` and
   blending silently never happened. `GS_SET_DIMX` masks the signed 3-bit dither entries with `0x3`
-  (a brightening bias; libdraw's `draw_dither_matrix` inherits it). Ember uses its own constexpr
-  encoders (`gfx::gs::tex0/frame/zbuf/dimx/gif_tag`), or `GIF_SET_PRIM`/`GIF_SET_TAG`
-  (gif_tags.h), which parenthesize and mask. If a GS feature "isn't enabled", compile the macro
-  standalone and inspect the bits.
-- `packet_init`/`packet2_create` each `calloc` a header and `memalign(64)` the buffer.
+  (a brightening bias; libdraw's `draw_dither_matrix` inherits it; `GS_SET_FMSK16` writes G where
+  B goes). Ember links none of libgraph, libdraw, packet2 or libdma and includes none of their
+  headers (D-55, ember-lint `gfx-sdk`): its own constexpr encoders (`engine/ps2/gfx/`: GS registers,
+  GIF tags, VIFcodes, DMA tags) mask every field, assert in Debug when a value does not fit, and
+  are checked against hand-assembled values on both platforms. If a GS feature "isn't enabled",
+  print the encoded value and compare it with the manual's bit table.
+- `packet_init`/`packet2_create` each `calloc` a header and `memalign(64)` the buffer (one reason
+  Ember writes chains into buffers it owns: `dma::ChainBuilder`).
 - **`TimerUSec2BusClock` overflows**: it returns `u64` but multiplies `seconds * kBUSCLK` in `u32`
   (147,456,000 bus ticks/s), so 30 s or more wraps (90 s became ~2.6 s). Use Ember's own
   conversion, or a wide multiply of the 1-second result.

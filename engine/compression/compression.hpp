@@ -23,6 +23,11 @@ namespace ember::compression
 // zlib's CRC-32 (the same as Python's zlib.crc32): pass 0 to start, the previous value to continue.
 u32 crc32(u32 crc, std::span<const u8> bytes);
 
+// zlib's Adler-32 (the checksum closing a zlib stream, as Python's zlib.adler32): pass
+// kAdler32Init to start, the previous value to continue.
+constexpr u32 kAdler32Init = 1;
+u32 adler32(u32 adler, std::span<const u8> bytes);
+
 // The most that deflating raw_bytes can produce (incompressible input in stored blocks).
 u32 deflate_bound(u32 raw_bytes);
 

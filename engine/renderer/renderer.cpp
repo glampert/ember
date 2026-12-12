@@ -10,6 +10,8 @@
 
 #include "ember/engine/assert.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/sys/thread.hpp"
+#include "ember/engine/time/time.hpp"
 
 namespace ember::renderer
 {
@@ -53,14 +55,47 @@ bool Renderer::init(const Config& config, sys::Window& window)
                      static_cast<u32>(config.width), static_cast<u32>(config.height));
 
     m_config = config;
+    m_display = config.display;
     if (!m_backend.init(config, window))
     {
         log::error(log::Channel::Renderer, "Renderer backend failed to initialize");
         return false;
     }
 
+    m_init_time = time::now();
     m_initialized = true;
     return true;
+}
+
+void Renderer::hold_splash(u32 min_ms)
+{
+    EMBER_ASSERT(m_initialized);
+
+    // In 10 ms steps: no 64-bit division to turn the ticks left into microseconds.
+    const u64 wanted = time::ms_to_ticks(min_ms);
+    while (time::now() - m_init_time < wanted)
+    {
+        sys::sleep_us(10'000);
+    }
+}
+
+bool Renderer::set_display(const DisplayConfig& display)
+{
+    EMBER_ASSERT(m_initialized);
+
+    if (!m_backend.set_display(display))
+    {
+        return false;
+    }
+
+    m_display = display;
+    return true;
+}
+
+bool Renderer::capture_displayed(Image& out)
+{
+    EMBER_ASSERT(m_initialized && !m_in_frame);
+    return m_backend.capture_displayed(out);
 }
 
 void Renderer::shutdown()
@@ -78,6 +113,7 @@ void Renderer::begin_frame()
 {
     EMBER_ASSERT(m_initialized && !m_in_frame);
 
+    m_backend.begin_frame();
     m_canvas.reset();
     m_clear_color = Color::opaque(0, 0, 0);
     m_in_frame = true;
@@ -94,7 +130,8 @@ void Renderer::end_frame()
     frame.vertices = vertices.data();
     frame.vertex_count = static_cast<u32>(vertices.size());
 
-    m_backend.submit(frame);
+    m_backend.submit(frame, m_capture);
+    m_capture = nullptr;
     m_in_frame = false;
 }
 

@@ -25,64 +25,87 @@ timeline and [budgets.md](budgets.md) for VRAM and VU1 budgets.
 ### 1.1 GS device and display modes
 
 ```cpp
-namespace ember::gfx::gs {
-enum class Standard : u8 { Ntsc, Pal };
-enum class Output : u8 { Interlaced, Progressive480, Hires720, Hires1080i };
+namespace ember::gfx::gs {                    // engine/ps2/gfx/gs/
+enum class Standard : u8 { Auto, Ntsc, Pal };           // Auto: the console's ROM region
+enum class Output : u8 { Interlaced, Progressive480 };  // 720p/1080i: gfx::hires (§1.7)
 enum class Interlace : u8 { Field, Frame };
 enum class FrameFormat : u8 { Color16, Color32Display16, Color32 };   // draw/display bits
 enum class DepthFormat : u8 { Depth16, Depth32 };   // 16 → PSMZ16/PSMZ16S (matched to the colour group), 32 → PSMZ32
-struct DisplayMode {
-    Output output;
-    Standard standard;
-    u16 width;
-    u16 height;
-    Interlace interlace;
-    FrameFormat frame_format;
-    DepthFormat depth_format;
-};
-struct VramLayout { u32 frame_block[2]; u32 depth_block; u32 texture_begin; u32 texture_end; }; // 256-B blocks
+struct DisplayMode { Output output; Standard standard; Interlace interlace;
+                     FrameFormat frame_format; DepthFormat depth_format; };   // 640 wide
+struct VramLayout;                            // pages of the draw/display/depth buffers, texture blocks
+
+// display_mode.hpp: pure, host-tested
+const char* validate(const DisplayMode&);     // why the GS cannot run it, or nullptr
+VramLayout plan_layout(const DisplayMode&);   // whole page rows, page-aligned from 0
+DisplayTiming display_timing(const DisplayMode&, s32 bios_dx, s32 bios_dy);  // DISPLAY1/2, PMODE
+DisplayBuffers display_buffers(const DisplayMode&, u32 page, Psm);           // DISPFB1/2
+
 enum class PresentMode : u8 { Pipelined, Immediate };
+enum class Target : u8 { Draw, Displayed };
 
-class Device {
+class Device {                                // device.hpp (PS2)
 public:
-    bool init(const DisplayMode& mode);
+    bool init(const DisplayMode& mode, Color background);  // output on only after VRAM is cleared
     bool restart(const DisplayMode& mode);    // between frames only: full GS reset, textures evicted (EE copies kept)
+    void write_frame_state(GifWriter&, Target) const;      // FRAME, ZBUF, XYOFFSET, SCISSOR, TEST, ALPHA, dither
+    void write_clear(GifWriter&, Color) const;
+    void upload_image(std::span<const Qword>, u32 block, u32 width_64, Psm, u32 w, u32 h);
     void wait_vsync();                        // sleeps on the VBLANK semaphore
-    void present(PresentMode mode);           // Pipelined (default) | Immediate (captures/tests)
+    void begin_frame();                       // a pipelined flip applied first
+    void present(PresentMode mode);           // Pipelined | Immediate (32/16: always Immediate)
+    bool capture(Target, std::span<u8> rgb);  // VRAM readback (VIF1 + MSKPATH3 + FINISH + BUSDIR)
     const VramLayout& layout() const;
-    bool capture(Image* out) const;           // reads back VRAM (VIF1 + MSKPATH3 + FINISH + BUSDIR)
 };
 
-// Register encoders. These replace ps2sdk macros with known bugs (unparenthesized
-// arguments in VU_GS_PRIM/VU_GS_GIFTAG, per-field masking in GS_SET_DIMX).
-constexpr u64 tex0(u32 tbp, u32 tbw, Psm psm, u32 tw, u32 th, bool rgba, TexFunc fn,
-                   u32 cbp, Psm cpsm, u32 csm, u32 csa, u32 cld);
-constexpr u64 frame(u32 fbp, u32 fbw, Psm psm, u32 mask);
-constexpr u64 zbuf(u32 zbp, Psm psm, bool mask);
+// Register encoders (registers.hpp), host-safe constexpr: every field masked, and a value that
+// does not fit is a Debug assert. They replace ps2sdk macros with known bugs (unparenthesized
+// arguments in VU_GS_PRIM/VU_GS_GIFTAG, signed entries masked in GS_SET_DIMX). TEST always sets ZTE.
+constexpr u64 prim(const Prim&);              // designated initializers: { .type = Sprite, .textured = true }
+constexpr u64 tex0(const Tex0&);  constexpr u64 tex1(const Tex1&);  constexpr u64 test(const Test&);
+constexpr u64 frame(u32 page, u32 width_64, Psm psm, u32 mask);
+constexpr u64 zbuf(u32 page, Psm psm, bool mask);
 constexpr u64 dimx(const s8 (&matrix)[4][4]);
+constexpr u64 display(u32 dx, u32 dy, u32 mag_h, u32 mag_v, u32 width_vck, u32 height_lines);
+// ... rgbaq, xyz, uv, st, xyoffset, scissor, alpha, clamp, bitbltbuf, trxpos/reg/dir, pmode, dispfb, ...
+
+// gif.hpp
 struct GifTag { u64 lo, hi; };
-constexpr GifTag gif_tag(u32 nloop, bool eop, bool pre, u32 prim, GifFlag flag, u32 nreg, u64 regs);
-class GifWriter;   // PACKED/A+D writer used by DisplayList::begin_direct
+constexpr GifTag gif_tag(u32 nloop, bool eop, GifFlag flag, GifRegList regs);   // gif_regs(Rgbaq, Xyz2)
+constexpr GifTag gif_tag_with_prim(u32 nloop, bool eop, GifFlag, GifRegList, u64 prim);
+class GifWriter;   // PACKED A+D and IMAGE tags over a span; finish() sets EOP on the last tag only
 } // namespace ember::gfx::gs
 ```
+
+Ember links none of ps2sdk's libgraph, libdraw, packet2 or libdma (D-55): the encoders above, the
+VIF encoders (§1.3), DMA tags and a `ChainBuilder` (`gfx::dma`, an interim chain writer until
+`DisplayList`) and `dma::send_normal`/`send_chain`/`wait` (the `Dn_` registers written directly)
+cover what they did. `ember-lint`'s `gfx-sdk` rule rejects their headers.
 
 Display modes:
 - **NTSC 640×448** and **PAL 640×512**: interlaced, FIELD mode, full-height buffer, flicker
   filter on. **FRAME** mode draws a half-height buffer shown on both fields and has no flicker
-  filter; it is the fill-rate fallback.
-- **480p**: `GRAPH_MODE_HDTV_480P` in FRAME mode, filter off. It writes DISPLAY1/2 directly
-  (magnification that fits, centred, BIOS DX/DY offsets). `DISPLAY.magH` must be 2 for
-  progressive and 4 for interlaced.
+  filter; it is the fill-rate fallback. The canvas keeps display coordinates; the VU mapping
+  halves y.
+  - libgraph's origins: NTSC 652/26, PAL 680/37 over a 2560-clock line, the origin doubled less a
+    line in FIELD mode; MAGH 4x (register 3).
+  - The flicker filter (libgraph's `graph_set_framebuffer_filtered`): both read circuits on one
+    buffer, circuit 2 a line down (`DISPFB2.DBY` 1, DISPLAY2 one line shorter), circuit 1 merged
+    over it at a constant alpha of 0x70 (`PMODE.MMOD` 1). Both DISPFBs move on every flip.
+- **480p**: `SetGsCrt(0, 0x50, 1)` in FRAME mode, filter off. DISPLAY1/2 are written directly:
+  gsKit's 232/35 origin over 1440 clocks and 480 lines, the magnification that fits (2 clocks a
+  pixel, `DISPLAY.magH` register 1), centred, plus the BIOS's `_GetGsDxDyOffset`. `--video 480p`
+  sets FRAME mode; 480p in FIELD mode is refused.
 - **720p and 1080i**: see §1.6. 1080i needs `SMODE2 = (1, 1, 0)` after `SetGsCrt`.
-- Ember makes the `graph_set_mode` calls itself, because libgraph's `graph_initialize` always
-  uses the console's own region.
+- Ember calls `SetGsCrt` and writes the display registers itself (`gs::Device::init`): no libgraph,
+  whose `graph_initialize` always uses the console's own region. `Standard::Auto` reads the ROM's.
 
 Framebuffer formats:
 
 | `FrameFormat` | Buffers | Use |
 |---|---|---|
-| `Color32` (32/32) | two `PSMCT32` + depth | best quality; 8-bit destination alpha |
-| `Color32Display16` (32/16) | one `PSMCT32` draw buffer + one `PSMCT16S` display buffer, copied during vblank as dithered 64-pixel columns | default for 640-wide 3D: 32-bit blending with 16-bit VRAM cost |
+| `Color32` (32/32) | two `PSMCT32` + depth | the default (`renderer::DisplayConfig`, with `Depth16`, i.e. `PSMZ16S`): best quality; 8-bit destination alpha |
+| `Color32Display16` (32/16) | one `PSMCT32` draw buffer + one `PSMCT16S` display buffer, copied during vblank as dithered 64-pixel columns | 32-bit blending with 16-bit VRAM cost, when 32/32 leaves too little texture VRAM |
 | `Color16` (16/16) | two `PSMCT16` + depth | most texture VRAM; 1-bit alpha; dithering (`DIMX` packed by hand) |
 
 Depth formats:
@@ -99,11 +122,40 @@ Mode changes:
   stale render targets when doom3-bfg-ps2 tried that.
 - Textures leave VRAM and upload again on their next use; their EE copies stay resident.
 
-vsync and the boot splash:
-- An `INTC_VBLANK_S` handler signals a semaphore, and `wait_vsync()` sleeps on it.
-- The pipelined present flips on the next vsync of either field.
-- A boot splash is drawn into the first framebuffer's exact layout before the IOP comes up
-  (from quake2-ps2's `splash_screen.cpp`).
+vsync and present:
+- An `INTC_VBLANK_S` handler signals a semaphore, and `wait_vsync()` sleeps on it (a 100 ms
+  watchdog in Debug; a CSR VSINT poll if the handler cannot be installed).
+- 32/32 and 16/16 flip at the next vsync of either field: Immediate waits and repoints both
+  DISPFBs; Pipelined leaves the flip to the VBLANK handler, and `begin_frame` waits for it before
+  anything draws into the old front buffer.
+- 32/16 copies its PSMCT32 draw buffer into the PSMCT16S display buffer after the vsync: textured
+  sprites in 64-pixel columns, dithered, UVs half a texel in (doom3-bfg-ps2's `CopyToDisplay`).
+  It needs a DMA kick, never made from the handler, so it presents as Immediate in both modes.
+  Whether the copy fits in vblank is a console measurement.
+- `init` claims VIF1 and the GIF (`gfx::reset_paths`, shared with the debug screen), masks every
+  GS event (waits poll CSR), keeps the output off while it clears every buffer to the background
+  colour, then turns it on: whatever VRAM held never scans out. `shutdown` restores the IMR.
+
+The boot splash (D-56):
+- `game::run` starts the window and renderer before the IOP boots, and `Backend::init` draws the
+  splash into the buffer on screen in that mode's exact layout: a 512×192 PSMT8 texture and its
+  CSM1 CLUT uploaded to texture VRAM, drawn point-sampled and centred (half height in FRAME
+  mode). It stays through the IOP reset, the drivers and `Game::init`; the first present
+  replaces it. `game::Config::splash_min_ms` (or `--splash-ms`) holds it longer.
+- The image is baked at build time by `ember-splash` (`tools/crates/ember-splash`, run by `ember_add_splash_image` in
+  `cmake/EmberSplash.cmake`); `game::Config::splash` names a game's own, nullptr is Ember's logo
+  (`docs/images/ember-engine-logo.png`). The PC does not draw it yet.
+
+VRAM capture (`Device::capture`, ported from doom3-bfg-ps2's `capture.cpp`):
+- In 64-row bands: a VIF1 packet of MSKPATH3, FLUSHA and a DIRECT of BITBLTBUF, TRXPOS, TRXREG,
+  FINISH and `TRXDIR` 1; wait for the DMA, CSR.FINISH and an empty VIF1 FIFO; set
+  `VIF1_STAT.FDR` and `BUSDIR`; receive the band by VIF1 DMA into 64-byte lines (written back
+  before, invalidated after); turn both back and unmask PATH3. Every step has a half-second
+  deadline, after which the paths are reset, the registers restored and the capture fails.
+- `renderer::Renderer::request_capture` copies the next frame (the PC copies the swapchain image
+  before its present); `renderer::write_png` writes it. `--capture N,M` writes
+  `user/captures/capture-N.png` (`renderer::write_capture`), `--capture-splash` the splash. Captures prove the buffer's contents, not
+  DISPLAY's position or magnification.
 
 ### 1.2 Display list and pipelined frames
 
@@ -159,22 +211,32 @@ engine dumps `D1_CHCR`, `VIF1_STAT`, `GIF_STAT`, `CSR` and VU1 data memory, then
 ### 1.3 VIF encoders
 
 ```cpp
-namespace ember::gfx::vif {
+namespace ember::gfx::vif {                   // engine/ps2/gfx/vif/vif.hpp
 enum class UnpackFormat : u8 { S32 = 0x0, S16 = 0x1, S8 = 0x2, V2_32 = 0x4, V2_16 = 0x5, V2_8 = 0x6,
                                V3_32 = 0x8, V3_16 = 0x9, V3_8 = 0xA, V4_32 = 0xC, V4_16 = 0xD,
                                V4_8 = 0xE, V4_5 = 0xF };
-constexpr u32 unpack(UnpackFormat format, u32 count, u32 address, bool add_tops, bool zero_extend);
-constexpr u32 stcycl(u8 cycle, u8 write);
+constexpr u32 unpack(UnpackFormat format, u32 count, u32 address,
+                     UnpackAddress mode = Absolute, UnpackExtend extend = Sign);   // count 1-256
+constexpr u32 stcycl(u32 cycle, u32 write);
 constexpr u32 base(u32 qwords);
 constexpr u32 offset(u32 qwords);
 constexpr u32 itop(u32 value);
-constexpr u32 mscal(u32 address);
-constexpr u32 mpg(u32 count, u32 address);
-constexpr u32 direct(u32 qwords);
+constexpr u32 mscal(u32 instruction);
+constexpr u32 mpg(u32 instructions, u32 address);   // 1-256
+constexpr u32 direct(u32 qwords);                   // 1-65536
+constexpr u32 mskpath3(bool mask);
 constexpr u32 kNop = 0x00000000, kFlushE = 0x10000000, kFlush = 0x11000000, kFlushA = 0x13000000;
+}
+namespace ember::gfx::dma {                   // engine/ps2/gfx/dma/: tag.hpp, chain.hpp, channel.hpp
+constexpr Tag cnt(u32 qwords, u32 vif0, u32 vif1);  // and ref, refe, refs, next, call, ret, end
+class ChainBuilder;                           // open_cnt/open_direct/append/close_cnt, ref, mpg_upload, end
+void send_normal(Channel, std::span<const Qword>);  void send_chain(Channel, std::span<const Qword>);
+void wait(Channel, const char* what);         // a stall dump after a second (D-52)
 }
 ```
 
+Counts the hardware encodes as 0 for their largest value (256 instructions, 65536 qwords, 256
+vectors) take the real value. Every field is masked and an out-of-range value is a Debug assert.
 The encoders are host-safe. The Rust cooker (`ember-vif`) produces the same packets, and host
 tests decode cooked packets with the C++ decoder.
 
@@ -467,11 +529,14 @@ slice of this API exists already, under the same names:
 
 ```cpp
 namespace ember::renderer {
-struct Config { u16 width, height; };                  // TODO(M3): frame/depth formats, display mode
+struct Config { u16 width, height; DisplayConfig display; const SplashImage* splash; };
 struct CanvasVertex { Vec2 position; Color color; };   // pixels, origin top-left, y down
 class Canvas   { public: void triangles(std::span<const CanvasVertex> vertices); };
 class Renderer { public: bool init(const Config&, sys::Window&); void begin_frame();
-                 void set_clear_color(Color); Canvas& canvas(); void end_frame(); };
+                 void set_clear_color(Color); Canvas& canvas(); void end_frame();
+                 bool set_display(const DisplayConfig&);   // at the next begin_frame
+                 void request_capture(Image&);             // filled by the next end_frame
+                 void hold_splash(u32 min_ms); u16 width() const; u16 height() const; };
 }
 ```
 
@@ -480,14 +545,12 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
 - `renderer::Backend` has **one declaration** (`engine/renderer/backend.hpp`) and one definition
   per platform. Each backend keeps its state in its `.cpp`, so neither ps2sdk nor Vulkan headers
   reach game code (D-31). `sys::Window` follows the same pattern.
-- **PS2** (`engine/ps2/renderer/backend.cpp`) uses ps2sdk's libgraph, libdraw, packet2 and libdma:
-  one PSMCT32 frame buffer, a GIF clear, then the canvas triangles in batches of up to 252
-  vertices through `vu1progs/canvas_triangles.vusl` (FLUSH, unpack, MSCAL, each transfer waited
-  for), then a vsync wait. The wait sleeps on a semaphore an `INTC_VBLANK_S` handler signals
-  (`sys::ps2::InterruptHandler`), so lower-priority threads run meanwhile; Debug has a 100 ms
-  watchdog, and if the handler cannot be installed it falls back to libgraph's spinning
-  `graph_wait_vsync()`. Alpha-blended with `(Cs - Cd) * As + Cd`. No pipelining or double
-  buffering: that, and Ember's own `gs`/`dma`/`vif`/`vu` layer, are M3.
+- **PS2** (`engine/ps2/renderer/backend.cpp`) runs on `gs::Device` (§1.1): a PATH3 packet with
+  the frame's environment and clear, then the canvas triangles in batches of up to 252 vertices
+  through `vu1progs/canvas_triangles.vusl` (a `ChainBuilder` chain: FLUSH, unpacks, MSCAL, each
+  waited for), a FLUSH and FINISH over PATH2, then an Immediate present (double-buffered, or
+  the 32/16 copy). Alpha-blended with `(Cs - Cd) * As + Cd`. Serial frames: pipelining comes with
+  `dma::DisplayList`.
 - **PC** (`engine/pc/renderer/vk/backend.cpp`): dynamic-rendering clear plus one pipeline
   (`pc/renderer/vk/shaders/canvas.{vert,frag}`, compiled by `ember_add_shaders` with `glslc`), a
   host-visible vertex buffer per frame in flight, the same blend equation.

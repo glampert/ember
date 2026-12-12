@@ -27,7 +27,8 @@ jobs:
         preset: [ps2-debug, ps2-profile, ps2-profile-lto, ps2-release, ps2-release-lto]
     steps:
       # git before checkout (otherwise it downloads a tarball without submodules); samurai is
-      # Alpine's ninja; rustup for oxide-vusl (edition 2024 needs a recent stable).
+      # Alpine's ninja; rustup for oxide-vusl and ember-splash (edition 2024 needs a recent
+      # stable).
       - name: Install host tools
         run: apk add --no-cache build-base cmake samurai git rustup
       - name: Install Rust

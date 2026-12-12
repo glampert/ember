@@ -9,12 +9,13 @@
 // own TV standard). How it works:
 //   - begin() takes the GS over and points it at a private frame buffer at the start of VRAM; every
 //     glyph then goes up as a HOST->LOCAL transfer pushed by hand down DMA channel 2 (the GIF's).
-//     No libgraph, libdraw, display list or VU code: what a crash screen needs once the renderer
+//     No display list or VU code, only gfx's encoders: what a crash screen needs once the renderer
 //     has failed. The renderer must not present afterwards.
 //   - A fatal error can land while the renderer's chain is in flight, or because it wedged (a VU1
 //     program that never ends, a GIF packet that never reaches EOP); the GIF then never grants
 //     PATH3 and the first wait spins on a blank screen. So begin() resets every path into the GS
-//     first, in libgs's GsResetPath order (ps2-platform.md, fatal paths). Only a console shows it.
+//     first (gfx::reset_paths, in libgs's GsResetPath order; ps2-platform.md, fatal paths). Only a
+//     console shows it.
 //   - Transfers are not clipped by the scissor and wrap in VRAM past the buffer's width, so the
 //     character grid is checked before every glyph (gs-renderer.md).
 // ================================================================================================
@@ -22,14 +23,13 @@
 #include "ember/engine/debug/screen.hpp"
 
 #include "ember/engine/ps2/debug/font.hpp"
+#include "ember/engine/ps2/gfx/gs/gif.hpp"
+#include "ember/engine/ps2/gfx/gs/registers.hpp"
+#include "ember/engine/ps2/gfx/reset.hpp"
 
-#include <draw_tests.h> // ZTEST_METHOD_*
-#include <ee_regs.h>    // R_EE_*: the GS privileged and DMAC registers
-#include <gif_tags.h>   // GIF_SET_TAG, GIF_REG_AD, GIF_FLG_*, GIF_PRIM_*
-#include <gs_gp.h>      // GS_REG_* and GS_SET_*
-#include <gs_psm.h>     // GS_PSM_*
-#include <kernel.h>     // SetGsCrt, GsPutIMR, UNCACHED_SEG
-#include <rom0_info.h>  // GetRomName
+#include <ee_regs.h>   // R_EE_*: the GS privileged and DMAC registers
+#include <kernel.h>    // SetGsCrt, GsPutIMR, UNCACHED_SEG
+#include <rom0_info.h> // GetRomName
 
 #include <cstdarg>
 #include <cstdio>
@@ -40,6 +40,8 @@ namespace ember::debug::screen
 {
 namespace
 {
+
+namespace gs = gfx::gs;
 
 // ------------------------------------------------------------------------------------------------
 // The video mode and frame buffer the screen sets up for itself
@@ -67,10 +69,7 @@ constexpr u32 kZBufferBasePage = 140;
 constexpr u32 kDrawOriginX = 1728;
 constexpr u32 kDrawOriginY = 1936;
 
-constexpr u32 to_fixed_12_4(u32 pixels)
-{
-    return pixels * 16;
-}
+using gs::to_fixed_12_4;
 
 // SetGsCrt's mode and libgraph's picture origin for each interlaced standard (graph_mode.c), so the
 // text sits where a game's picture does. In FIELD mode each field's lines land on alternate raster
@@ -85,16 +84,8 @@ struct StandardDisplay
 constexpr StandardDisplay kNtscDisplay = { 2, 652, (26 - 1) * 2 };
 constexpr StandardDisplay kPalDisplay = { 3, 680, (37 - 1) * 2 };
 
-// The GS DISPLAY register: DX, DY, MAGH and MAGV (less one), then DW and DH (less one).
-constexpr u64 make_display(u32 dx, u32 dy, u32 magh, u32 magv, u32 dw, u32 dh)
-{
-    return static_cast<u64>(dx & 0xFFFu) | (static_cast<u64>(dy & 0x7FFu) << 12) |
-           (static_cast<u64>(magh & 0xFu) << 23) | (static_cast<u64>(magv & 0x3u) << 27) |
-           (static_cast<u64>(dw & 0xFFFu) << 32) | (static_cast<u64>(dh & 0x7FFu) << 44);
-}
-
-static_assert(make_display(636, 50, 3, 1, 2559, 447) == 0x001BF9FF0983227Cull,
-              "make_display must pack the SDK debug screen's value");
+static_assert(gs::display(636, 50, 4, 2, 2560, 448) == 0x001BF9FF0983227Cull,
+              "gs::display must pack the SDK debug screen's value");
 
 // ------------------------------------------------------------------------------------------------
 // GIF packets
@@ -155,50 +146,52 @@ static u32 s_background = 0x00000000u; // black
 
 // Never patched, so it lives in read-only memory.
 alignas(16) static const SetupPacket s_setup_packet = {
-    GIF_SET_TAG(kSetupRegCount, /* EOP = */ 1, 0, 0, GIF_FLG_PACKED, /* NREG = */ 1),
-    GIF_REG_AD,
+    gs::ad_tag(kSetupRegCount, /* eop = */ true).lo,
+    gs::ad_tag(kSetupRegCount, /* eop = */ true).hi,
     {
         // Our 32-bit buffer at the very start of VRAM, no write mask.
-        { GS_SET_FRAME(kFrameBufferBasePage, kFrameBufferWidthIn64s, GS_PSM_32, 0), GS_REG_FRAME_1 },
-        { GS_SET_ZBUF(kZBufferBasePage, GS_PSMZ_32, /* ZMSK = */ 0), GS_REG_ZBUF_1 },
+        { gs::frame(kFrameBufferBasePage, kFrameBufferWidthIn64s, gs::Psm::Ct32, 0), static_cast<u64>(gs::Reg::Frame) },
+        { gs::zbuf(kZBufferBasePage, gs::Psm::Z32, /* mask = */ false), static_cast<u64>(gs::Reg::Zbuf) },
 
         // The window inside the drawing space, everything clipped to it.
-        { GS_SET_XYOFFSET(to_fixed_12_4(kDrawOriginX), to_fixed_12_4(kDrawOriginY)), GS_REG_XYOFFSET_1 },
-        { GS_SET_SCISSOR(0, kFrameBufferWidth - 1, 0, kFrameBufferHeight - 1), GS_REG_SCISSOR_1 },
+        { gs::xyoffset(to_fixed_12_4(kDrawOriginX), to_fixed_12_4(kDrawOriginY)), static_cast<u64>(gs::Reg::XyOffset) },
+        { gs::scissor(0, kFrameBufferWidth - 1, 0, kFrameBufferHeight - 1), static_cast<u64>(gs::Reg::Scissor) },
 
-        { GS_SET_PRMODECONT(1), GS_REG_PRMODECONT }, // primitive state from PRIM, not PRMODE
-        { GS_SET_COLCLAMP(1), GS_REG_COLCLAMP },     // clamp, don't wrap
-        { GS_SET_DTHE(0), GS_REG_DTHE },             // no dithering
+        { gs::prmodecont(true), static_cast<u64>(gs::Reg::PrModeCont) }, // primitive state from PRIM, not PRMODE
+        { gs::colclamp(true), static_cast<u64>(gs::Reg::ColClamp) },     // clamp, don't wrap
+        { gs::dthe(false), static_cast<u64>(gs::Reg::Dthe) },            // no dithering
 
         // ZTE must stay 1 (the GS cannot turn depth testing off), so the method is what changes:
-        // GREATER at rest, ALLPASS for the clearing sprite over a never-cleared depth buffer.
-        { GS_SET_TEST(0, 0, 0, 0, 0, 0, /* ZTE = */ 1, ZTEST_METHOD_GREATER), GS_REG_TEST_1 },
-        { GS_SET_TEST(0, 0, 0, 0, 0, 0, /* ZTE = */ 1, ZTEST_METHOD_ALLPASS), GS_REG_TEST_1 },
+        // GREATER at rest, ALWAYS for the clearing sprite over a never-cleared depth buffer.
+        { gs::test({ .depth = gs::ZTest::Greater }), static_cast<u64>(gs::Reg::Test) },
+        { gs::test({ .depth = gs::ZTest::Always }), static_cast<u64>(gs::Reg::Test) },
 
         // One opaque black sprite over the whole buffer, its corners biased by the origin.
-        { GS_SET_PRIM(GIF_PRIM_SPRITE, 0, 0, 0, 0, 0, 0, 0, 0), GS_REG_PRIM },
-        { GS_SET_RGBAQ(0, 0, 0, 0, /* Q = 1.0f */ 0x3F800000), GS_REG_RGBAQ },
-        { GS_SET_XYZ(to_fixed_12_4(kDrawOriginX), to_fixed_12_4(kDrawOriginY), 0), GS_REG_XYZ2 },
-        { GS_SET_XYZ(to_fixed_12_4(kDrawOriginX + kFrameBufferWidth), to_fixed_12_4(kDrawOriginY + kFrameBufferHeight),
-                     0),
-          GS_REG_XYZ2 },
+        { gs::prim({ .type = gs::PrimType::Sprite }), static_cast<u64>(gs::Reg::Prim) },
+        { gs::rgbaq(0, 0, 0, 0), static_cast<u64>(gs::Reg::Rgbaq) },
+        { gs::xyz(to_fixed_12_4(kDrawOriginX), to_fixed_12_4(kDrawOriginY), 0), static_cast<u64>(gs::Reg::Xyz2) },
+        { gs::xyz(to_fixed_12_4(kDrawOriginX + kFrameBufferWidth), to_fixed_12_4(kDrawOriginY + kFrameBufferHeight), 0),
+          static_cast<u64>(gs::Reg::Xyz2) },
 
         // The depth test as it was before the clear.
-        { GS_SET_TEST(0, 0, 0, 0, 0, 0, /* ZTE = */ 1, ZTEST_METHOD_GREATER), GS_REG_TEST_1 },
+        { gs::test({ .depth = gs::ZTest::Greater }), static_cast<u64>(gs::Reg::Test) },
     }
 };
 
 // Patched in place, through the uncached segment, for every glyph.
+// BITBLTBUF's destination is in blocks: 32 a page.
 alignas(16) static GlyphPacket s_glyph_packet = {
-    GIF_SET_TAG(kGlyphRegCount, /* EOP = */ 0, 0, 0, GIF_FLG_PACKED, /* NREG = */ 1),
-    GIF_REG_AD,
-    { GS_SET_BITBLTBUF(0, 0, 0, kFrameBufferBasePage, kFrameBufferWidthIn64s, GS_PSM_32), GS_REG_BITBLTBUF },
-    { GS_SET_TRXPOS(0, 0, /* DSAX = */ 0, /* DSAY = */ 0, 0), GS_REG_TRXPOS },
-    { GS_SET_TRXREG(kGlyphSize, kGlyphSize), GS_REG_TRXREG },
-    { GS_SET_TRXDIR(/* HOST -> LOCAL */ 0), GS_REG_TRXDIR },
+    gs::ad_tag(kGlyphRegCount, /* eop = */ false).lo,
+    gs::ad_tag(kGlyphRegCount, /* eop = */ false).hi,
+    { gs::bitbltbuf(0, 0, gs::Psm::Ct32, kFrameBufferBasePage* gs::kBlocksPerPage, kFrameBufferWidthIn64s,
+                    gs::Psm::Ct32),
+      static_cast<u64>(gs::Reg::BitBltBuf) },
+    { gs::trxpos(0, 0, 0, 0), static_cast<u64>(gs::Reg::TrxPos) },
+    { gs::trxreg(kGlyphSize, kGlyphSize), static_cast<u64>(gs::Reg::TrxReg) },
+    { gs::trxdir(gs::TransferDir::HostToLocal), static_cast<u64>(gs::Reg::TrxDir) },
     // EOP ends PATH3's packet with each glyph: an open packet keeps the GIF on PATH3 (GIF_STAT
     // APATH 3), which a renderer starting afterwards would find before it resets the GIF.
-    GIF_SET_TAG(kGlyphPixelQwords, /* EOP = */ 1, 0, 0, GIF_FLG_IMAGE, /* NREG = */ 0),
+    gs::image_tag(kGlyphPixelQwords, /* eop = */ true).lo,
     0,
 };
 
@@ -215,30 +208,11 @@ static char s_text[2048];
 constexpr u32 kDmaChcrDirFromMemory = 1u << 0; // DIR: 1 from memory
 constexpr u32 kDmaChcrStart = 1u << 8;         // STR: set to start, cleared when done
 
-// D_CTRL.DMAE: the global enable. D_ENABLER/D_ENABLEW.CPND: suspend every channel.
-constexpr u32 kDmaCtrlEnable = 1u << 0;
-constexpr u32 kDmaEnableSuspend = 1u << 16;
-
-// VIF1_FBRST.RST, GIF_CTRL.RST, and VU1's reset in VU0 control register 28 (FBRST).
-constexpr u32 kVif1FbrstReset = 1u << 0;
-constexpr u32 kGifCtrlReset = 1u << 0;
-constexpr u32 kVuFbrstResetVu1 = 1u << 9;
-
-// COP0 Status.CU2: COP2 (VU0 macro mode) instructions usable.
-constexpr u32 kCop0StatusCu2 = 1u << 30;
-
-// D_STAT status bits of every channel but SIF0/1/2 (bits 5-7), which the IOP RPC layer owns, plus
-// the stall, MFIFO-empty and bus-error bits.
-constexpr u32 kDmaStatNonSifBits = 0xFF1Fu;
-
-// D2_SADR, which has no R_EE_ macro but which Sony's DMAC init and the SDK debug screen both write.
-constexpr u32 kD2SadrAddress = 0x1000A080u;
-
 // Soft-resets the GS and programs the CRT controller.
 void reset_gs(s16 interlace, s16 video_mode, s16 field_mode)
 {
-    *R_EE_GS_CSR = 0x200; // CSR.RESET
-    GsPutIMR(0xFF00);     // every GS interrupt masked: this polls
+    *R_EE_GS_CSR = gs::kCsrReset;
+    GsPutIMR(gs::kImrAllMasked | 0x8000u); // every GS interrupt masked: this polls
     SetGsCrt(interlace, video_mode, field_mode);
 }
 
@@ -246,83 +220,18 @@ void reset_gs(s16 interlace, s16 video_mode, s16 field_mode)
 void set_video_mode(const StandardDisplay& display)
 {
     // EN2 only; the output alpha from ALP (0xFF), not the buffer.
-    *R_EE_GS_PMODE = 0xFF62;
+    *R_EE_GS_PMODE =
+        gs::pmode(false, true, gs::MergeAlpha::Constant, gs::OutputAlpha::Circuit2, gs::BlendTarget::Circuit2, 0xFF);
 
     // INT 1, FFMD 0 (FIELD: each field reads every other line), over SetGsCrt's FRAME.
-    *R_EE_GS_SMODE2 = 1;
+    *R_EE_GS_SMODE2 = gs::smode2(true, false);
 
     // FBP 0, FBW 10 (640), PSMCT32.
-    *R_EE_GS_DISPFB2 = 0x1400;
+    *R_EE_GS_DISPFB2 = gs::dispfb(kFrameBufferBasePage, kFrameBufferWidthIn64s, gs::Psm::Ct32, 0, 0);
 
     // MAGH 4x and MAGV 2x stretch 640 x 224 over DW 2560 and DH 448: all of NTSC's lines, PAL's
     // top 448 of 512.
-    *R_EE_GS_DISPLAY2 = make_display(display.display_x, display.display_y, 3, 1, 2559, 447);
-}
-
-// Frees every path into the GS before the screen takes PATH3, in libgs's GsResetPath order
-// (ee/libgs/src/ResetPath.s): VIF1, VU1, then the GIF, each after what feeds it, and the DMA
-// channels first for the same reason.
-void reset_graphics_paths()
-{
-    // Stop the VIF1 chain and any GIF transfer: the rest of an interrupted upload would reach the
-    // reset GIF as tags. A running channel stops only with the DMAC suspended.
-    const u32 dma_enable = *R_EE_D_ENABLER;
-    *R_EE_D_ENABLEW = dma_enable | kDmaEnableSuspend;
-    *R_EE_D1_CHCR = 0;
-    *R_EE_D2_CHCR = 0;
-    *R_EE_D_ENABLEW = dma_enable;
-
-    // VIF1 first, so it starts no further microprogram or DIRECT transfer.
-    *R_EE_VIF1_FBRST = kVif1FbrstReset;
-
-    // VU1, or a running program would XGKICK again (and one stalled in an XGKICK resume with half
-    // a packet). Its reset is in VU0's control register 28, which needs COP2: without it this
-    // would fault and turn the report into an exception report. Read-modify-write, as libgs does.
-    u32 cop0_status = 0;
-    asm volatile("mfc0 %0, $12" : "=r"(cop0_status));
-    if ((cop0_status & kCop0StatusCu2) != 0)
-    {
-        u32 vu_fbrst = 0;
-        asm volatile("cfc2 %0, $28" : "=r"(vu_fbrst));
-        vu_fbrst |= kVuFbrstResetVu1;
-        asm volatile("ctc2 %0, $28 \n\t"
-                     "sync.p       \n\t"
-                     :
-                     : "r"(vu_fbrst)
-                     : "memory");
-    }
-
-    // The GIF last: it drops the open path and anything queued.
-    *R_EE_GIF_CTRL = kGifCtrlReset;
-}
-
-// Resets channel 2 and the global DMAC registers, so the GIF can be driven by hand whatever state
-// the renderer left the DMAC in. Modelled on Sony's DMAC init, hence the parts that look redundant.
-void reset_dma()
-{
-    *reinterpret_cast<volatile u32*>(kD2SadrAddress) = 0;
-
-    // The SDK routine this follows clears channel 3's CHCR here and never D2_CHCR, which current
-    // ps2sdk reads as a typo. Kept: reset_graphics_paths stopped channel 2 already.
-    *R_EE_D3_CHCR = 0;
-
-    *R_EE_D2_TADR = 0;
-    *R_EE_D2_MADR = 0;
-    *R_EE_D2_ASR1 = 0;
-    *R_EE_D2_ASR0 = 0;
-
-    // A 1 clears a D_STAT status bit but toggles a mask bit (16-31): both writes stay in the low
-    // half, so the masks, and the SIF channels, come out as they were.
-    *R_EE_D_STAT = kDmaStatNonSifBits;
-    *R_EE_D_STAT &= kDmaStatNonSifBits;
-
-    *R_EE_D_CTRL = 0;
-    *R_EE_D_PCR = 0;
-    *R_EE_D_SQWC = 0;
-    *R_EE_D_RBOR = 0;
-    *R_EE_D_RBSR = 0;
-
-    *R_EE_D_CTRL |= kDmaCtrlEnable;
+    *R_EE_GS_DISPLAY2 = gs::display(display.display_x, display.display_y, 4, 2, 2560, 448);
 }
 
 // A normal-mode transfer into the GIF: 16-byte aligned data, a qword count. Returns once started.
@@ -368,7 +277,7 @@ void draw_glyph(u32 column, u32 row, u32 color, char ch)
     // A two-pixel margin at the sides and between characters.
     const u32 x = column * kCellSize + 2;
     const u32 y = row * kCellSize + 2;
-    packet->trxpos.data = GS_SET_TRXPOS(0, 0, x, y, 0);
+    packet->trxpos.data = gs::trxpos(0, 0, x, y);
 
     // The transfer setup goes out while the glyph expands.
     send_to_gif(&s_glyph_packet, kGlyphPacketQwords);
@@ -411,8 +320,8 @@ void next_line()
 
 EMBER_COLD_FN void begin()
 {
-    reset_graphics_paths();
-    reset_dma();
+    gfx::reset_paths();
+    gfx::reset_gif_channel();
 
     // Interlaced, in SetGsCrt's FRAME mode, which set_video_mode turns to FIELD.
     const StandardDisplay& display = console_is_pal() ? kPalDisplay : kNtscDisplay;

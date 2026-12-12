@@ -140,6 +140,7 @@ void Context::shutdown()
         }
         vkDestroyCommandPool(m_device, m_command_pool, nullptr);
 
+        destroy_readback();
         destroy_swapchain();
         vkDestroyDevice(m_device, nullptr);
         m_device = VK_NULL_HANDLE;
@@ -412,7 +413,9 @@ bool Context::create_swapchain()
     info.imageColorSpace = m_format.colorSpace;
     info.imageExtent = m_extent;
     info.imageArrayLayers = 1;
-    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    // Captures copy out of the image where the surface allows it.
+    m_can_capture = (capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (m_can_capture ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = capabilities.currentTransform;
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -555,21 +558,53 @@ bool Context::begin_frame(FrameTarget* target)
     return true;
 }
 
-void Context::end_frame()
+void Context::end_frame(bool capture)
 {
     VkCommandBuffer command_buffer = m_command_buffers[m_frame_index];
 
+    const VkDeviceSize capture_bytes = static_cast<VkDeviceSize>(m_extent.width) * m_extent.height * 4u;
+    m_captured = capture && m_can_capture && ensure_readback(capture_bytes);
+    if (capture && !m_captured)
+    {
+        log::warning(log::Channel::Renderer, "Capture skipped: %s",
+                     m_can_capture ? "no readback buffer" : "the surface cannot be a transfer source");
+    }
+
+    if (m_captured)
+    {
+        VkImageMemoryBarrier to_transfer = {};
+        to_transfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        to_transfer.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        to_transfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        to_transfer.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        to_transfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        to_transfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        to_transfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        to_transfer.image = m_images[m_image_index];
+        to_transfer.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_transfer);
+
+        VkBufferImageCopy region = {};
+        region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        region.imageExtent = { m_extent.width, m_extent.height, 1 };
+        vkCmdCopyImageToBuffer(command_buffer, m_images[m_image_index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               m_readback, 1, &region);
+        m_capture_extent = m_extent;
+    }
+
     VkImageMemoryBarrier to_present = {};
     to_present.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    to_present.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    to_present.srcAccessMask = m_captured ? VK_ACCESS_TRANSFER_READ_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     to_present.dstAccessMask = 0;
-    to_present.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    to_present.oldLayout = m_captured ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     to_present.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     to_present.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     to_present.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     to_present.image = m_images[m_image_index];
     to_present.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-    vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+    vkCmdPipelineBarrier(command_buffer,
+                         m_captured ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &to_present);
 
     vkEndCommandBuffer(command_buffer);
@@ -602,6 +637,95 @@ void Context::end_frame()
     }
 
     m_frame_index = (m_frame_index + 1) % kFramesInFlight;
+}
+
+bool Context::read_capture(std::span<u8> rgb)
+{
+    if (!m_captured)
+    {
+        return false;
+    }
+
+    const usize pixels = static_cast<usize>(m_capture_extent.width) * m_capture_extent.height;
+    EMBER_ASSERT(rgb.size() >= pixels * 3);
+
+    vkQueueWaitIdle(m_queue);
+
+    // The buffer is HOST_COHERENT: no invalidate. BGRA (the format create_swapchain prefers) or RGBA.
+    const bool bgra = m_format.format == VK_FORMAT_B8G8R8A8_UNORM || m_format.format == VK_FORMAT_B8G8R8A8_SRGB;
+    const u8* const in = static_cast<const u8*>(m_readback_mapped);
+    for (usize i = 0; i < pixels; ++i)
+    {
+        rgb[i * 3 + 0] = in[i * 4 + (bgra ? 2 : 0)];
+        rgb[i * 3 + 1] = in[i * 4 + 1];
+        rgb[i * 3 + 2] = in[i * 4 + (bgra ? 0 : 2)];
+    }
+
+    m_captured = false;
+    return true;
+}
+
+bool Context::ensure_readback(VkDeviceSize bytes)
+{
+    if (m_readback != VK_NULL_HANDLE && m_readback_size >= bytes)
+    {
+        return true;
+    }
+
+    vkQueueWaitIdle(m_queue);
+    destroy_readback();
+
+    VkBufferCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    info.size = bytes;
+    info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateBuffer(m_device, &info, nullptr, &m_readback) != VK_SUCCESS)
+    {
+        m_readback = VK_NULL_HANDLE;
+        return false;
+    }
+
+    VkMemoryRequirements requirements;
+    vkGetBufferMemoryRequirements(m_device, m_readback, &requirements);
+
+    u32 type = 0;
+    if (!find_memory_type(requirements.memoryTypeBits,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &type))
+    {
+        destroy_readback();
+        return false;
+    }
+
+    VkMemoryAllocateInfo allocate = {};
+    allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate.allocationSize = requirements.size;
+    allocate.memoryTypeIndex = type;
+    if (vkAllocateMemory(m_device, &allocate, nullptr, &m_readback_memory) != VK_SUCCESS)
+    {
+        m_readback_memory = VK_NULL_HANDLE;
+        destroy_readback();
+        return false;
+    }
+
+    vkBindBufferMemory(m_device, m_readback, m_readback_memory, 0);
+    vkMapMemory(m_device, m_readback_memory, 0, VK_WHOLE_SIZE, 0, &m_readback_mapped);
+    m_readback_size = bytes;
+    return true;
+}
+
+void Context::destroy_readback()
+{
+    if (m_readback_memory != VK_NULL_HANDLE)
+    {
+        vkUnmapMemory(m_device, m_readback_memory);
+        vkFreeMemory(m_device, m_readback_memory, nullptr);
+    }
+    vkDestroyBuffer(m_device, m_readback, nullptr);
+    m_readback = VK_NULL_HANDLE;
+    m_readback_memory = VK_NULL_HANDLE;
+    m_readback_mapped = nullptr;
+    m_readback_size = 0;
 }
 
 bool Context::find_memory_type(u32 type_bits, VkMemoryPropertyFlags properties, u32* index) const

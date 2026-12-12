@@ -16,6 +16,7 @@ ember/
 │   ├── EmberWarnings.cmake   # strict -Werror set for engine code, relaxed for external/
 │   ├── EmberVu.cmake         # ember_add_vu_programs(): oxide-vusl → .vsm/.vusl.hpp → dvp-as
 │   ├── EmberShaders.cmake    # ember_add_shaders(): glslc → SPIR-V word lists (PC only)
+│   ├── EmberSplash.cmake     # ember_add_splash_image(): PNG → baked boot splash source (D-56)
 │   ├── EmberIrx.cmake        # ember_embed_irx(): .incbin into .bootdata
 │   ├── EmberGame.cmake       # ember_add_game_executable(), ember_cook_assets()
 │   └── EmberTests.cmake      # ember_add_test_executable() (whole-archive registration)
@@ -201,6 +202,15 @@ words as a comma-separated list, `glslc -mfmt=num`), included inside a `constexp
 initializer. `glslc` comes from shaderc (Homebrew) or the Vulkan SDK (`$VULKAN_SDK/bin`). Vulkan
 itself is loaded at runtime by volk (`ember_volk`, built from `external/volk` with the
 Vulkan-Headers submodule, in Vulkan builds only), so nothing links against a Vulkan SDK.
+
+**Boot splash.** `ember_add_splash_image(<target> NAME MyGame IMAGE splash.png [BACKGROUND r,g,b]
+[PUBLIC])` runs `ember-splash` (`tools/crates/ember-splash`, built once per build tree with
+`cargo build --release --locked` into `<bin>/tools/ember`, as oxide-vusl is) when the PNG or the
+tool changes: it fits the image into 512×192, quantizes it to 256 colours (median cut,
+Floyd-Steinberg) and writes `<bin>/splash/my_game.splash.{cpp,hpp}` defining
+`ember::splash::kMyGame` (indices and a CSM1-ordered PSMCT32 palette, 64-byte aligned), on every
+platform. The engine bakes `kEmber` from `docs/images/ember-engine-logo.png` in PS2 builds
+(rendering.md §1.1, D-56).
 
 **Asset cooking.** `ember_cook_assets(TARGET game SOURCE assets/ OUTPUT build/cooked/)` runs
 `ember-cook` incrementally ([tools.md](tools.md)).

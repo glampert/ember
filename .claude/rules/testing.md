@@ -179,6 +179,24 @@ proofs are in performance.md.
   `host:` in PCSX2) and remove what they made. The runner takes `--boot-profile` and
   `--data-probe` as games do, so `-- --boot-profile usb --data-probe ember-probe.txt --filter Fs.`
   runs them on the FAT image (and `hdd` on PFS), where close results and flush differ from `host:`.
+- **Display modes and captures** (rendering.md §1.1, the M3 gate): `ember-run run
+  display-test.elf -- --cycle 60 --verify` steps through all 25 display modes (NTSC/PAL FIELD and
+  FRAME, 480p; 32/32, 32/16 and 16/16 with Z16 and Z32), reads each back from VRAM and compares the
+  whole capture with the pattern it drew (16-bit buffers within 12 levels for 5-bit channels plus
+  dither, 32-bit within 3; pixels on a rectangle's edge may match either side). It logs
+  `display-test: <mode> PASS|FAIL`, then `display-test: PASS (25 of 25 modes)`, and exits 1 on a
+  failure, writing the failing capture to `user/captures/display-test-<n>.png`. The PC checks its
+  one window 25 times. Under PCSX2's **hardware** renderer 16/16 NTSC FRAME and 16/16 480p fail
+  from rows 192 and 448 (the last, half-filled PSMCT16 page row reads back stale VRAM from an
+  earlier mode, whatever the band size, hold length or clears); with the software renderer
+  (`[EmuCore/GS] Renderer = 13`, under the ini rule) all 25 pass. A capture proves the buffer, not
+  DISPLAY's position, magnification or the flicker filter: those, the splash and mode switches
+  without garbage need eyes, and 480p a console.
+- **Captures in any game:** `-- --capture 60,120` writes `user/captures/capture-60.png` (PS2: VRAM; PC: the
+  swapchain image, at the surface's pixel size, 2x on a Retina display), `--capture-splash` the
+  splash (PS2). Read them with the image reader. PCSX2's hardware renderer can return stale targets:
+  if a capture looks wrong only there, ask for a software-renderer run.
+- **The splash:** `--splash-ms 3000` holds it 3 s (shown before the IOP boots, D-56).
 
 ## Crash triage
 
@@ -198,7 +216,7 @@ proofs are in performance.md.
 - **Graphics path stalls:** `--crash gif-stall` (a DIRECT whose GIF tag wants more data: `GIF_STAT
   OPH=1 APATH=PATH2`, `VIF1_STAT VGW=1` at a FLUSH) and `--crash vu-stall` (an endless microprogram:
   `VIF1_STAT VEW=1`, `VPU_STAT VBS1=1`, "last MSCAL was 1024"). Each dumps within about a second and
-  names `report_stall` <- `Backend::submit` <- `Renderer::end_frame`. **`vu-stall` needs PCSX2's
+  names `report_stall` <- `gfx::dma::wait` <- `Backend::submit` <- `Renderer::end_frame`. **`vu-stall` needs PCSX2's
   MTVU off** (`[EmuCore/Speedhacks] vuThread = false`, under the ini backup rule): with the VU thread
   on, PCSX2 blocks the EE behind a VU1 that never ends, so no EE code runs and the watchdog never
   fires. A console's EE keeps running.

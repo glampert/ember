@@ -71,6 +71,23 @@ EMBER_TEST(Compression, Crc32MatchesZlib)
     EMBER_CHECK_EQ(compression::crc32(first, bytes_of("6789")), 0xCBF43926u);
 }
 
+EMBER_TEST(Compression, Adler32MatchesZlib)
+{
+    EMBER_CHECK_EQ(compression::adler32(compression::kAdler32Init, {}), 1u);
+    EMBER_CHECK_EQ(compression::adler32(compression::kAdler32Init, bytes_of("Wikipedia")), 0x11E60398u);
+    EMBER_CHECK_EQ(compression::adler32(compression::kAdler32Init, bytes_of("123456789")), 0x091E01DEu);
+
+    // In pieces: the previous value continues the checksum.
+    const u32 first = compression::adler32(compression::kAdler32Init, bytes_of("12345"));
+    EMBER_CHECK_EQ(compression::adler32(first, bytes_of("6789")), 0x091E01DEu);
+
+    // Long runs of 0xFF: the sums are reduced before they can overflow 32 bits (zlib's NMAX).
+    constexpr u32 kLong = 100000;
+    auto ones = buffer(kLong);
+    std::memset(ones.get(), 0xFF, kLong);
+    EMBER_CHECK_EQ(compression::adler32(compression::kAdler32Init, { ones.get(), kLong }), 0x149A302Cu);
+}
+
 EMBER_TEST(Compression, RoundTripsCompressibleData)
 {
     auto raw = buffer(kBytes);

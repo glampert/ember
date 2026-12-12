@@ -9,7 +9,7 @@
 #       PS2_SOURCES  <PS2-only sources>          PC_SOURCES  <PC-only sources>
 #       VU_PROGRAMS  <*.vusl>                    VU_DEPENDS  <*.vush shared by the programs>
 #       IRX_MODULES  <IOP modules to embed, besides EMBER_BOOT_IRX_MODULES>
-#       PS2_LIBS     <ps2sdk libs, e.g. graph draw>
+#       PS2_LIBS     <ps2sdk libs, e.g. mc; never graph/draw/packet2/dma (D-55)>
 #       PC_LIBS      <PC link targets>
 #       STACK_SIZE   <PS2 main thread stack bytes, default EMBER_MAIN_STACK_SIZE>)
 #

@@ -3,7 +3,7 @@
 // License: MIT OR Apache-2.0
 // File: backend.hpp
 // Brief: The platform renderer backend: one declaration, one definition per platform
-//        (engine/ps2/renderer/backend.cpp: packet2/graph/draw/dma and VU1;
+//        (engine/ps2/renderer/backend.cpp: gfx::gs::Device, Ember's GIF/VIF/DMA encoders and VU1;
 //        engine/pc/renderer/vk/backend.cpp: Vulkan, D-45). Same class and members everywhere.
 //
 // The backends keep their state in their own .cpp, so neither the SDK headers nor Vulkan's leak
@@ -11,6 +11,7 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/renderer/image.hpp"
 #include "ember/engine/renderer/types.hpp"
 
 namespace ember::sys
@@ -28,14 +29,34 @@ public:
     Backend(const Backend&) = delete;
     Backend& operator=(const Backend&) = delete;
 
+    // PS2: brings the GS up in config.display's mode and shows the splash until the first submit.
     bool init(const Config& config, sys::Window& window);
     void shutdown();
 
+    // Checks a display mode now and switches to it at the next begin_frame (PS2: a full GS
+    // restart). False, with the mode unchanged, when the GS cannot run it. PC: the window keeps
+    // its size and true is returned.
+    bool set_display(const DisplayConfig& display);
+
+    // Before the frame is recorded: a pending display change, a pipelined flip.
+    void begin_frame();
+
     // Draws the frame and presents it: on PS2 it waits for the next vsync, on PC it presents
-    // through a FIFO swapchain (which also paces to the display).
-    void submit(const FrameData& frame);
+    // through a FIFO swapchain (which also paces to the display). With `capture`, the frame is
+    // also copied into it (left invalid when that failed).
+    void submit(const FrameData& frame, Image* capture);
+
+    // What is on screen now (PS2: the splash before the first frame); false where there is no
+    // such copy (PC, which captures only during submit).
+    bool capture_displayed(Image& out);
+
+    // The drawing size in pixels: the canvas's coordinate space.
+    u16 width() const { return m_width; }
+    u16 height() const { return m_height; }
 
 private:
+    u16 m_width = 0;
+    u16 m_height = 0;
     bool m_initialized = false;
 };
 

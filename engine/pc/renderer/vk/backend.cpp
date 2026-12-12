@@ -264,6 +264,8 @@ bool Backend::init(const Config& config, sys::Window& window)
 
     s_state.width = config.width;
     s_state.height = config.height;
+    m_width = config.width;
+    m_height = config.height;
 
     if (!s_state.context.init(window, EMBER_BUILD_DEBUG != 0))
     {
@@ -314,7 +316,25 @@ void Backend::shutdown()
     m_initialized = false;
 }
 
-void Backend::submit(const FrameData& frame)
+bool Backend::set_display(const DisplayConfig& /*display*/)
+{
+    // The window keeps its size: the PC has no display modes to switch.
+    EMBER_ASSERT(m_initialized);
+    return true;
+}
+
+void Backend::begin_frame()
+{
+    EMBER_ASSERT(m_initialized);
+}
+
+bool Backend::capture_displayed(Image& /*out*/)
+{
+    // The swapchain image belongs to the presentation engine between frames.
+    return false;
+}
+
+void Backend::submit(const FrameData& frame, Image* capture)
 {
     EMBER_ASSERT(m_initialized);
     EMBER_ASSERT(frame.vertex_count <= kMaxCanvasVertices && frame.vertex_count % 3 == 0);
@@ -380,7 +400,17 @@ void Backend::submit(const FrameData& frame)
     }
 
     vkCmdEndRenderingKHR(command_buffer);
-    s_state.context.end_frame();
+    s_state.context.end_frame(capture != nullptr);
+
+    if (capture != nullptr)
+    {
+        const VkExtent2D extent = s_state.context.capture_extent();
+        capture->allocate(extent.width, extent.height);
+        if (!capture->valid() || !s_state.context.read_capture(capture->pixels()))
+        {
+            capture->reset();
+        }
+    }
 }
 
 } // namespace ember::renderer

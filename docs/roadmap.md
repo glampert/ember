@@ -67,6 +67,7 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] `renderer::Renderer` + `Canvas::triangles` + clear colour; `Vec2` and `Color` (native-scale
       alpha).
 - [x] PS2 backend on libgraph/libdraw/packet2/libdma; `vu1progs/canvas_triangles.vusl`.
+      (M3 replaced the libraries with Ember's own `gfx` layer, D-55.)
 - [x] PC backend: minimal Vulkan (volk, swapchain, one pipeline), `ember_add_shaders` (`glslc`).
 - [x] hello-triangle rewritten as one `main.cpp`; `libsd` dropped from it.
 - [x] Unit tests: canvas, batching, colour, game.
@@ -159,13 +160,17 @@ D-31). The renderer slice it needs is pulled forward from M3.
 
 ## M3: Low-level graphics
 
-- [ ] `gs::Device`:
+- [x] `gs::Device`:
   - NTSC/PAL, field/frame and 480p modes;
   - the 3 frame formats × 2 depth formats, live `restart`;
   - sleeping vsync, boot splash, VRAM capture.
+  *Done on Ember's own GS/GIF/VIF/DMA encoders, with libgraph, libdraw, packet2 and libdma gone
+  (D-55); the splash is baked from a PNG at build time (D-56). Captures on both platforms
+  (`--capture`); PCSX2 only so far, the display registers are a console check.*
 - [ ] `dma::DisplayList` + `ChainRing` (scratchpad, fromSPR drain, pipelined kick, fences, hang
       dump).
-- [ ] `vif` encoders (shared with host tests).
+- [x] `vif` encoders (shared with host tests). *With GIF and DMA tag encoders and an interim
+      `dma::ChainBuilder`; `ember-vif` mirrors them in M4.*
 - [ ] `vu::ProgramManager` with passthrough, clipper and a test Static program.
 - [ ] `vram::Allocator`; image upload path.
 - [ ] Minimal 2D (sprites, rects, debug font).
@@ -175,7 +180,12 @@ D-31). The renderer slice it needs is pulled forward from M3.
 **Gate**
 - A spinning lit cube with a 2D overlay runs at 60 fps NTSC / 50 PAL on hardware.
 - A mode-switch matrix test cycles every mode and format live without corruption.
+  *`samples/display-test --verify`: 25 of 25 modes in PCSX2 (ps2-debug), each read back and
+  compared whole with the pattern it drew. A console run, and eyes on the picture (no garbage
+  between modes, DISPLAY position, 480p), are still to do.*
 - A capture-compare smoketest passes on both platforms.
+  *display-test's comparison passes on PC and in PCSX2; a reference-image smoketest
+  (`EMBER_SMOKETEST`) comes with the cube scene.*
 
 ## M4: Assets v1
 

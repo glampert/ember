@@ -4,6 +4,11 @@
 // File: run.cpp
 // Brief: The game loop: window and renderer setup, then update/render once per frame until the
 //        game quits, then shutdown in reverse order.
+//
+// The window and renderer come up before the IOP boots, so the PS2 shows the splash through the
+// IOP reset, the driver starts and Game::init. --capture N,M writes frames N and M to
+// user/captures/capture-N.png; --capture-splash writes the splash to
+// user/captures/capture-splash.png.
 // ================================================================================================
 
 #include "ember/engine/game/game.hpp"
@@ -14,12 +19,16 @@
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/profile/frame_log.hpp"
 #include "ember/engine/profile/frame_profiler.hpp"
+#include "ember/engine/renderer/image.hpp"
 #include "ember/engine/sys/appender.hpp"
 #include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/fs.hpp"
 #include "ember/engine/sys/fs/memory_card.hpp"
 #include "ember/engine/sys/window.hpp"
+
+#include <cstdio>
+#include <cstring>
 
 namespace ember::game
 {
@@ -33,6 +42,151 @@ static renderer::Renderer s_renderer;
 
 // Game::input_hook's default: no input.
 static InputHook s_no_input;
+
+// --capture's frames, in the order given.
+constexpr u32 kMaxCaptureFrames = 16;
+
+struct CaptureList
+{
+    u32 frames[kMaxCaptureFrames] = {};
+    u32 count = 0;
+
+    bool contains(u32 frame) const
+    {
+        for (u32 i = 0; i < count; ++i)
+        {
+            if (frames[i] == frame)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+// "60,120": decimal frame numbers separated by commas.
+CaptureList parse_capture_frames(const char* text)
+{
+    CaptureList list;
+    if (text == nullptr)
+    {
+        return list;
+    }
+
+    u32 value = 0;
+    bool digits = false;
+    for (const char* c = text;; ++c)
+    {
+        if (*c >= '0' && *c <= '9')
+        {
+            value = value * 10 + static_cast<u32>(*c - '0');
+            digits = true;
+            continue;
+        }
+
+        if (digits && list.count < kMaxCaptureFrames)
+        {
+            list.frames[list.count++] = value;
+        }
+        value = 0;
+        digits = false;
+
+        if (*c != ',')
+        {
+            if (*c != '\0')
+            {
+                log::warning(log::Channel::Game, "--capture takes frame numbers separated by commas: %s", text);
+            }
+            break;
+        }
+    }
+    return list;
+}
+
+bool flag_is(const char* value, const char* name)
+{
+    return std::strcmp(value, name) == 0;
+}
+
+// --video, --interlace, --frame-format and --depth over the game's display.
+void apply_display_flags(renderer::DisplayConfig& display)
+{
+    using namespace renderer;
+
+    if (const char* video = sys::cmdline::flag_value("--video"); video != nullptr)
+    {
+        if (flag_is(video, "480p"))
+        {
+            display.output = VideoOutput::Progressive480;
+            display.interlace = Interlace::Frame;
+        }
+        else if (flag_is(video, "ntsc") || flag_is(video, "pal") || flag_is(video, "auto"))
+        {
+            display.output = VideoOutput::Interlaced;
+            display.standard = flag_is(video, "ntsc")  ? VideoStandard::Ntsc
+                               : flag_is(video, "pal") ? VideoStandard::Pal
+                                                       : VideoStandard::Auto;
+        }
+        else
+        {
+            log::warning(log::Channel::Game, "--video takes auto, ntsc, pal or 480p, not %s", video);
+        }
+    }
+
+    if (const char* interlace = sys::cmdline::flag_value("--interlace"); interlace != nullptr)
+    {
+        if (flag_is(interlace, "field") || flag_is(interlace, "frame"))
+        {
+            display.interlace = flag_is(interlace, "frame") ? Interlace::Frame : Interlace::Field;
+        }
+        else
+        {
+            log::warning(log::Channel::Game, "--interlace takes field or frame, not %s", interlace);
+        }
+    }
+
+    if (const char* format = sys::cmdline::flag_value("--frame-format"); format != nullptr)
+    {
+        if (flag_is(format, "32") || flag_is(format, "32-16") || flag_is(format, "16"))
+        {
+            display.frame_format = flag_is(format, "32")      ? FrameFormat::Color32
+                                   : flag_is(format, "32-16") ? FrameFormat::Color32Display16
+                                                              : FrameFormat::Color16;
+        }
+        else
+        {
+            log::warning(log::Channel::Game, "--frame-format takes 32, 32-16 or 16, not %s", format);
+        }
+    }
+
+    if (const char* depth = sys::cmdline::flag_value("--depth"); depth != nullptr)
+    {
+        if (flag_is(depth, "16") || flag_is(depth, "32"))
+        {
+            display.depth_format = flag_is(depth, "32") ? DepthFormat::Depth32 : DepthFormat::Depth16;
+        }
+        else
+        {
+            log::warning(log::Channel::Game, "--depth takes 16 or 32, not %s", depth);
+        }
+    }
+}
+
+// Writes and frees a capture taken this frame.
+void write_capture(renderer::Image& image, const char* name)
+{
+    if (image.valid())
+    {
+        char file_name[32];
+        std::snprintf(file_name, sizeof(file_name), "capture-%s", name);
+        renderer::write_capture(image, file_name);
+    }
+    else
+    {
+        log::warning(log::Channel::Game, "Capture %s failed", name);
+    }
+    image.reset();
+}
 
 } // namespace
 
@@ -58,10 +212,50 @@ int run(Game& game, int argc, char** argv)
         sys::fs::begin_log_file(config.log_file_name);
     }
 
+    {
+        // The window and renderer before the IOP boots: nothing in them needs the IOP or user/, and
+        // the PS2 shows the splash from here until the first frame.
+        sys::WindowConfig window_config;
+        window_config.title = config.title;
+        window_config.width = config.width;
+        window_config.height = config.height;
+        if (!s_window.init(window_config))
+        {
+            log::error(log::Channel::Game, "Window failed to open");
+            sys::fs::end_log_file();
+            return 1;
+        }
+
+        renderer::Config renderer_config;
+        renderer_config.width = config.width;
+        renderer_config.height = config.height;
+        renderer_config.display = config.display;
+        renderer_config.splash = config.splash;
+        apply_display_flags(renderer_config.display);
+        if (!s_renderer.init(renderer_config, s_window))
+        {
+            log::error(log::Channel::Game, "Renderer failed to initialize");
+            s_window.shutdown();
+            sys::fs::end_log_file();
+            return 1;
+        }
+    }
+
+    // Read back now, written once user/ is mounted.
+    renderer::Image splash_capture;
+    const bool capture_splash = sys::cmdline::has_flag("--capture-splash");
+    if (capture_splash && !s_renderer.capture_displayed(splash_capture))
+    {
+        log::warning(log::Channel::Game, "--capture-splash: this platform shows no splash to capture");
+    }
+
     // The IOP on the PS2: its drivers before anything reads a file.
     if (!sys::boot(argc, argv))
     {
         log::error(log::Channel::Game, "Boot failed");
+        splash_capture.reset();
+        s_renderer.shutdown();
+        s_window.shutdown();
         sys::fs::end_log_file();
         return 1;
     }
@@ -80,26 +274,14 @@ int run(Game& game, int argc, char** argv)
             sys::fs::start_memory_cards();
         }
 
-        sys::WindowConfig window_config;
-        window_config.title = config.title;
-        window_config.width = config.width;
-        window_config.height = config.height;
-        if (!s_window.init(window_config))
+        if (capture_splash && splash_capture.valid())
         {
-            log::error(log::Channel::Game, "Window failed to open");
-            return 1;
-        }
-
-        renderer::Config renderer_config;
-        renderer_config.width = config.width;
-        renderer_config.height = config.height;
-        if (!s_renderer.init(renderer_config, s_window))
-        {
-            log::error(log::Channel::Game, "Renderer failed to initialize");
-            s_window.shutdown();
-            return 1;
+            write_capture(splash_capture, "splash");
         }
     }
+
+    const CaptureList captures = parse_capture_frames(sys::cmdline::flag_value("--capture"));
+    renderer::Image frame_capture;
 
     int exit_code = 0;
     u32 frame_index = 0;
@@ -109,6 +291,7 @@ int run(Game& game, int argc, char** argv)
     InputHook& input = game.input_hook();
     const bool game_started = game.init();
     const bool input_started = game_started && input.start();
+
     if (game_started && !input_started)
     {
         log::error(log::Channel::Game, "Input recording or playback did not start");
@@ -119,6 +302,9 @@ int run(Game& game, int argc, char** argv)
     {
         // Subsystems started their embedded IOP modules in init.
         sys::release_boot_data();
+
+        // The splash's minimum time on screen, counted from when it appeared.
+        s_renderer.hold_splash(sys::cmdline::flag_u32("--splash-ms", config.splash_min_ms));
 
         // --frame-log user/frames.eflg: one binary row a frame (Debug and Profile builds).
         if (const char* frame_log_path = sys::cmdline::flag_value("--frame-log"); frame_log_path != nullptr)
@@ -166,9 +352,22 @@ int run(Game& game, int argc, char** argv)
                 game.render(s_renderer);
             }
 
+            const bool capture = captures.contains(frame_index);
+            if (capture)
+            {
+                s_renderer.request_capture(frame_capture);
+            }
+
             {
                 EMBER_PROFILE_SCOPE("present"); // the PS2 waits for vsync in here
                 s_renderer.end_frame();
+            }
+
+            if (capture)
+            {
+                char name[16];
+                std::snprintf(name, sizeof(name), "%u", frame_index);
+                write_capture(frame_capture, name);
             }
 
             profiler.end_frame();
@@ -183,6 +382,10 @@ int run(Game& game, int argc, char** argv)
 
         // A recording written, a playback's verdict: its exit code when nothing else failed.
         exit_code = input.stop();
+        if (exit_code == 0)
+        {
+            exit_code = game.exit_code();
+        }
         game.shutdown();
     }
     else

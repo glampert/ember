@@ -15,6 +15,8 @@
 
 #include <volk.h>
 
+#include <span>
+
 namespace ember::sys
 {
 class Window;
@@ -50,8 +52,15 @@ public:
     // Returns false when the swapchain had to be recreated: skip this frame.
     bool begin_frame(FrameTarget* target);
 
-    // Moves the image to PRESENT_SRC, submits and presents (FIFO: paced by the display).
-    void end_frame();
+    // Moves the image to PRESENT_SRC, submits and presents (FIFO: paced by the display). With
+    // `capture`, the image is first copied into a host-visible buffer for read_capture().
+    void end_frame(bool capture = false);
+
+    // The last captured frame as RGB8 rows: waits for the queue, then converts the copy. False
+    // when no copy was made (a surface without TRANSFER_SRC, or no memory). `rgb` holds
+    // capture_extent()'s width * height * 3 bytes.
+    bool read_capture(std::span<u8> rgb);
+    VkExtent2D capture_extent() const { return m_capture_extent; }
 
     VkDevice device() const { return m_device; }
     VkFormat color_format() const { return m_format.format; }
@@ -67,6 +76,8 @@ private:
     void destroy_swapchain();
     bool recreate_swapchain();
     bool create_frames();
+    bool ensure_readback(VkDeviceSize bytes);
+    void destroy_readback();
 
     sys::Window* m_window = nullptr;
 
@@ -94,6 +105,15 @@ private:
 
     u32 m_frame_index = 0;
     u32 m_image_index = 0;
+
+    // Captures: a host-visible buffer the swapchain image is copied into.
+    bool m_can_capture = false;
+    VkBuffer m_readback = VK_NULL_HANDLE;
+    VkDeviceMemory m_readback_memory = VK_NULL_HANDLE;
+    void* m_readback_mapped = nullptr;
+    VkDeviceSize m_readback_size = 0;
+    VkExtent2D m_capture_extent = {};
+    bool m_captured = false;
 };
 
 } // namespace ember::gfx::vk

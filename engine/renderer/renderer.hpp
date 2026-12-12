@@ -10,11 +10,15 @@
 //   renderer.set_clear_color(Color::opaque(32, 32, 64));
 //   renderer.canvas().triangles(vertices);
 //   renderer.end_frame(); // draws and presents
+//
+// The display mode is the Config's, changed between frames with set_display(); request_capture()
+// copies the next frame's pixels (renderer/image.hpp writes them as PNG).
 // ================================================================================================
 #pragma once
 
 #include "ember/engine/containers/array.hpp"
 #include "ember/engine/renderer/backend.hpp"
+#include "ember/engine/renderer/image.hpp"
 #include "ember/engine/renderer/types.hpp"
 
 #include <span>
@@ -52,23 +56,46 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
+    // PS2: the display comes up in config.display's mode showing the splash (config.splash, or
+    // Ember's logo), which stays until the first end_frame.
     bool init(const Config& config, sys::Window& window);
     void shutdown();
+
+    // Sleeps until the splash has been up `min_ms` since init (a game's minimum hold); at once when
+    // it has been longer.
+    void hold_splash(u32 min_ms);
+
+    // Switches the display mode at the next begin_frame (callable inside a frame). False, keeping
+    // the current mode, when the platform cannot run it (PS2: a depth format of the wrong group,
+    // 480p in FIELD mode).
+    bool set_display(const DisplayConfig& display);
+    const DisplayConfig& display() const { return m_display; }
 
     void begin_frame();
     void end_frame();
 
+    // The next end_frame also copies the frame into `out` (RGB8; out.valid() is false if the copy
+    // failed). `out` must outlive that end_frame.
+    void request_capture(Image& out) { m_capture = &out; }
+
+    // What is on screen now, outside a frame: PS2 only (the splash before the first frame).
+    bool capture_displayed(Image& out);
+
     void set_clear_color(Color color) { m_clear_color = color; }
     Canvas& canvas() { return m_canvas; }
 
-    u16 width() const { return m_config.width; }
-    u16 height() const { return m_config.height; }
+    // The drawing size: the canvas's coordinate space (PS2: 640 by the mode's lines).
+    u16 width() const { return m_backend.width(); }
+    u16 height() const { return m_backend.height(); }
 
 private:
     Backend m_backend;
     Canvas m_canvas;
     Config m_config;
+    DisplayConfig m_display;
+    Image* m_capture = nullptr;
     Color m_clear_color = Color::opaque(0, 0, 0);
+    u64 m_init_time = 0;
     bool m_initialized = false;
     bool m_in_frame = false;
 };

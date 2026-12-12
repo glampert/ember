@@ -19,7 +19,7 @@ host and test platform. Tools are Rust. Read these before working:
 |---|---|
 | ps2dev toolchain | `PS2DEV` exported (e.g. in `~/.zshenv`); `PS2SDK` defaults to `$PS2DEV/ps2sdk`. Provides `mips64r5900el-ps2-elf-*` (GCC 15) and `dvp-as`. |
 | CMake ≥ 3.25, Ninja, Clang | PC builds use Clang; PS2 builds use `cmake/toolchains/ps2-ee.cmake`. |
-| Rust (latest stable) | `tools/` workspace; also builds oxide-vusl from `external/oxide-vcl`. |
+| Rust (latest stable) | `tools/` workspace; the build also runs cargo for oxide-vusl (`external/oxide-vcl`) and ember-splash (the boot splash, D-56). |
 | Vulkan (PC) | No SDK link: volk finds the loader at runtime (macOS: `brew install vulkan-loader molten-vk`). `glslc` compiles the PC shaders (`brew install shaderc`, or the Vulkan SDK). Optional validation in pc-debug: `brew install vulkan-validationlayers`, and on macOS run with `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` (the VS Code PC launch sets it) because Homebrew's layer manifest names its library without a path. |
 | PCSX2 | `[EmuCore] HostFs`, `[Logging] EnableIOPConsole` and `EnableFileLogging` must be `true` in the user's PCSX2.ini. Never change the user's emulator settings: ask. |
 | Drive images (optional) | `scripts/make_iso.py` needs only Python 3; `scripts/make_usb_image.py` needs macOS's `hdiutil`; `scripts/make_hdd_image.py` needs `pfsshell` (built from github.com/ps2homebrew/pfsshell with meson, installed in `$PS2DEV/bin`); `scripts/make_memcard.py` (blank scratch memory cards) needs only Python 3. See `.claude/rules/testing.md`. |
@@ -50,6 +50,8 @@ tools/target/debug/ember-run run  build/ps2-debug/bin/crash-test.elf -- --crash 
 tools/target/debug/ember-run run  build/pc-debug/bin/replay-test -- --synthetic-input 7 --record-input user/replay.einp --frames 600  # then --play-input user/replay.einp
 tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --frame-log user/frames.eflg --frames 600
 tools/target/debug/ember-prof summary build/ps2-profile/runs/<run>/frames.eflg  # or csv: binary frame log rows
+tools/target/debug/ember-run run  build/ps2-debug/bin/display-test.elf -- --cycle 60 --verify  # every display mode, captured and checked
+tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 130 --capture 120 --capture-splash  # user/captures/capture-*.png
 tools/target/debug/ember-lint                                                 # banned APIs in engine/, samples/
 ```
 
@@ -122,7 +124,7 @@ tools/target/debug/ember-lint                                                 # 
 cmake/          toolchains, EmberOptions/Warnings/Vu/Irx/Game/Tests helpers
 engine/         ember::engine: core at top level, ps2/ and pc/ platform code, tests/
 samples/        games built through ember_add_game_executable (hello-triangle, ...)
-tools/          Rust workspace: ember-run, ember-lint, ember-prof (more per docs/architecture/tools.md)
+tools/          Rust workspace: ember-run, ember-lint, ember-prof, ember-splash (more per docs/architecture/tools.md)
 scripts/        PCSX2 test images: make_iso.py (disc), make_usb_image.py (FAT32), make_hdd_image.py (APA/PFS), make_memcard.py (blank card)
 external/       pinned submodules (oxide-vcl, glfw, imgui, miniaudio, miniz, volk, Vulkan-Headers, VMA, pl_mpeg)
 docs/           design, architecture, roadmap, decisions, reuse

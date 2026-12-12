@@ -23,8 +23,9 @@ Gate rule: after unloading a level, every `mem::Tag` ledger returns to its basel
 ## 2. VRAM (4 MiB = 512 pages of 8 KiB)
 
 See the profile table in [rendering.md §1.6](rendering.md#16-display-modes-and-vram-profiles).
-Default profile for slice v1: NTSC 640×448 **32/16** with Z16S, leaving 1,900,544 B for
-textures, CLUTs and font atlases.
+The engine's default is NTSC 640×448 **32/32** with Z16S (`renderer::DisplayConfig`), leaving
+1,327,104 B for textures, CLUTs and font atlases. A game that needs more picks 32/16 (1,900,544 B)
+in its `game::Config::display`.
 
 ## 3. VU1 memory
 

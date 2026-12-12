@@ -2,15 +2,19 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: backend.cpp
-// Brief: renderer::Backend on PS2, built on ps2sdk's libgraph, libdraw, packet2 and libdma.
+// Brief: renderer::Backend on PS2, on gfx::gs::Device, the GIF/VIF/DMA encoders and VU1.
 //
-// Per frame: a GIF packet clears the frame buffer, then the canvas triangles go to VU1 in batches
-// (canvas_triangles.vusl), which transforms them to the GS window and XGKICKs them; then the EE
-// waits for vsync, asleep on a semaphore the VBLANK_S interrupt signals, so lower-priority threads
-// run meanwhile (system.md §1.1). Every transfer completes before the next one starts, and there
-// is a single frame buffer. With EMBER_ENABLE_GPU_DUMP every wait on the graphics path gives up after
-// about a second and dumps it (engine/debug/gpu.hpp, D-52). Ember's own gfx layer (gs::Device, dma::DisplayList,
-// pipelined frames, double buffering) replaces all of this in milestone M3.
+// Per frame: a PATH3 packet sets the drawing environment and clears the draw buffer, then the
+// canvas triangles go to VU1 in batches (canvas_triangles.vusl), which transforms them to the GS
+// window and XGKICKs them; a FLUSH and a FINISH over PATH2 end the frame, and the device presents
+// it at the next vsync (asleep on a semaphore the VBLANK_S interrupt signals, so lower-priority
+// threads run meanwhile, system.md §1.1). Every transfer completes before the next one starts;
+// dma::DisplayList and pipelined frames replace that later in M3. Every wait on the graphics path
+// gives up after about a second with EMBER_ENABLE_GPU_DUMP and dumps it (engine/debug/gpu.hpp,
+// D-52).
+//
+// Init brings the GS up in the configured mode and draws the boot splash into the buffer on
+// screen, which stays until the first frame presents (renderer/splash.hpp, D-56).
 //
 // Derived from oxide-vcl: samples/hello_triangle/main.cpp (MIT OR Apache-2.0).
 // ================================================================================================
@@ -20,22 +24,17 @@
 #include "ember/engine/assert.hpp"
 #include "ember/engine/debug/gpu.hpp"
 #include "ember/engine/log.hpp"
-#include "ember/engine/ps2/sys/interrupt.hpp"
+#include "ember/engine/ps2/gfx/dma/chain.hpp"
+#include "ember/engine/ps2/gfx/dma/channel.hpp"
+#include "ember/engine/ps2/gfx/gs/device.hpp"
+#include "ember/engine/ps2/gfx/gs/gif.hpp"
+#include "ember/engine/ps2/gfx/vif/vif.hpp"
 #include "ember/engine/renderer/batching.hpp"
-#include "ember/engine/sys/thread.hpp"
-#include "ember/engine/time/time.hpp"
+#include "ember/engine/renderer/splash.hpp"
 
-#include <dma.h>
-#include <draw.h>
-#include <draw3d.h>
-#include <ee_regs.h>
-#include <gif_tags.h>
-#include <graph.h>
-#include <gs_gp.h>
-#include <gs_privileged.h>
-#include <gs_psm.h>
-#include <packet2.h>
-#include <packet2_utils.h>
+#include "splash/ember.splash.hpp"
+
+#include <kernel.h> // SyncDCache
 
 #include <cstddef>
 
@@ -51,12 +50,13 @@ namespace ember::renderer
 namespace
 {
 
-// ------------------------------------------------------------------------------------------------
-// Backend internal state
-
+namespace gs = gfx::gs;
+namespace dma = gfx::dma;
+namespace vif = gfx::vif;
 namespace vu = vusl::CanvasTriangles;
 
-constexpr int kGsCenter = 2048; // The GS drawing window is centred at (2048, 2048).
+// ------------------------------------------------------------------------------------------------
+// Backend internal state
 
 // Vertices per VU1 batch: what the generated layout allows, in whole triangles.
 constexpr u32 kMaxBatchVertices =
@@ -71,20 +71,23 @@ struct alignas(16) TriangleBatch
 };
 
 static_assert(offsetof(TriangleBatch, vertices) == vu::kBatchVertices * 16, "vertices follow the head");
+static_assert(sizeof(vu::Screen) % 16 == 0, "the screen mapping is whole qwords");
 
 struct State
 {
-    framebuffer_t frame;
-    zbuffer_t depth;
-    packet2_t* gif_packet = nullptr;
-    packet2_t* vif_packet = nullptr;
-    u16 width = 0;
-    u16 height = 0;
+    gs::Device device;
+    gs::DisplayMode pending_mode;
+    bool mode_pending = false;
 };
 
 static State s_state;
-static vu::Screen s_screen;
-static TriangleBatch s_batch;
+alignas(64) static vu::Screen s_screen;
+alignas(64) static TriangleBatch s_batch;
+
+// The VIF1 chain of one batch (or the microprogram upload, or the frame's end), and the PATH3
+// packet that opens a frame or draws the splash.
+alignas(64) static Qword s_chain[32];
+alignas(64) static Qword s_packet[48];
 
 #if EMBER_ENABLE_GPU_DUMP
 // The micro address of the last MSCAL that went out, for the dumps: the chain buffer is reused for
@@ -94,213 +97,94 @@ static u32 s_last_program = 0;
 #endif // EMBER_ENABLE_GPU_DUMP
 
 // ------------------------------------------------------------------------------------------------
-// V-blank handlers
+// Display modes
 
-// The vsync wait. Without the handler (setup failed) it falls back to libgraph's spin.
-constinit static sys::Semaphore s_vblank;
-constinit static sys::ps2::InterruptHandler s_vblank_handler;
-
-#if EMBER_ENABLE_ASSERTS
-// Several fields: no VBLANK in this long means the interrupt is lost, not late.
-constexpr u32 kVblankWatchdogUs = 100'000;
-#endif // EMBER_ENABLE_ASSERTS
-
-void on_vblank(sys::Semaphore& vblank)
+gs::DisplayMode to_gs_mode(const DisplayConfig& display)
 {
-    vblank.signal_from_interrupt(); // a signal already pending stays one (max 1)
-}
-
-void init_vblank_wait()
-{
-    if (!s_vblank.init(0, 1, "vblank") || !s_vblank_handler.install(sys::ps2::Intc::VblankStart, &on_vblank, s_vblank))
-    {
-        s_vblank.shutdown();
-        log::warning(log::Channel::Renderer, "No VBLANK interrupt; the vsync wait spins");
-    }
-}
-
-void shutdown_vblank_wait()
-{
-    s_vblank_handler.uninstall();
-    s_vblank.shutdown();
-}
-
-// Waits for the next VBLANK start, as graph_wait_vsync() does, but asleep.
-void wait_vblank()
-{
-    if (!s_vblank_handler.installed())
-    {
-        graph_wait_vsync(); // ember-lint: allow(thread-api)
-        return;
-    }
-
-    // A signal left from an earlier field would end the wait at once.
-    while (s_vblank.try_wait())
-    {
-    }
-
-#if EMBER_ENABLE_ASSERTS
-    if (!s_vblank.wait_for(kVblankWatchdogUs)) [[unlikely]]
-    {
-        fatal_error("renderer: no VBLANK interrupt for %u ms", kVblankWatchdogUs / 1000);
-    }
-#else  // EMBER_ENABLE_ASSERTS
-    s_vblank.wait();
-#endif // EMBER_ENABLE_ASSERTS
+    gs::DisplayMode mode;
+    mode.output = display.output == VideoOutput::Progressive480 ? gs::Output::Progressive480 : gs::Output::Interlaced;
+    mode.standard = display.standard == VideoStandard::Ntsc  ? gs::Standard::Ntsc
+                    : display.standard == VideoStandard::Pal ? gs::Standard::Pal
+                                                             : gs::Standard::Auto;
+    mode.interlace = display.interlace == Interlace::Frame ? gs::Interlace::Frame : gs::Interlace::Field;
+    mode.frame_format = display.frame_format == FrameFormat::Color16            ? gs::FrameFormat::Color16
+                        : display.frame_format == FrameFormat::Color32Display16 ? gs::FrameFormat::Color32Display16
+                                                                                : gs::FrameFormat::Color32;
+    mode.depth_format =
+        display.depth_format == DepthFormat::Depth32 ? gs::DepthFormat::Depth32 : gs::DepthFormat::Depth16;
+    return mode;
 }
 
 // ------------------------------------------------------------------------------------------------
-// The graphics path's waits
+// VIF1 chains
 
-// Every wait on the path goes through these. With EMBER_ENABLE_GPU_DUMP one that outlasts a second
-// is a stall, not slow hardware: a frame's drawing takes tens of microseconds and a frame 16 ms
-// (quake2-ps2's figure), and a second is well inside COP0 Count's 14.6 s wrap. The dump then
-// shows a microprogram that did not end, a GS packet that never reached EOP, or a chain that did
-// not finish, while the registers still hold it. Without the switch they are libdma's and
-// libdraw's own waits, with no deadline.
-
-constexpr u32 kDmaChcrStart = 1u << 8; // Dn_CHCR.STR: set while the channel transfers
-constexpr u32 kGsCsrFinish = 1u << 1;  // CSR.FINISH: the GS drew everything before a FINISH
-
-#if EMBER_ENABLE_GPU_DUMP
-constexpr u32 kStallCycles = time::kCyclesPerSecond;
-
-template<typename Done>
-void wait_until(Done done, const char* what)
+// Writes back what a chain REFs, then sends the chain and waits for it.
+void write_back(const void* data, usize bytes)
 {
-    const u32 start = time::cycles();
-    while (!done())
-    {
-        if (time::cycles() - start >= kStallCycles) [[unlikely]]
-        {
-            debug::gpu::report_stall(what);
-        }
-    }
-}
-#endif // EMBER_ENABLE_GPU_DUMP
-
-// VIF1's DMA channel (VU1 batches, microprogram uploads).
-void wait_vif1(const char* what)
-{
-#if EMBER_ENABLE_GPU_DUMP
-    wait_until([] { return (*R_EE_D1_CHCR & kDmaChcrStart) == 0; }, what);
-#else // EMBER_ENABLE_GPU_DUMP
-    static_cast<void>(what);
-    dma_channel_wait(DMA_CHANNEL_VIF1, 0);
-#endif
+    u8* const begin = static_cast<u8*>(const_cast<void*>(data));
+    SyncDCache(begin, begin + bytes);
 }
 
-// The GIF's DMA channel (PATH3: GS state, clears).
-void wait_gif(const char* what)
+void send_vif1(const dma::ChainBuilder& chain, const char* what)
 {
-#if EMBER_ENABLE_GPU_DUMP
-    wait_until([] { return (*R_EE_D2_CHCR & kDmaChcrStart) == 0; }, what);
-#else  // EMBER_ENABLE_GPU_DUMP
-    static_cast<void>(what);
-    dma_wait_fast();
-#endif // EMBER_ENABLE_GPU_DUMP
+    dma::send_chain(dma::Channel::Vif1, chain.written());
+    dma::wait(dma::Channel::Vif1, what);
 }
 
-// The GS's FINISH event, then acknowledged, as libdraw's draw_wait_finish does.
-void wait_gs_finish(const char* what)
+std::span<const Qword> program_code()
 {
-    volatile u64* const csr = GS_REG_CSR;
-
-#if EMBER_ENABLE_GPU_DUMP
-    wait_until([csr] { return (*csr & kGsCsrFinish) != 0; }, what);
-#else  // EMBER_ENABLE_GPU_DUMP
-    static_cast<void>(what);
-    while ((*csr & kGsCsrFinish) == 0)
-    {
-    }
-#endif // EMBER_ENABLE_GPU_DUMP
-
-    *csr = *csr | kGsCsrFinish;
+    const auto* const begin = static_cast<const Qword*>(static_cast<const void*>(&CanvasTriangles_CodeStart));
+    const auto* const end = static_cast<const Qword*>(static_cast<const void*>(&CanvasTriangles_CodeEnd));
+    return { begin, static_cast<usize>(end - begin) };
 }
 
 void upload_vu_program()
 {
-    const ::u32 size =
-        packet2_utils_get_packet_size_for_program(&CanvasTriangles_CodeStart, &CanvasTriangles_CodeEnd) + 1;
-    packet2_t* packet = packet2_create(static_cast<u16>(size), P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
+    const std::span<const Qword> code = program_code();
+    dma::ChainBuilder chain{ s_chain };
+    chain.mpg_upload(0, code);
+    chain.end();
 
-    packet2_vif_add_micro_program(packet, 0, &CanvasTriangles_CodeStart, &CanvasTriangles_CodeEnd);
-    packet2_utils_vu_add_end_tag(packet);
-
-    dma_channel_send_packet2(packet, DMA_CHANNEL_VIF1, 1);
-    wait_vif1("VIF1 chain (the microprogram upload)");
-    packet2_free(packet);
+    write_back(code.data(), code.size_bytes());
+    send_vif1(chain, "VIF1 chain (the microprogram upload)");
 }
 
-void init_gs(u16 width, u16 height)
+// Canvas pixels to the GS window: the canvas's top-left corner is the buffer's, both y axes grow
+// down, and a FRAME mode buffer holds every other line of the picture.
+void init_screen_mapping(const gs::Device& device, u32 canvas_height)
 {
-    // TODO(M3): take the frame buffer and depth buffer formats from renderer::Config.
-    framebuffer_t& frame = s_state.frame;
-    frame.width = width;
-    frame.height = height;
-    frame.mask = 0;
-    frame.psm = GS_PSM_32;
-    frame.address = static_cast<unsigned int>(graph_vram_allocate(width, height, GS_PSM_32, GRAPH_ALIGN_PAGE));
+    const f32 y_scale = static_cast<f32>(device.height()) / static_cast<f32>(canvas_height);
+    s_screen.scale = { 1.0f, y_scale, 0.0f, 0.0f };
+    s_screen.offset = { static_cast<f32>(device.origin_x()), static_cast<f32>(device.origin_y()), 0.0f, 0.0f };
 
-    // TODO(M3): take the frame buffer and depth buffer formats from renderer::Config.
-    zbuffer_t& depth = s_state.depth;
-    depth.enable = DRAW_DISABLE;
-    depth.mask = 1;
-    depth.method = ZTEST_METHOD_ALLPASS;
-    depth.zsm = GS_ZBUF_32;
-    depth.address = 0;
-
-    graph_initialize(static_cast<int>(frame.address), width, height, GS_PSM_32, 0, 0);
-
-    // Blending: (Cs - Cd) * As + Cd, with alpha 0x80 = 1.0 (kColorAlphaOpaque), so opaque colours
-    // replace the destination exactly.
-    blend_t blend;
-    blend.color1 = BLEND_COLOR_SOURCE;
-    blend.color2 = BLEND_COLOR_DEST;
-    blend.alpha = BLEND_ALPHA_SOURCE;
-    blend.color3 = BLEND_COLOR_DEST;
-    blend.fixed_alpha = 0x80;
-
-    packet2_t* packet = packet2_create(20, P2_TYPE_NORMAL, P2_MODE_NORMAL, 0);
-    packet2_update(packet, draw_setup_environment(packet->next, 0, &frame, &depth));
-    packet2_update(packet, draw_primitive_xyoffset(packet->next, 0, kGsCenter - width / 2, kGsCenter - height / 2));
-    packet2_update(packet, draw_alpha_blending(packet->next, 0, &blend));
-    packet2_update(packet, draw_finish(packet->next));
-
-    dma_channel_send_packet2(packet, DMA_CHANNEL_GIF, 1);
-    wait_gif("GIF DMA (the GS setup)");
-    packet2_free(packet);
+    // Gouraud-shaded, alpha-blended triangles: one GIF tag per batch, RGBAQ + XYZ2 per vertex. The
+    // VU program copies the tag into its output packet; NLOOP is set per batch.
+    const u64 prim = gs::prim({ .type = gs::PrimType::Triangle, .shading = gs::Shading::Gouraud, .blend = true });
+    const gs::GifTag tag =
+        gs::gif_tag_with_prim(0, true, gs::GifFlag::Packed, gs::gif_regs(gs::GifReg::Rgbaq, gs::GifReg::Xyz2), prim);
+    s_batch.head.tag.dw[0] = tag.lo;
+    s_batch.head.tag.dw[1] = tag.hi;
 }
 
-void init_screen_mapping(u16 width, u16 height)
+// The picture's lines: the canvas's coordinate space.
+u32 canvas_height(const gs::Device& device)
 {
-    // Canvas pixels to the GS window: the canvas's top-left corner is the window's top-left
-    // corner, and both y axes grow down.
-    s_screen.scale = { 1.0f, 1.0f, 0.0f, 0.0f };
-    s_screen.offset = { static_cast<f32>(kGsCenter - width / 2), static_cast<f32>(kGsCenter - height / 2), 0.0f, 0.0f };
-
-    // Gouraud-shaded, alpha-blended triangles: one GIF tag per batch, RGBAQ + XYZ2 per vertex.
-    // The VU program copies the tag into its output packet.
-    const u64 prim = GS_SET_PRIM(PRIM_TRIANGLE, PRIM_SHADE_GOURAUD, DRAW_DISABLE, DRAW_DISABLE, DRAW_ENABLE,
-                                 DRAW_DISABLE, PRIM_MAP_ST, 0, PRIM_UNFIXED);
-    s_batch.head.tag.dw[1] = DRAW_RGBAQ_REGLIST;
-    s_batch.head.tag.dw[0] = GIF_SET_TAG(0, 1, 1, prim, GIF_FLG_PACKED, 2); // NLOOP set per batch.
+    return gs::visible_lines(device.mode());
 }
 
-void clear(Color color)
+// ------------------------------------------------------------------------------------------------
+// Frames
+
+void begin_gs_frame(Color clear_color)
 {
-    const u16 width = s_state.width;
-    const u16 height = s_state.height;
+    gs::GifWriter writer{ s_packet };
+    writer.begin_ad();
+    s_state.device.write_frame_state(writer, gs::Target::Draw);
+    s_state.device.write_clear(writer, clear_color);
+    writer.end_ad();
 
-    packet2_t* packet = s_state.gif_packet;
-    packet2_reset(packet, 0);
-    packet2_update(packet, draw_clear(packet->next, 0, kGsCenter - width / 2, kGsCenter - height / 2, width, height,
-                                      color.r, color.g, color.b));
-    packet2_update(packet, draw_finish(packet->next));
-
-    dma_channel_send_packet2(packet, DMA_CHANNEL_GIF, 1);
-    wait_gif("GIF DMA (the clear)");
-    wait_gs_finish("GS FINISH (the clear)");
+    dma::send_normal(dma::Channel::Gif, writer.written().first(writer.finish()));
+    dma::wait(dma::Channel::Gif, "GIF DMA (the frame's environment and clear)");
 }
 
 // Sends one batch to VU1 and runs the program. The leading FLUSH waits for the previous batch's
@@ -324,26 +208,110 @@ void draw_batch(const CanvasVertex* vertices, u32 count)
 
     const u32 batch_qwords = static_cast<u32>(vu::kBatchVertices + count * vu::kBatchVerticesStride);
 
-    packet2_t* packet = s_state.vif_packet;
-    packet2_reset(packet, 0);
+    dma::ChainBuilder chain{ s_chain };
+    chain.open_cnt(vif::kFlush, vif::kNop);
+    chain.close_cnt();
 
-    packet2_chain_open_cnt(packet, 0, 0, 0);
-    packet2_vif_flush(packet, 0);
-    packet2_vif_nop(packet, 0);
-    packet2_chain_close_tag(packet);
+    constexpr u32 kScreenQwords = sizeof(vu::Screen) / 16;
+    chain.ref(&s_screen, kScreenQwords, vif::kNop,
+              vif::unpack(vif::UnpackFormat::V4_32, kScreenQwords, static_cast<u32>(vu::kScreenAddress)));
 
-    packet2_utils_vu_add_unpack_data(packet, vu::kScreenAddress, &s_screen, sizeof(s_screen) / 16, 0);
-    packet2_utils_vu_add_unpack_data(packet, vu::kBatchAddress, &s_batch, batch_qwords, 0);
-    packet2_utils_vu_add_start_program(packet, 0);
-    packet2_utils_vu_add_end_tag(packet);
+    // UNPACK moves at most 256 vectors.
+    const Qword* const batch = static_cast<const Qword*>(static_cast<const void*>(&s_batch));
+    for (u32 done = 0; done < batch_qwords;)
+    {
+        const u32 part = batch_qwords - done < vif::kMaxUnpackVectors ? batch_qwords - done : vif::kMaxUnpackVectors;
+        chain.ref(batch + done, part, vif::kNop,
+                  vif::unpack(vif::UnpackFormat::V4_32, part, static_cast<u32>(vu::kBatchAddress) + done));
+        done += part;
+    }
 
-    dma_channel_send_packet2(packet, DMA_CHANNEL_VIF1, 1); // Flushes the data cache: the REFs read EE memory.
-    wait_vif1("VIF1 chain (a CanvasTriangles batch)");
+    chain.end(vif::kNop, vif::mscal(0));
+
+    write_back(&s_screen, sizeof(s_screen));
+    write_back(&s_batch, static_cast<usize>(batch_qwords) * 16);
+    send_vif1(chain, "VIF1 chain (a CanvasTriangles batch)");
 
 #if EMBER_ENABLE_GPU_DUMP
     s_last_program = 0; // only once the chain is through: a stall at its FLUSH is before its MSCAL
 #endif                  // EMBER_ENABLE_GPU_DUMP
 }
+
+// After the last batch: FLUSH waits for VU1 and its XGKICK, then a FINISH over PATH2 marks the
+// frame drawn.
+void end_gs_frame()
+{
+    dma::ChainBuilder chain{ s_chain };
+    chain.open_direct(vif::kFlush);
+    gs::GifWriter writer{ chain.append(2) };
+    writer.begin_ad();
+    writer.set(gs::Reg::Finish, gs::finish());
+    writer.end_ad();
+    writer.finish();
+    chain.close_cnt();
+    chain.end();
+
+    send_vif1(chain, "VIF1 chain (the frame's FLUSH and FINISH)");
+    gs::wait_finish("GS FINISH (the frame)");
+}
+
+// ------------------------------------------------------------------------------------------------
+// The boot splash
+
+// A PSMT8 page is 128 x 64 texels: 512 x 192 takes 4 x 3 pages, then the CLUT's 4 blocks.
+constexpr u32 kSplashBlocks = (kSplashWidth / 128) * ((kSplashHeight + 63) / 64) * gs::kBlocksPerPage;
+
+void draw_splash(const SplashImage& splash)
+{
+    gs::Device& device = s_state.device;
+    const u32 texture_block = device.layout().texture_begin_block;
+    const u32 clut_block = texture_block + kSplashBlocks;
+
+    const std::span<const Qword> indices{ static_cast<const Qword*>(static_cast<const void*>(splash.indices)),
+                                          kSplashWidth * kSplashHeight / 16 };
+    const std::span<const Qword> palette{ static_cast<const Qword*>(static_cast<const void*>(splash.palette)),
+                                          256 * 4 / 16 };
+    device.upload_image(indices, texture_block, kSplashWidth / 64, gs::Psm::T8, kSplashWidth, kSplashHeight);
+    device.upload_image(palette, clut_block, 1, gs::Psm::Ct32, 16, 16);
+
+    // Centred, 1:1 across; a FRAME mode buffer holds every other line, so the sprite is half as tall.
+    const u32 height = kSplashHeight * device.height() / canvas_height(device);
+    const u32 x0 = device.origin_x() + (device.width() - kSplashWidth) / 2;
+    const u32 y0 = device.origin_y() + (device.height() - height) / 2;
+
+    gs::GifWriter writer{ s_packet };
+    writer.begin_ad();
+    device.write_frame_state(writer, gs::Target::Displayed);
+    writer.set(gs::Reg::Test, gs::test({ .depth = gs::ZTest::Always }));
+    writer.set(gs::Reg::Tex0, gs::tex0({ .block = texture_block,
+                                         .width_64 = kSplashWidth / 64,
+                                         .psm = gs::Psm::T8,
+                                         .width_log2 = 9,
+                                         .height_log2 = 8,
+                                         .rgba = false,
+                                         .function = gs::TexFunction::Decal,
+                                         .clut_block = clut_block,
+                                         .clut_psm = gs::Psm::Ct32,
+                                         .clut_load = gs::ClutLoad::Load }));
+    writer.set(gs::Reg::Tex1, gs::tex1({}));
+    writer.set(gs::Reg::Clamp, gs::clamp(gs::Wrap::Clamp, gs::Wrap::Clamp));
+    writer.set(gs::Reg::Prim,
+               gs::prim({ .type = gs::PrimType::Sprite, .textured = true, .coords = gs::TexCoords::Uv }));
+    writer.set(gs::Reg::Rgbaq, gs::rgbaq(0x80, 0x80, 0x80, 0x80));
+    writer.set(gs::Reg::Uv, gs::uv(8, 8));
+    writer.set(gs::Reg::Xyz2, gs::xyz(gs::to_fixed_12_4(x0), gs::to_fixed_12_4(y0), 0));
+    writer.set(gs::Reg::Uv, gs::uv(kSplashWidth * 16 + 8, kSplashHeight * 16 + 8));
+    writer.set(gs::Reg::Xyz2, gs::xyz(gs::to_fixed_12_4(x0 + kSplashWidth), gs::to_fixed_12_4(y0 + height), 0));
+    writer.set(gs::Reg::Finish, gs::finish());
+    writer.end_ad();
+
+    dma::send_normal(dma::Channel::Gif, writer.written().first(writer.finish()));
+    dma::wait(dma::Channel::Gif, "GIF DMA (the splash)");
+    gs::wait_finish("GS FINISH (the splash)");
+}
+
+// ------------------------------------------------------------------------------------------------
+// Graphics path dumps
 
 #if EMBER_ENABLE_GPU_DUMP
 
@@ -390,47 +358,65 @@ EMBER_COLD_FN void send_fault(debug::gpu::Fault fault)
     // A microprogram that branches to itself, as dvp-as assembles `nop b loop` then `nop nop` (its
     // delay slot): each instruction is its lower word, then its upper. Placed in micro memory past
     // CanvasTriangles.
-    alignas(16) static u32 s_loop_program[4] = { 0x400007FFu, 0x000002FFu, 0x8000033Cu, 0x000002FFu };
+    alignas(16) static const u32 s_loop_program[4] = { 0x400007FFu, 0x000002FFu, 0x8000033Cu, 0x000002FFu };
     static_assert(vu::kInstructions <= kLoopAddress, "the loop must not overwrite CanvasTriangles");
 
-    packet2_t* packet = s_state.vif_packet;
-    packet2_reset(packet, 0);
+    dma::ChainBuilder chain{ s_chain };
 
     switch (fault)
     {
     case debug::gpu::Fault::GifPacketOpen:
+    {
         // A DIRECT of 2 qwords whose IMAGE tag wants 8: the GIF holds PATH2 open for the rest,
         // and the next batch's FLUSH waits for it.
         log::warning(log::Channel::Renderer, "injecting a fault: a GIF packet short of its data on PATH2");
-        packet2_chain_open_cnt(packet, 0, 0, 0);
-        packet2_vif_nop(packet, 0);
-        packet2_vif_open_direct(packet, 0);
-        packet2_add_2x_s64(packet, static_cast<s64>(GIF_SET_TAG(8, 1, 0, 0, GIF_FLG_IMAGE, 0)), 0);
-        packet2_add_2x_s64(packet, 0, 0);
-        packet2_vif_close_direct_manual(packet, 2);
-        packet2_chain_close_tag(packet);
+        chain.open_direct(vif::kNop);
+        const std::span<Qword> data = chain.append(2);
+        const gs::GifTag image = gs::image_tag(8, true);
+        data[0].dw[0] = image.lo;
+        data[0].dw[1] = image.hi;
+        data[1].dw[0] = 0;
+        data[1].dw[1] = 0;
+        chain.close_cnt();
+        chain.end();
         break;
+    }
 
     case debug::gpu::Fault::Vu1Loop:
         // VU1 never ends: the next batch's FLUSH waits for it.
         log::warning(log::Channel::Renderer, "injecting a fault: a VU1 microprogram that never ends");
-        packet2_vif_add_micro_program(packet, kLoopAddress, s_loop_program, s_loop_program + 4);
-        packet2_chain_open_cnt(packet, 0, 0, 0);
-        packet2_vif_nop(packet, 0);
-        packet2_vif_mscal(packet, kLoopAddress, 0);
-        packet2_chain_close_tag(packet);
+        chain.mpg_upload(kLoopAddress, { static_cast<const Qword*>(static_cast<const void*>(s_loop_program)), 1 });
+        chain.end(vif::kNop, vif::mscal(kLoopAddress));
         break;
 
     case debug::gpu::Fault::None: return;
     }
 
-    packet2_utils_vu_add_end_tag(packet);
-    dma_channel_send_packet2(packet, DMA_CHANNEL_VIF1, 1); // flushes the data cache: the MPG REFs it
-    wait_vif1("VIF1 chain (the injected fault)");
+    write_back(s_loop_program, sizeof(s_loop_program));
+    send_vif1(chain, "VIF1 chain (the injected fault)");
     s_last_program = fault == debug::gpu::Fault::Vu1Loop ? kLoopAddress : s_last_program;
 }
 
 #endif // EMBER_ENABLE_GPU_DUMP
+
+void set_dump_context()
+{
+    // The dumps walk the VIF1 chain to where the DMAC stopped (engine/debug/gpu.hpp).
+    debug::gpu::Context dump_context;
+    dump_context.chain = { s_chain, sizeof(s_chain) / sizeof(s_chain[0]) };
+#if EMBER_ENABLE_GPU_DUMP
+    dump_context.describe_vu1 = &describe_vu1;
+#endif // EMBER_ENABLE_GPU_DUMP
+
+    debug::gpu::set_context(dump_context);
+}
+
+// After the device came up (init, or a restart that reset VU1 and the paths).
+void start_drawing(u32 canvas_lines)
+{
+    upload_vu_program();
+    init_screen_mapping(s_state.device, canvas_lines);
+}
 
 } // namespace
 
@@ -441,37 +427,22 @@ bool Backend::init(const Config& config, sys::Window& /*window*/)
 {
     EMBER_VERIFY_MSG(!m_initialized, "renderer backend initialized twice");
 
-    s_state.width = config.width;
-    s_state.height = config.height;
+    const SplashImage& splash = config.splash != nullptr ? *config.splash : splash::kEmber;
+    if (!s_state.device.init(to_gs_mode(config.display), splash.background))
+    {
+        return false;
+    }
 
-    dma_channel_initialize(DMA_CHANNEL_GIF, nullptr, 0);
-    dma_channel_initialize(DMA_CHANNEL_VIF1, nullptr, 0);
-    dma_channel_fast_waits(DMA_CHANNEL_GIF);
+    m_width = static_cast<u16>(s_state.device.width());
+    m_height = static_cast<u16>(canvas_height(s_state.device));
 
-    init_gs(config.width, config.height);
-    init_vblank_wait();
-    upload_vu_program();
-    init_screen_mapping(config.width, config.height);
-
-    s_state.gif_packet = packet2_create(80, P2_TYPE_NORMAL, P2_MODE_NORMAL, 0);
-    s_state.vif_packet = packet2_create(16, P2_TYPE_NORMAL, P2_MODE_CHAIN, 1);
-    EMBER_VERIFY(s_state.gif_packet != nullptr && s_state.vif_packet != nullptr);
-
-    // The dumps walk the VIF1 chain to where the DMAC stopped (engine/debug/gpu.hpp).
-    debug::gpu::Context dump_context;
-    dump_context.chain = { static_cast<const Qword*>(static_cast<const void*>(s_state.vif_packet->base)),
-                           s_state.vif_packet->max_qwords_count };
-#if EMBER_ENABLE_GPU_DUMP
-    dump_context.describe_vu1 = &describe_vu1;
-#endif // EMBER_ENABLE_GPU_DUMP
-
-    debug::gpu::set_context(dump_context);
+    draw_splash(splash);
+    start_drawing(m_height);
+    set_dump_context();
 
     // Generated constants are std::uint32_t (unsigned long on the EE): cast for printf.
-    log::info(log::Channel::Renderer,
-              "GS %ux%u PSMCT32, VU1 program CanvasTriangles (%u instructions, %u vertices per batch)",
-              static_cast<u32>(config.width), static_cast<u32>(config.height), static_cast<u32>(vu::kInstructions),
-              kMaxBatchVertices);
+    log::info(log::Channel::Renderer, "VU1 program CanvasTriangles (%u instructions, %u vertices per batch)",
+              static_cast<u32>(vu::kInstructions), kMaxBatchVertices);
 
     m_initialized = true;
     return true;
@@ -484,21 +455,59 @@ void Backend::shutdown()
         return;
     }
 
-    shutdown_vblank_wait();
     debug::gpu::set_context({});
-    packet2_free(s_state.vif_packet);
-    packet2_free(s_state.gif_packet);
-    s_state.vif_packet = nullptr;
-    s_state.gif_packet = nullptr;
-
+    s_state.device.shutdown();
+    s_state.mode_pending = false;
     m_initialized = false;
 }
 
-void Backend::submit(const FrameData& frame)
+bool Backend::set_display(const DisplayConfig& display)
 {
     EMBER_ASSERT(m_initialized);
 
-    clear(frame.clear_color);
+    gs::DisplayMode mode = to_gs_mode(display);
+    if (mode.standard == gs::Standard::Auto)
+    {
+        mode.standard = gs::console_standard();
+    }
+
+    if (const char* why = gs::validate(mode); why != nullptr)
+    {
+        log::warning(log::Channel::Renderer, "Display mode rejected: %s", why);
+        return false;
+    }
+
+    s_state.pending_mode = mode;
+    s_state.mode_pending = true;
+    return true;
+}
+
+void Backend::begin_frame()
+{
+    EMBER_ASSERT(m_initialized);
+
+    if (s_state.mode_pending)
+    {
+        s_state.mode_pending = false;
+        if (!(s_state.pending_mode == s_state.device.mode()))
+        {
+            const bool restarted = s_state.device.restart(s_state.pending_mode);
+            EMBER_VERIFY_MSG(restarted, "the GS did not restart in a mode it accepted");
+
+            m_width = static_cast<u16>(s_state.device.width());
+            m_height = static_cast<u16>(canvas_height(s_state.device));
+            start_drawing(m_height);
+        }
+    }
+
+    s_state.device.begin_frame();
+}
+
+void Backend::submit(const FrameData& frame, Image* capture)
+{
+    EMBER_ASSERT(m_initialized);
+
+    begin_gs_frame(frame.clear_color);
 
 #if EMBER_ENABLE_GPU_DUMP
     send_fault(debug::gpu::take_fault());
@@ -517,7 +526,32 @@ void Backend::submit(const FrameData& frame)
         done += count;
     }
 
-    wait_vblank();
+    end_gs_frame();
+    s_state.device.present(gs::PresentMode::Immediate);
+
+    if (capture != nullptr)
+    {
+        capture_displayed(*capture);
+    }
+}
+
+bool Backend::capture_displayed(Image& out)
+{
+    EMBER_ASSERT(m_initialized);
+
+    gs::Device& device = s_state.device;
+    out.allocate(device.width(), device.height());
+    if (!out.valid())
+    {
+        return false;
+    }
+
+    if (!device.capture(gs::Target::Displayed, out.pixels()))
+    {
+        out.reset();
+        return false;
+    }
+    return true;
 }
 
 } // namespace ember::renderer

@@ -44,6 +44,7 @@ add_library(ember_engine STATIC
     json/document.cpp
     json/reader.cpp
     json/writer.cpp
+    renderer/image.cpp
     renderer/renderer.cpp
     test/test.cpp)
 add_library(ember::engine ALIAS ember_engine)
@@ -55,6 +56,9 @@ target_link_libraries(ember_engine
 
 if(EMBER_PLATFORM_PS2)
     target_sources(ember_engine PRIVATE
+        ps2/gfx/dma/channel.cpp
+        ps2/gfx/gs/device.cpp
+        ps2/gfx/reset.cpp
         ps2/mem/heap.cpp
         ps2/renderer/backend.cpp
         ps2/sys/boot.cpp
@@ -70,7 +74,10 @@ if(EMBER_PLATFORM_PS2)
         ps2/sys/window.cpp
         ps2/time/time.cpp)
     ember_add_vu_programs(ember_engine SOURCES ps2/renderer/vu1progs/canvas_triangles.vusl)
-    target_link_libraries(ember_engine PUBLIC draw graph packet2 dma fileXio cdvd mc pad kbd patches)
+    target_link_libraries(ember_engine PUBLIC fileXio cdvd mc pad kbd patches)
+
+    # The boot splash Backend::init draws when the game names none (D-56).
+    ember_add_splash_image(ember_engine NAME Ember IMAGE "${EMBER_ROOT}/docs/images/ember-engine-logo.png" PUBLIC)
 
     # The debug features (D-51), each under its switch: what is off is not compiled at all.
     if(EMBER_ENABLE_EXCEPTION_HANDLER OR EMBER_ENABLE_CALLSTACK OR EMBER_ENABLE_DEBUG_SCREEN)

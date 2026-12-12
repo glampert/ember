@@ -35,8 +35,8 @@ struct Config
     const char* data_probe = nullptr;
     const char* user_folder = nullptr;
 
-    // The log file under user/ (also --log-file): every log line, opened and closed per line.
-    // Opt-in: about 23 ms a line on a console over USB. Null name: "ember.log".
+    // The log file under user/ (also --log-file): every log line, written in batches by the
+    // BackgroundWriter (D-54). Opt-in. Null name: "ember.log".
     bool log_file = false;
     const char* log_file_name = nullptr;
 
@@ -44,8 +44,16 @@ struct Config
     // and mounts mc0/ and mc1/. Opt-in: a game that never saves loads no card drivers.
     bool memory_cards = false;
 
-    // TODO(M3): carry the frame buffer and depth buffer formats (gs::FrameFormat / DepthFormat)
-    // and the display mode here, passed on to renderer::Config.
+    // The display (renderer/types.hpp, rendering.md §1.1): output, standard, interlace, frame
+    // and depth formats. Command-line overrides: --video auto|ntsc|pal|480p (480p runs in FRAME
+    // mode), --interlace field|frame, --frame-format 32|32-16|16, --depth 16|32.
+    renderer::DisplayConfig display;
+
+    // The boot splash (renderer/splash.hpp, D-56), shown from before the IOP boots until the first
+    // frame: nullptr is Ember's logo. splash_min_ms keeps it up at least that long (also
+    // --splash-ms N); 0 shows it only while the game boots and loads.
+    const renderer::SplashImage* splash = nullptr;
+    u32 splash_min_ms = 0;
 };
 
 struct FrameInfo
@@ -85,12 +93,19 @@ public:
     // playback, which reports the first frame that differs. 0 is no hash.
     virtual u64 state_hash() const { return 0; }
 
-    // Ends the loop after the current frame.
-    void request_quit() { m_quit_requested = true; }
+    // Ends the loop after the current frame. A nonzero exit code is the process's, unless
+    // something else failed first (a test sample's verdict).
+    void request_quit(int exit_code = 0)
+    {
+        m_quit_requested = true;
+        m_exit_code = exit_code;
+    }
     bool quit_requested() const { return m_quit_requested; }
+    int exit_code() const { return m_exit_code; }
 
 private:
     bool m_quit_requested = false;
+    int m_exit_code = 0;
 };
 
 // Runs the game until it requests to quit, the window closes, or `--frames N` frames have run.
