@@ -74,7 +74,8 @@ bool Window::init(const WindowConfig& config)
     }
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-    glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+    // Resizable: the renderer letterboxes its frame into whatever size the window has (D-57).
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
     m_window = glfwCreateWindow(config.width, config.height, config.title, nullptr, nullptr);
     if (m_window == nullptr)
@@ -108,6 +109,11 @@ void Window::shutdown()
 
 void Window::poll_events()
 {
+    if (m_window == nullptr)
+    {
+        return; // Never opened (a headless renderer's window).
+    }
+
     glfwPollEvents();
 
     if (glfwWindowShouldClose(m_window) == GLFW_TRUE)

@@ -56,18 +56,19 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    // PS2: the display comes up in config.display's mode showing the splash (config.splash, or
-    // Ember's logo), which stays until the first end_frame.
+    // The display comes up in config.display's mode showing the splash (config.splash, or Ember's
+    // logo), which stays until the first end_frame. PC: an uninitialized window runs headless.
     bool init(const Config& config, sys::Window& window);
     void shutdown();
 
     // Sleeps until the splash has been up `min_ms` since init (a game's minimum hold); at once when
-    // it has been longer.
+    // it has been longer. The window's events run meanwhile (a macOS window shows its contents only
+    // while they do), and closing it ends the hold.
     void hold_splash(u32 min_ms);
 
     // Switches the display mode at the next begin_frame (callable inside a frame). False, keeping
     // the current mode, when the platform cannot run it (PS2: a depth format of the wrong group,
-    // 480p in FIELD mode).
+    // 480p in FIELD mode; the PC draws any mode, at the size display.pc_resolution gives).
     bool set_display(const DisplayConfig& display);
     const DisplayConfig& display() const { return m_display; }
 
@@ -78,7 +79,7 @@ public:
     // failed). `out` must outlive that end_frame.
     void request_capture(Image& out) { m_capture = &out; }
 
-    // What is on screen now, outside a frame: PS2 only (the splash before the first frame).
+    // What is on screen now, outside a frame (the splash before the first frame).
     bool capture_displayed(Image& out);
 
     void set_clear_color(Color color) { m_clear_color = color; }
@@ -95,6 +96,7 @@ private:
     DisplayConfig m_display;
     Image* m_capture = nullptr;
     Color m_clear_color = Color::opaque(0, 0, 0);
+    sys::Window* m_window = nullptr;
     u64 m_init_time = 0;
     bool m_initialized = false;
     bool m_in_frame = false;

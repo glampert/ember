@@ -19,6 +19,7 @@
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/profile/frame_log.hpp"
 #include "ember/engine/profile/frame_profiler.hpp"
+#include "ember/engine/renderer/display.hpp"
 #include "ember/engine/renderer/image.hpp"
 #include "ember/engine/sys/appender.hpp"
 #include "ember/engine/sys/boot.hpp"
@@ -108,7 +109,7 @@ bool flag_is(const char* value, const char* name)
     return std::strcmp(value, name) == 0;
 }
 
-// --video, --interlace, --frame-format and --depth over the game's display.
+// --video, --interlace, --frame-format, --depth and --pc-resolution over the game's display.
 void apply_display_flags(renderer::DisplayConfig& display)
 {
     using namespace renderer;
@@ -170,6 +171,33 @@ void apply_display_flags(renderer::DisplayConfig& display)
             log::warning(log::Channel::Game, "--depth takes 16 or 32, not %s", depth);
         }
     }
+
+    if (const char* resolution = sys::cmdline::flag_value("--pc-resolution"); resolution != nullptr)
+    {
+        if (!parse_pc_resolution(resolution, display))
+        {
+            log::warning(log::Channel::Game, "--pc-resolution takes console, window or <width>x<height>, not %s",
+                         resolution);
+        }
+    }
+}
+
+// --gpu-validation on|off over the game's (and the build's) default.
+bool gpu_validation_flag(bool fallback)
+{
+    const char* value = sys::cmdline::flag_value("--gpu-validation");
+    if (value == nullptr)
+    {
+        return fallback;
+    }
+
+    if (flag_is(value, "on") || flag_is(value, "off"))
+    {
+        return flag_is(value, "on");
+    }
+
+    log::warning(log::Channel::Game, "--gpu-validation takes on or off, not %s", value);
+    return fallback;
 }
 
 // Writes and frees a capture taken this frame.
@@ -231,6 +259,7 @@ int run(Game& game, int argc, char** argv)
         renderer_config.height = config.height;
         renderer_config.display = config.display;
         renderer_config.splash = config.splash;
+        renderer_config.gpu_validation = gpu_validation_flag(config.gpu_validation);
         apply_display_flags(renderer_config.display);
         if (!s_renderer.init(renderer_config, s_window))
         {
@@ -239,6 +268,10 @@ int run(Game& game, int argc, char** argv)
             sys::fs::end_log_file();
             return 1;
         }
+
+        // Puts the splash on screen now: a macOS window shows its contents only once its events
+        // run, and the game loop is still a boot and Game::init away.
+        s_window.poll_events();
     }
 
     // Read back now, written once user/ is mounted.
@@ -246,7 +279,7 @@ int run(Game& game, int argc, char** argv)
     const bool capture_splash = sys::cmdline::has_flag("--capture-splash");
     if (capture_splash && !s_renderer.capture_displayed(splash_capture))
     {
-        log::warning(log::Channel::Game, "--capture-splash: this platform shows no splash to capture");
+        log::warning(log::Channel::Game, "--capture-splash: the splash could not be read back");
     }
 
     // The IOP on the PS2: its drivers before anything reads a file.

@@ -62,6 +62,18 @@ if(EMBER_PC_RENDERER_VK AND NOT TARGET ember_volk)
     target_link_libraries(ember_volk PUBLIC ${CMAKE_DL_LIBS})
 endif()
 
+# VulkanMemoryAllocator: one translation unit (engine/pc/gfx/vk/vma.cpp) built without Ember's
+# warning set, as volk is. Vulkan functions come from volk (vmaImportVulkanFunctionsFromVolk), so
+# VMA neither links nor looks up Vulkan itself. Its CPU-side allocations stay on the process
+# allocator, like glfw's, MoltenVK's and the loader's (engine/pc/mem/heap.cpp, D-57).
+if(EMBER_PC_RENDERER_VK AND NOT TARGET ember_vma)
+    add_library(ember_vma STATIC "${EMBER_ROOT}/engine/pc/gfx/vk/vma.cpp")
+    target_include_directories(ember_vma SYSTEM PUBLIC "${EMBER_ROOT}/external/VulkanMemoryAllocator/include")
+    target_include_directories(ember_vma PRIVATE "${EMBER_INCLUDE_ROOT}")
+    target_compile_definitions(ember_vma PUBLIC VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=0)
+    target_link_libraries(ember_vma PUBLIC ember_volk PRIVATE ember::build_settings)
+endif()
+
 # miniz: raw deflate/inflate and CRC-32, behind engine/compression/ (the only code that includes
 # it). Its configuration header (engine/compression/miniz_config/miniz_export.h) stands in for the
 # one miniz's own CMake build generates, so the library and its users agree on the struct layouts.

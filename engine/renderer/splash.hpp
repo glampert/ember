@@ -12,7 +12,8 @@
 //
 // The PS2 shows it from Renderer::init, before the IOP boots, until the first frame presents: a
 // PSMT8 texture and its CLUT uploaded to texture VRAM, drawn point-sampled and centred over the
-// background colour. The PC does not draw it yet.
+// background colour. The PC draws the same data the same way (D-57): an R8_UINT index image and
+// the CLUT, un-swizzled from CSM1, read through a palette shader, at a whole multiple of 1:1.
 // ================================================================================================
 #pragma once
 

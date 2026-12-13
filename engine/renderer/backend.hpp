@@ -29,13 +29,14 @@ public:
     Backend(const Backend&) = delete;
     Backend& operator=(const Backend&) = delete;
 
-    // PS2: brings the GS up in config.display's mode and shows the splash until the first submit.
+    // Brings the display up in config.display's mode and shows the splash until the first submit.
+    // PC: a window that was never initialized runs headless (draws and captures, presents nothing).
     bool init(const Config& config, sys::Window& window);
     void shutdown();
 
     // Checks a display mode now and switches to it at the next begin_frame (PS2: a full GS
-    // restart). False, with the mode unchanged, when the GS cannot run it. PC: the window keeps
-    // its size and true is returned.
+    // restart). False, with the mode unchanged, when the GS cannot run it. PC: any mode is
+    // accepted; it sets the drawing size (PcResolution) and the depth format.
     bool set_display(const DisplayConfig& display);
 
     // Before the frame is recorded: a pending display change, a pipelined flip.
@@ -46,11 +47,12 @@ public:
     // also copied into it (left invalid when that failed).
     void submit(const FrameData& frame, Image* capture);
 
-    // What is on screen now (PS2: the splash before the first frame); false where there is no
-    // such copy (PC, which captures only during submit).
+    // What is on screen now, outside a frame (the splash before the first frame); false when it
+    // could not be read.
     bool capture_displayed(Image& out);
 
-    // The drawing size in pixels: the canvas's coordinate space.
+    // The drawing size in pixels: the canvas's coordinate space (PC: from PcResolution, updated at
+    // begin_frame).
     u16 width() const { return m_width; }
     u16 height() const { return m_height; }
 

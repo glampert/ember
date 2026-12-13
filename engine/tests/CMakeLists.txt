@@ -46,6 +46,7 @@ ember_add_test_executable(ember-unit-tests
         unit/profile/frame_profiler_tests.cpp
         unit/qword_tests.cpp
         unit/renderer/canvas_tests.cpp
+        unit/renderer/display_tests.cpp
         unit/renderer/image_tests.cpp
         unit/string_id_tests.cpp
         unit/sys/appender_tests.cpp
@@ -68,3 +69,9 @@ ember_add_test_executable(ember-unit-tests
     # Embedded besides the storage set and never started: the IOP tests check that releasing the
     # boot data ends embedded starts (unit/sys/iop_tests.cpp).
     IRX_MODULES libsd)
+
+# The PC Vulkan layer and backend: pure helpers, then a headless device (skipped without one).
+if(EMBER_PC_RENDERER_VK)
+    target_sources(ember-unit-tests PRIVATE unit/gfx/vk_tests.cpp unit/renderer/pc_backend_tests.cpp)
+    target_link_libraries(ember-unit-tests PRIVATE ember_vma)
+endif()

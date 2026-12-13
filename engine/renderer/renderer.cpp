@@ -11,6 +11,7 @@
 #include "ember/engine/assert.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/sys/thread.hpp"
+#include "ember/engine/sys/window.hpp"
 #include "ember/engine/time/time.hpp"
 
 namespace ember::renderer
@@ -62,6 +63,7 @@ bool Renderer::init(const Config& config, sys::Window& window)
         return false;
     }
 
+    m_window = &window;
     m_init_time = time::now();
     m_initialized = true;
     return true;
@@ -73,8 +75,9 @@ void Renderer::hold_splash(u32 min_ms)
 
     // In 10 ms steps: no 64-bit division to turn the ticks left into microseconds.
     const u64 wanted = time::ms_to_ticks(min_ms);
-    while (time::now() - m_init_time < wanted)
+    while (time::now() - m_init_time < wanted && !m_window->close_requested())
     {
+        m_window->poll_events();
         sys::sleep_us(10'000);
     }
 }

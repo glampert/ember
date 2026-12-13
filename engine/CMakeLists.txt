@@ -44,6 +44,7 @@ add_library(ember_engine STATIC
     json/document.cpp
     json/reader.cpp
     json/writer.cpp
+    renderer/display.cpp
     renderer/image.cpp
     renderer/renderer.cpp
     test/test.cpp)
@@ -53,6 +54,9 @@ target_include_directories(ember_engine PUBLIC "$<BUILD_INTERFACE:${EMBER_INCLUD
 target_link_libraries(ember_engine
     PUBLIC ember::build_settings
     PRIVATE ember::warnings ember_miniz)
+
+# The boot splash Backend::init draws when the game names none (D-56), on both platforms (D-57).
+ember_add_splash_image(ember_engine NAME Ember IMAGE "${EMBER_ROOT}/docs/images/ember-engine-logo.png" PUBLIC)
 
 if(EMBER_PLATFORM_PS2)
     target_sources(ember_engine PRIVATE
@@ -75,9 +79,6 @@ if(EMBER_PLATFORM_PS2)
         ps2/time/time.cpp)
     ember_add_vu_programs(ember_engine SOURCES ps2/renderer/vu1progs/canvas_triangles.vusl)
     target_link_libraries(ember_engine PUBLIC fileXio cdvd mc pad kbd patches)
-
-    # The boot splash Backend::init draws when the game names none (D-56).
-    ember_add_splash_image(ember_engine NAME Ember IMAGE "${EMBER_ROOT}/docs/images/ember-engine-logo.png" PUBLIC)
 
     # The debug features (D-51), each under its switch: what is off is not compiled at all.
     if(EMBER_ENABLE_EXCEPTION_HANDLER OR EMBER_ENABLE_CALLSTACK OR EMBER_ENABLE_DEBUG_SCREEN)
@@ -112,12 +113,25 @@ else()
     # One PC rendering API per build (D-45); its code lives in pc/gfx/<api>/ and pc/renderer/<api>/.
     if(EMBER_PC_RENDERER_VK)
         target_sources(ember_engine PRIVATE
-            pc/gfx/vk/context.cpp
+            pc/gfx/vk/buffer.cpp
+            pc/gfx/vk/check.cpp
+            pc/gfx/vk/device.cpp
+            pc/gfx/vk/frame.cpp
+            pc/gfx/vk/image.cpp
+            pc/gfx/vk/pipeline.cpp
+            pc/gfx/vk/swapchain.cpp
+            pc/gfx/vk/upload.cpp
             pc/gfx/vk/vulkan_loader.cpp
             pc/renderer/vk/backend.cpp)
         ember_add_shaders(ember_engine
-            SOURCES pc/renderer/vk/shaders/canvas.vert pc/renderer/vk/shaders/canvas.frag)
-        target_link_libraries(ember_engine PRIVATE ember_volk)
+            SOURCES
+                pc/renderer/vk/shaders/canvas.vert
+                pc/renderer/vk/shaders/canvas.frag
+                pc/renderer/vk/shaders/indexed.vert
+                pc/renderer/vk/shaders/indexed.frag
+                pc/renderer/vk/shaders/present.vert
+                pc/renderer/vk/shaders/present.frag)
+        target_link_libraries(ember_engine PRIVATE ember_volk ember_vma)
     else()
         message(FATAL_ERROR "No PC rendering API selected (EMBER_PC_RENDERER_*)")
     endif()

@@ -185,18 +185,27 @@ proofs are in performance.md.
   whole capture with the pattern it drew (16-bit buffers within 12 levels for 5-bit channels plus
   dither, 32-bit within 3; pixels on a rectangle's edge may match either side). It logs
   `display-test: <mode> PASS|FAIL`, then `display-test: PASS (25 of 25 modes)`, and exits 1 on a
-  failure, writing the failing capture to `user/captures/display-test-<n>.png`. The PC checks its
-  one window 25 times. Under PCSX2's **hardware** renderer 16/16 NTSC FRAME and 16/16 480p fail
+  failure, writing the failing capture to `user/captures/display-test-<n>.png`. The PC draws each
+  mode at its canvas size (448, 512 or 480 lines) with its depth format, in 32-bit colour, and
+  checks all 25 (D-57). Under PCSX2's **hardware** renderer 16/16 NTSC FRAME and 16/16 480p fail
   from rows 192 and 448 (the last, half-filled PSMCT16 page row reads back stale VRAM from an
   earlier mode, whatever the band size, hold length or clears); with the software renderer
   (`[EmuCore/GS] Renderer = 13`, under the ini rule) all 25 pass. A capture proves the buffer, not
   DISPLAY's position, magnification or the flicker filter: those, the splash and mode switches
   without garbage need eyes, and 480p a console.
 - **Captures in any game:** `-- --capture 60,120` writes `user/captures/capture-60.png` (PS2: VRAM; PC: the
-  swapchain image, at the surface's pixel size, 2x on a Retina display), `--capture-splash` the
-  splash (PS2). Read them with the image reader. PCSX2's hardware renderer can return stale targets:
+  render target, at the drawing size: 640x448 by default whatever the window, `--pc-resolution
+  window|<W>x<H>` for others), `--capture-splash` the splash (both platforms). Read them with the
+  image reader. PCSX2's hardware renderer can return stale targets:
   if a capture looks wrong only there, ask for a software-renderer run.
 - **The splash:** `--splash-ms 3000` holds it 3 s (shown before the IOP boots, D-56).
+- **PC GPU unit tests** (`VkDevice.*`, `PcBackend.*`) run a headless Vulkan device: uploads read
+  back, frames captured, the splash compared whole with its data. Without a device (CI with no GPU)
+  each logs `skip: no Vulkan device` and passes, so a skip is not a pass of the GPU path: check the
+  log says otherwise. They turn validation on and fail if it reports anything; on macOS run them
+  with `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib`, or the layer does not load and the check
+  proves nothing. `--gpu-validation on|off` switches validation in any PC run (default on in
+  Debug builds, off in Profile and Release).
 
 ## Crash triage
 

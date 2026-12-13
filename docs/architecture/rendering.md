@@ -144,7 +144,7 @@ The boot splash (D-56):
   replaces it. `game::Config::splash_min_ms` (or `--splash-ms`) holds it longer.
 - The image is baked at build time by `ember-splash` (`tools/crates/ember-splash`, run by `ember_add_splash_image` in
   `cmake/EmberSplash.cmake`); `game::Config::splash` names a game's own, nullptr is Ember's logo
-  (`docs/images/ember-engine-logo.png`). The PC does not draw it yet.
+  (`docs/images/ember-engine-logo.png`). The PC draws the same data the same way (§1.8, D-57).
 
 VRAM capture (`Device::capture`, ported from doom3-bfg-ps2's `capture.cpp`):
 - In 64-row bands: a VIF1 packet of MSKPATH3, FLUSHA and a DIRECT of BITBLTBUF, TRXPOS, TRXREG,
@@ -152,8 +152,8 @@ VRAM capture (`Device::capture`, ported from doom3-bfg-ps2's `capture.cpp`):
   `VIF1_STAT.FDR` and `BUSDIR`; receive the band by VIF1 DMA into 64-byte lines (written back
   before, invalidated after); turn both back and unmask PATH3. Every step has a half-second
   deadline, after which the paths are reset, the registers restored and the capture fails.
-- `renderer::Renderer::request_capture` copies the next frame (the PC copies the swapchain image
-  before its present); `renderer::write_png` writes it. `--capture N,M` writes
+- `renderer::Renderer::request_capture` copies the next frame (the PC copies its render target,
+  so a capture is the drawing size whatever the window's: §1.8); `renderer::write_png` writes it. `--capture N,M` writes
   `user/captures/capture-N.png` (`renderer::write_capture`), `--capture-splash` the splash. Captures prove the buffer's contents, not
   DISPLAY's position or magnification.
 
@@ -407,16 +407,44 @@ falls back to 480p after repeated late strips. This is milestone M10.
 
 ### 1.8 PC low-level graphics (`ember::gfx::vk`)
 
-- Vulkan 1.2 with `VK_KHR_dynamic_rendering`, so it runs on MoltenVK on macOS.
-- volk loads the API, VulkanMemoryAllocator manages memory, and glfw provides the surface.
-- Types: `vk::Device`, `vk::Swapchain`, `vk::FrameContext` (2 frames in flight),
-  `vk::Pipeline`, `vk::Buffer`, `vk::Image`, `vk::UploadQueue`.
-- Validation layers are on in `pc-debug` when installed (see §2.5 for macOS/Homebrew).
-- **Already in place** (pulled forward by the game framework, D-28): `engine/pc/gfx/vk/context.*`
-  holds the instance, surface, device, FIFO swapchain and two frames in flight, and
-  `engine/pc/gfx/vk/vulkan_loader.*` finds the loader and hands it to glfw (`prepare_glfw()`,
-  which `sys::Window` calls under `EMBER_PC_RENDERER_VK`). M3 splits the context into the types
-  above and adds VMA.
+Vulkan 1.2 with `VK_KHR_dynamic_rendering`, so it runs on MoltenVK on macOS. volk loads the API
+(no SDK link), VulkanMemoryAllocator manages memory (its own `ember_vma` target, functions from
+volk), and glfw provides the surface. Everything lives in `engine/pc/gfx/vk/` (D-45); code
+outside it and `engine/pc/renderer/vk/` never sees a Vulkan header.
+
+| Type | File | Role |
+|---|---|---|
+| `vk::Device` | `device.*` | Instance, validation messenger, physical and logical device, one graphics queue, the `VmaAllocator`, nearest and linear clamp samplers, and an immediate command buffer for init-time work (`begin_immediate`/`end_immediate`). Without a window it is **headless**: no surface or swapchain extension. |
+| `vk::Swapchain` | `swapchain.*` | FIFO, UNORM colour, one render-finished semaphore per image. Recreated when the window's pixel size changes or the surface reports it out of date; a minimised window is "nothing to present". |
+| `vk::FrameContext`, `vk::Frames` | `frame.*` | Two frames in flight. Each has a command buffer, a fence, an image-available semaphore, a descriptor pool and a 4 MiB upload buffer (vertices, staging) that its start resets, and a deletion queue its start empties. |
+| `vk::Buffer`, `vk::Image` | `buffer.*`, `image.*` | VMA-backed. Upload and Readback buffers stay mapped. Images track an `ImageState`; every barrier comes from one table (`image_state_info`). |
+| `vk::UploadQueue` | `upload.*` | Whole-image and buffer uploads: staged in the frame (copies recorded before its rendering), or, outside a frame or past its budget, through a staging buffer and the immediate command buffer. |
+| `vk::PipelineDesc`, `vk::Pipeline` | `pipeline.*` | SPIR-V, vertex layout, `Blend::{Opaque, GsAlpha, Additive}`, depth (GREATER_OR_EQUAL against a buffer cleared to 0, as the GS's GEQUAL), attachment formats, push constants and one descriptor set. |
+| pure helpers | `fit.hpp`, `pixels.hpp`, `bump_allocator.hpp`, `check.*` | The present pass's fitted rectangle, RGBA→RGB and GS palette conversion (CSM1, alpha 0x80→0xFF), the frame allocator, `VkResult` names. Host-tested. |
+
+**Lifetimes** are explicit, not RAII: `init`/`shutdown` (`create`/`destroy`, or `retire` into a
+frame's deletion queue). Every type that owns handles asserts in its destructor, in Debug builds,
+that they were released, so a leak stops the run where the object dies.
+
+**Validation** is compiled into every build; `renderer::Config::gpu_validation` turns it on
+(`kGpuValidationDefault`: on in Debug builds, off in Profile and Release; `--gpu-validation
+on|off`). It needs the layer installed; on macOS see §2.5.
+
+**The frame** (D-57). The backend draws into a target of its own, a colour (`R8G8B8A8_UNORM`) and a
+depth image (`D16_UNORM` for Depth16, `D32_SFLOAT` for Depth32, falling back to the other when the
+device cannot attach it), then a present pass scales it into the swapchain image with the nearest
+filter, aspect kept, black bars around it. The drawing size is `DisplayConfig::pc_resolution`:
+
+| `PcResolution` | Size |
+|---|---|
+| `Console` (default) | The PS2 canvas for the mode (`renderer::console_canvas_size`): 640×448 NTSC and Auto, 640×512 PAL, 640×480 480p. Captures compare pixel for pixel with the PS2's. |
+| `Window` | The window's framebuffer in pixels (1280×896 for a 640×448 window on a Retina display), following resizes. |
+| `Fixed` | `pc_width × pc_height` (16 to 8192 a side). `--pc-resolution console\|window\|<W>x<H>`. |
+
+A size or depth-format change recreates the target (and the scene pipelines for a new depth
+format) at the next frame, retiring the old objects through the frame's deletion queue. Captures
+copy the target, so `request_capture` and `capture_displayed` work the same headless or windowed.
+The PC is always 32-bit colour: the 16-bit frame formats and interlacing are PS2 only.
 
 ## 2. Renderer (`ember::renderer`)
 
@@ -529,7 +557,8 @@ slice of this API exists already, under the same names:
 
 ```cpp
 namespace ember::renderer {
-struct Config { u16 width, height; DisplayConfig display; const SplashImage* splash; };
+struct Config { u16 width, height; DisplayConfig display; const SplashImage* splash;
+                bool gpu_validation; };                 // PC only: Vulkan validation
 struct CanvasVertex { Vec2 position; Color color; };   // pixels, origin top-left, y down
 class Canvas   { public: void triangles(std::span<const CanvasVertex> vertices); };
 class Renderer { public: bool init(const Config&, sys::Window&); void begin_frame();
@@ -551,9 +580,13 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
   waited for), a FLUSH and FINISH over PATH2, then an Immediate present (double-buffered, or
   the 32/16 copy). Alpha-blended with `(Cs - Cd) * As + Cd`. Serial frames: pipelining comes with
   `dma::DisplayList`.
-- **PC** (`engine/pc/renderer/vk/backend.cpp`): dynamic-rendering clear plus one pipeline
-  (`pc/renderer/vk/shaders/canvas.{vert,frag}`, compiled by `ember_add_shaders` with `glslc`), a
-  host-visible vertex buffer per frame in flight, the same blend equation.
+- **PC** (`engine/pc/renderer/vk/backend.cpp`, on §1.8's types): the canvas triangles into the
+  render target from the frame's upload buffer (`shaders/canvas.{vert,frag}`, the same blend
+  equation), then the present pass (`shaders/present.{vert,frag}`). The splash is the same
+  512×192 index image and CSM1 CLUT as on PS2, drawn by `shaders/indexed.{vert,frag}` (an
+  `R8_UINT` index texture read through a 256×1 palette: the prototype of §2.4's palettized
+  textures) at a whole multiple of 1:1. Shaders compile with `glslc` (`ember_add_shaders`). A
+  `sys::Window` that was never initialized runs the backend headless, as the unit tests do.
 - `Color` alpha is stored in the platform's native scale (`kColorAlphaOpaque`: 0x80 on the GS,
   0xFF on PC), built with `Color::opaque`/`Color::translucent`, so no backend converts it (D-27).
 - On macOS, Homebrew's validation layer manifest names its library without a path; run with

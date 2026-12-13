@@ -20,7 +20,7 @@ host and test platform. Tools are Rust. Read these before working:
 | ps2dev toolchain | `PS2DEV` exported (e.g. in `~/.zshenv`); `PS2SDK` defaults to `$PS2DEV/ps2sdk`. Provides `mips64r5900el-ps2-elf-*` (GCC 15) and `dvp-as`. |
 | CMake ≥ 3.25, Ninja, Clang | PC builds use Clang; PS2 builds use `cmake/toolchains/ps2-ee.cmake`. |
 | Rust (latest stable) | `tools/` workspace; the build also runs cargo for oxide-vusl (`external/oxide-vcl`) and ember-splash (the boot splash, D-56). |
-| Vulkan (PC) | No SDK link: volk finds the loader at runtime (macOS: `brew install vulkan-loader molten-vk`). `glslc` compiles the PC shaders (`brew install shaderc`, or the Vulkan SDK). Optional validation in pc-debug: `brew install vulkan-validationlayers`, and on macOS run with `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` (the VS Code PC launch sets it) because Homebrew's layer manifest names its library without a path. |
+| Vulkan (PC) | No SDK link: volk finds the loader at runtime (macOS: `brew install vulkan-loader molten-vk`). `glslc` compiles the PC shaders (`brew install shaderc`, or the Vulkan SDK). Optional validation (on by default in Debug builds, `--gpu-validation on|off` in any): `brew install vulkan-validationlayers`, and on macOS run with `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` (the VS Code PC launch sets it; the GPU unit tests need it too) because Homebrew's layer manifest names its library without a path. |
 | PCSX2 | `[EmuCore] HostFs`, `[Logging] EnableIOPConsole` and `EnableFileLogging` must be `true` in the user's PCSX2.ini. Never change the user's emulator settings: ask. |
 | Drive images (optional) | `scripts/make_iso.py` needs only Python 3; `scripts/make_usb_image.py` needs macOS's `hdiutil`; `scripts/make_hdd_image.py` needs `pfsshell` (built from github.com/ps2homebrew/pfsshell with meson, installed in `$PS2DEV/bin`); `scripts/make_memcard.py` (blank scratch memory cards) needs only Python 3. See `.claude/rules/testing.md`. |
 | Submodules | `git submodule update --init --recursive` (all pinned in `external/`). |
@@ -52,6 +52,7 @@ tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --
 tools/target/debug/ember-prof summary build/ps2-profile/runs/<run>/frames.eflg  # or csv: binary frame log rows
 tools/target/debug/ember-run run  build/ps2-debug/bin/display-test.elf -- --cycle 60 --verify  # every display mode, captured and checked
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 130 --capture 120 --capture-splash  # user/captures/capture-*.png
+tools/target/debug/ember-run run  build/pc-debug/bin/hello-triangle -- --pc-resolution window  # PC: draw at the window's pixels (or 1920x1080; default console)
 tools/target/debug/ember-lint                                                 # banned APIs in engine/, samples/
 ```
 

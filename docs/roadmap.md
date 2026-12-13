@@ -174,8 +174,11 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [ ] `vu::ProgramManager` with passthrough, clipper and a test Static program.
 - [ ] `vram::Allocator`; image upload path.
 - [ ] Minimal 2D (sprites, rects, debug font).
-- [ ] PC: Vulkan device, swapchain, frame contexts, pipelines, uploads. (A minimal context,
-      swapchain and canvas pipeline exist since M0.5; M3 splits them up and adds VMA.)
+- [x] PC: Vulkan device, swapchain, frame contexts, pipelines, uploads.
+  *`vk::Device`, `Swapchain`, `FrameContext`, `Buffer`, `Image`, `UploadQueue`, `Pipeline` on VMA
+  (rendering.md §1.8). Frames draw into an own target at the PS2 canvas size by default and are
+  scaled into a resizable window (D-57); the splash draws from the PS2's index data; headless
+  device and backend tests. A depth-tested draw comes with the cube.*
 
 **Gate**
 - A spinning lit cube with a 2D overlay runs at 60 fps NTSC / 50 PAL on hardware.

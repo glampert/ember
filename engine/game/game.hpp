@@ -45,9 +45,14 @@ struct Config
     bool memory_cards = false;
 
     // The display (renderer/types.hpp, rendering.md §1.1): output, standard, interlace, frame
-    // and depth formats. Command-line overrides: --video auto|ntsc|pal|480p (480p runs in FRAME
-    // mode), --interlace field|frame, --frame-format 32|32-16|16, --depth 16|32.
+    // and depth formats, and the PC's drawing size. Command-line overrides: --video
+    // auto|ntsc|pal|480p (480p runs in FRAME mode), --interlace field|frame, --frame-format
+    // 32|32-16|16, --depth 16|32, --pc-resolution console|window|<width>x<height> (D-57).
     renderer::DisplayConfig display;
+
+    // PC: Vulkan validation (when the layer is installed), on by default in Debug builds and off in
+    // Profile and Release. Also --gpu-validation on|off. The PS2 ignores it.
+    bool gpu_validation = renderer::kGpuValidationDefault;
 
     // The boot splash (renderer/splash.hpp, D-56), shown from before the IOP boots until the first
     // frame: nullptr is Ember's logo. splash_min_ms keeps it up at least that long (also

@@ -5,7 +5,7 @@
 // Brief: A captured frame (renderer::Renderer::request_capture) and its PNG writer.
 //
 // Captures are RGB8, rows top-down, in Tag::Debug memory: a test or tool's picture of what the
-// renderer drew (PS2: read back from VRAM; PC: copied out of the swapchain image). write_png
+// renderer drew (PS2: read back from VRAM; PC: copied out of the render target). write_png
 // deflates them (compression::Deflater) into a plain 8-bit RGB PNG through fs::WriteFile, so a
 // capture under user/ can be opened by anything, an agent's image reader included.
 // ================================================================================================

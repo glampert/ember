@@ -56,15 +56,19 @@ frame log stop ─▶ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::sh
 - **Display and splash** (rendering.md §1.1, D-56). `Config::display` picks the output, standard,
   interlace and frame and depth formats (by default auto-standard interlaced FIELD, 32/32 with a
   16-bit depth buffer); `--video auto|ntsc|pal|480p` (480p runs in FRAME mode),
-  `--interlace field|frame`, `--frame-format 32|32-16|16` and `--depth 16|32` override it. The
-  window and renderer start before the IOP boots, so the PS2 shows the splash
-  (`Config::splash`, nullptr for Ember's logo) through the boot and `Game::init`;
-  `Config::splash_min_ms` or `--splash-ms N` keeps it up at least that long, counted from when it
-  appeared. A game changes modes between frames with `Renderer::set_display`.
+  `--interlace field|frame`, `--frame-format 32|32-16|16` and `--depth 16|32` override it. On
+  PC, `display.pc_resolution` sets the drawing size (D-57: the PS2 canvas by default, the window's
+  pixels, or a fixed size; `--pc-resolution console|window|<W>x<H>`), and `Config::gpu_validation`
+  (or `--gpu-validation on|off`) switches Vulkan validation, on by default in Debug builds. The
+  window and renderer start before the IOP boots, so the splash (`Config::splash`, nullptr for
+  Ember's logo) shows through the boot and `Game::init`; `Config::splash_min_ms` or
+  `--splash-ms N` keeps it up at least that long, counted from when it appeared. A game changes
+  modes between frames with `Renderer::set_display`.
 - **Captures.** `--capture 60,120` writes frames 60 and 120 to `user/captures/capture-60.png` and
-  `user/captures/capture-120.png` (PS2: read back from VRAM; PC: the swapchain image at the surface's
-  size); `--capture-splash` writes the splash (PS2) to `user/captures/capture-splash.png`. The
-  folder is made on the first capture (`renderer::write_capture`).
+  `user/captures/capture-120.png` (PS2: read back from VRAM; PC: the render target, at the drawing
+  size whatever the window's); `--capture-splash` writes the splash to
+  `user/captures/capture-splash.png`. The folder is made on the first capture
+  (`renderer::write_capture`).
 - **Exit code.** `request_quit(code)` sets it when nothing else failed first (a test sample's
   verdict, `samples/display-test`).
 - **Boot.** `config()` is read first. `sys::boot(argc, argv)` then boots the IOP on the PS2 for

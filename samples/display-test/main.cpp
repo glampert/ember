@@ -19,9 +19,10 @@
 //
 // The matrix: NTSC and PAL in FIELD and FRAME mode, and 480p, each with 32/32 (Z16 and Z32),
 // 32/16 (Z16 and Z32) and 16/16 (Z16): 25 modes. 16/16 with Z32 is checked to be refused. The PC
-// has no display modes: it shows and checks the same window for every entry. A capture proves the
-// buffer's contents; DISPLAY's position, magnification and the flicker filter need eyes (and 480p a
-// component cable on a console).
+// draws each entry at the mode's canvas size (640x448, 640x512, 640x480) with its depth format,
+// always in 32-bit colour, and accepts every pair (D-57). A capture proves the buffer's contents;
+// DISPLAY's position, magnification and the flicker filter need eyes (and 480p a component cable
+// on a console).
 // ================================================================================================
 
 #include "ember/engine/game/game.hpp"
@@ -220,7 +221,7 @@ private:
         invalid.depth_format = DepthFormat::Depth32;
         const bool accepted = renderer.set_display(invalid);
         log::info(log::Channel::Game, "display-test: 16/16 with Z32 %s",
-                  accepted ? "accepted (no display modes here)" : "refused");
+                  accepted ? "accepted (the PC draws any pair in 32-bit colour)" : "refused");
     }
 
     void build_pattern(u32 width, u32 height)
@@ -283,7 +284,7 @@ private:
     }
 
     // The colour the pattern puts at a capture pixel: the last rectangle covering it (they are
-    // drawn in order), in capture pixels (a PC surface may be larger than the canvas, a FRAME mode
+    // drawn in order), in capture pixels (a PC drawing size other than the canvas's, a FRAME mode
     // buffer half as tall).
     Color expected(u32 x, u32 y, u32 capture_width, u32 capture_height) const
     {

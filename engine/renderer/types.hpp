@@ -48,6 +48,15 @@ enum class DepthFormat : u8
     Depth32, // 32-bit colour only
 };
 
+// The PC's drawing size (D-57). The PC draws into a target of its own and scales it into the window
+// (nearest, aspect kept). The PS2 ignores this.
+enum class PcResolution : u8
+{
+    Console, // the PS2 canvas for the mode: 640x448 NTSC (and Auto), 640x512 PAL, 640x480 480p
+    Window,  // the window's size in pixels, following resizes
+    Fixed,   // pc_width x pc_height
+};
+
 struct DisplayConfig
 {
     VideoOutput output = VideoOutput::Interlaced;
@@ -55,18 +64,29 @@ struct DisplayConfig
     Interlace interlace = Interlace::Field;
     FrameFormat frame_format = FrameFormat::Color32; // 32/32 with a 16-bit (PSMZ16S) depth buffer
     DepthFormat depth_format = DepthFormat::Depth16;
+
+    PcResolution pc_resolution = PcResolution::Console;
+    u16 pc_width = 0; // PcResolution::Fixed only
+    u16 pc_height = 0;
 };
+
+// Whether the PC turns on Vulkan validation by default: in Debug builds (debug, asan, coverage),
+// not in Profile or Release. The code is in every build; Config::gpu_validation picks.
+constexpr bool kGpuValidationDefault = EMBER_BUILD_PROFILE == 0 && EMBER_BUILD_RELEASE == 0;
 
 struct Config
 {
-    // The PC window's size. The PS2's comes from the display mode (Renderer::width/height).
+    // The PC window's size in points. The drawing size comes from display (Renderer::width/height).
     u16 width = 640;
     u16 height = 448;
 
     DisplayConfig display;
 
-    // The boot splash: shown by init until the first frame presents (PS2). nullptr is Ember's logo.
+    // The boot splash: shown by init until the first frame presents. nullptr is Ember's logo.
     const SplashImage* splash = nullptr;
+
+    // PC: the Vulkan validation layer, when it is installed. The PS2 ignores it.
+    bool gpu_validation = kGpuValidationDefault;
 };
 
 // A 2D vertex: position in pixels (origin at the top-left corner, y down) and a colour with
