@@ -127,8 +127,8 @@ else()
             SOURCES
                 pc/renderer/vk/shaders/canvas.vert
                 pc/renderer/vk/shaders/canvas.frag
-                pc/renderer/vk/shaders/indexed.vert
-                pc/renderer/vk/shaders/indexed.frag
+                pc/renderer/vk/shaders/splash.vert
+                pc/renderer/vk/shaders/splash.frag
                 pc/renderer/vk/shaders/present.vert
                 pc/renderer/vk/shaders/present.frag)
         target_link_libraries(ember_engine PRIVATE ember_volk ember_vma)

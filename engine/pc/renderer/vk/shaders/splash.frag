@@ -1,9 +1,10 @@
 // ================================================================================================
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
-// File: indexed.frag
-// Brief: Palettized texels, as the GS reads PSMT8 through a CLUT: an 8-bit index image, then a
-//        256-entry palette (already linear and UNORM alpha). Point-sampled; no filtering of indices.
+// File: splash.frag
+// Brief: The boot splash's texels, as the GS reads its PSMT8 image through the CLUT: the 8-bit
+//        index image, then the 256-entry palette (already linear and UNORM alpha). Point-sampled;
+//        no filtering of indices.
 // ================================================================================================
 #version 450
 

@@ -1,9 +1,9 @@
 // ================================================================================================
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
-// File: indexed.vert
-// Brief: A palettized image drawn as one rectangle (the boot splash): six vertices made from
-//        gl_VertexIndex, no vertex buffer. Passes texel coordinates for indexed.frag.
+// File: splash.vert
+// Brief: The boot splash's rectangle, centred in the target: six vertices made from
+//        gl_VertexIndex, no vertex buffer. Passes texel coordinates for splash.frag.
 // ================================================================================================
 #version 450
 

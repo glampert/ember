@@ -583,9 +583,8 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
 - **PC** (`engine/pc/renderer/vk/backend.cpp`, on §1.8's types): the canvas triangles into the
   render target from the frame's upload buffer (`shaders/canvas.{vert,frag}`, the same blend
   equation), then the present pass (`shaders/present.{vert,frag}`). The splash is the same
-  512×192 index image and CSM1 CLUT as on PS2, drawn by `shaders/indexed.{vert,frag}` (an
-  `R8_UINT` index texture read through a 256×1 palette: the prototype of §2.4's palettized
-  textures) at a whole multiple of 1:1. Shaders compile with `glslc` (`ember_add_shaders`). A
+  512×192 index image and CSM1 CLUT as on PS2, drawn by `shaders/splash.{vert,frag}` (an
+  `R8_UINT` index texture read through a 256×1 palette) at a whole multiple of 1:1. Shaders compile with `glslc` (`ember_add_shaders`). A
   `sys::Window` that was never initialized runs the backend headless, as the unit tests do.
 - `Color` alpha is stored in the platform's native scale (`kColorAlphaOpaque`: 0x80 on the GS,
   0xFF on PC), built with `Color::opaque`/`Color::translucent`, so no backend converts it (D-27).

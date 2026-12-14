@@ -49,17 +49,19 @@ namespace
 
 namespace vk = gfx::vk;
 
+// ---- Built-in Shaders -------------------------------------------------------------------------
+
 constexpr u32 kCanvasVertexShader[] = {
 #include "shaders/canvas.vert.spv.inc"
 };
 constexpr u32 kCanvasFragmentShader[] = {
 #include "shaders/canvas.frag.spv.inc"
 };
-constexpr u32 kIndexedVertexShader[] = {
-#include "shaders/indexed.vert.spv.inc"
+constexpr u32 kSplashVertexShader[] = {
+#include "shaders/splash.vert.spv.inc"
 };
-constexpr u32 kIndexedFragmentShader[] = {
-#include "shaders/indexed.frag.spv.inc"
+constexpr u32 kSplashFragmentShader[] = {
+#include "shaders/splash.frag.spv.inc"
 };
 constexpr u32 kPresentVertexShader[] = {
 #include "shaders/present.vert.spv.inc"
@@ -67,6 +69,8 @@ constexpr u32 kPresentVertexShader[] = {
 constexpr u32 kPresentFragmentShader[] = {
 #include "shaders/present.frag.spv.inc"
 };
+
+// ---- Constants / Uniform buffers --------------------------------------------------------------
 
 // The target's colour: RGBA8, so a capture is a byte copy (alpha dropped).
 constexpr VkFormat kTargetFormat = VK_FORMAT_R8G8B8A8_UNORM;
@@ -83,12 +87,14 @@ struct CanvasConstants
     f32 pixel_to_ndc[2];
 };
 
-struct IndexedConstants
+struct SplashConstants
 {
     f32 rect[4]; // x, y, width, height in target pixels
     f32 pixel_to_ndc[2];
     f32 image_size[2];
 };
+
+// ---- Backend State ----------------------------------------------------------------------------
 
 struct State
 {
@@ -104,7 +110,7 @@ struct State
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
 
     vk::Pipeline canvas;  // into the target
-    vk::Pipeline indexed; // into the target
+    vk::Pipeline splash;  // into the target
     vk::Pipeline present; // into the swapchain
     VkFormat present_format = VK_FORMAT_UNDEFINED;
 
@@ -188,21 +194,21 @@ bool create_scene_pipelines(VkFormat depth_format)
     canvas.depth_format = depth_format;
     canvas.push_constant_bytes = sizeof(CanvasConstants);
 
-    const vk::DescriptorBinding indexed_bindings[] = {
+    const vk::DescriptorBinding splash_bindings[] = {
         { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // indices
         { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // palette
     };
 
-    vk::PipelineDesc indexed;
-    indexed.name = "indexed";
-    indexed.vertex_shader = kIndexedVertexShader;
-    indexed.fragment_shader = kIndexedFragmentShader;
-    indexed.color_format = kTargetFormat;
-    indexed.depth_format = depth_format;
-    indexed.push_constant_bytes = sizeof(IndexedConstants);
-    indexed.bindings = indexed_bindings;
+    vk::PipelineDesc splash;
+    splash.name = "splash";
+    splash.vertex_shader = kSplashVertexShader;
+    splash.fragment_shader = kSplashFragmentShader;
+    splash.color_format = kTargetFormat;
+    splash.depth_format = depth_format;
+    splash.push_constant_bytes = sizeof(SplashConstants);
+    splash.bindings = splash_bindings;
 
-    return s_state.canvas.create(s_state.device, canvas) && s_state.indexed.create(s_state.device, indexed);
+    return s_state.canvas.create(s_state.device, canvas) && s_state.splash.create(s_state.device, splash);
 }
 
 bool create_present_pipeline(VkFormat format)
@@ -252,12 +258,12 @@ bool ensure_target(CanvasSize size, vk::DeletionQueue* retired)
         if (retired != nullptr)
         {
             s_state.canvas.retire(*retired);
-            s_state.indexed.retire(*retired);
+            s_state.splash.retire(*retired);
         }
         else
         {
             s_state.canvas.destroy(s_state.device);
-            s_state.indexed.destroy(s_state.device);
+            s_state.splash.destroy(s_state.device);
         }
 
         s_state.depth_format = depth_format;
@@ -477,7 +483,7 @@ void record_splash(vk::FrameContext& frame, const SplashTextures& textures)
     const s32 splash_width = static_cast<s32>(kSplashWidth * scale);
     const s32 splash_height = static_cast<s32>(kSplashHeight * scale);
 
-    IndexedConstants constants;
+    SplashConstants constants;
     constants.rect[0] = static_cast<f32>((static_cast<s32>(width) - splash_width) / 2);
     constants.rect[1] = static_cast<f32>((static_cast<s32>(height) - splash_height) / 2);
     constants.rect[2] = static_cast<f32>(splash_width);
@@ -487,15 +493,15 @@ void record_splash(vk::FrameContext& frame, const SplashTextures& textures)
     constants.image_size[0] = static_cast<f32>(kSplashWidth);
     constants.image_size[1] = static_cast<f32>(kSplashHeight);
 
-    const VkDescriptorSet set = frame.allocate_set(s_state.device, s_state.indexed.set_layout());
+    const VkDescriptorSet set = frame.allocate_set(s_state.device, s_state.splash.set_layout());
     write_image_descriptor(set, 0, textures.indices, s_state.device.nearest_sampler());
     write_image_descriptor(set, 1, textures.palette, s_state.device.nearest_sampler());
 
     const VkCommandBuffer command_buffer = frame.command_buffer();
-    vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.indexed.handle());
-    vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.indexed.layout(), 0, 1, &set, 0,
+    vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.splash.handle());
+    vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.splash.layout(), 0, 1, &set, 0,
                             nullptr);
-    vkCmdPushConstants(command_buffer, s_state.indexed.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants),
+    vkCmdPushConstants(command_buffer, s_state.splash.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants),
                        &constants);
     vkCmdDraw(command_buffer, 6, 1, 0, 0);
 }
@@ -692,7 +698,7 @@ void Backend::shutdown()
 
     s_state.readback.destroy(device);
     s_state.present.destroy(device);
-    s_state.indexed.destroy(device);
+    s_state.splash.destroy(device);
     s_state.canvas.destroy(device);
     s_state.depth.destroy(device);
     s_state.color.destroy(device);
