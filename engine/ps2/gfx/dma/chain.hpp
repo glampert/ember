@@ -2,9 +2,9 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: chain.hpp
-// Brief: ChainBuilder: a VIF1/GIF DMA source chain written into a caller's buffer, in place of
-//        packet2's chain mode. Host-safe: no SDK header. An interim step until dma::DisplayList
-//        (rendering.md §1.2), which writes chains through the scratchpad instead.
+// Brief: ChainBuilder: a VIF1/GIF DMA source chain written into a caller's buffer, for one-shot
+//        chains outside frames (gs::Device's uploads, capture, the 32/16 copy). Host-safe: no SDK
+//        header. Frames go through dma::DisplayList (rendering.md §1.2) instead.
 //
 //   dma::ChainBuilder chain{ buffer };          // buffer: Align64 qwords the caller owns
 //   chain.open_cnt(vif::kFlush, vif::kNop);     // a CNT whose data follows

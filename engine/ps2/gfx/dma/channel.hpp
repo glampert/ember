@@ -34,6 +34,10 @@ void send_normal(Channel channel, std::span<const Qword> data);
 // A source chain from `chain`'s first tag; `chain` is the tag buffer, written back before the kick.
 void send_chain(Channel channel, std::span<const Qword> chain);
 
+// A source chain in memory the EE never wrote through the D-cache (a DisplayList ring, filled by
+// the fromSPR DMA): nothing is written back.
+void send_chain_from_ring(Channel channel, const Qword* first_tag);
+
 // A normal transfer from VIF1 into `data` (64-byte aligned, whole 64-byte lines): VRAM readback.
 // The caller turns VIF1 and the GS bus around first (gs::Device::capture).
 void receive_vif1(std::span<Qword> data);

@@ -89,6 +89,22 @@ void send_chain(Channel channel, std::span<const Qword> chain)
     *reg.chcr = kChcrFromMemory | kChcrChain | tte | kChcrTagIrq | kChcrStart;
 }
 
+void send_chain_from_ring(Channel channel, const Qword* first_tag)
+{
+    EMBER_ASSERT(!busy(channel));
+    EMBER_ASSERT((dma_address(first_tag) & 15u) == 0);
+
+    clear_status(channel);
+
+    const Registers reg = registers(channel);
+    *reg.qwc = 0;
+    *reg.madr = 0;
+    *reg.tadr = dma_address(first_tag);
+
+    const u32 tte = channel == Channel::Vif1 ? kChcrTransferTag : 0u;
+    *reg.chcr = kChcrFromMemory | kChcrChain | tte | kChcrTagIrq | kChcrStart;
+}
+
 void receive_vif1(std::span<Qword> data)
 {
     EMBER_ASSERT(!busy(Channel::Vif1));

@@ -62,7 +62,9 @@ frame log stop ─▶ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::sh
   (or `--gpu-validation on|off`) switches Vulkan validation, on by default in Debug builds. The
   window and renderer start before the IOP boots, so the splash (`Config::splash`, nullptr for
   Ember's logo) shows through the boot and `Game::init`; `Config::splash_min_ms` or
-  `--splash-ms N` keeps it up at least that long, counted from when it appeared. A game changes
+  `--splash-ms N` keeps it up at least that long, counted from when it appeared.
+  `Config::pipelined_frames` (default true; `--serial-frames` turns it off) lets the PS2 build the
+  next frame while the GS draws this one (D-58). A game changes
   modes between frames with `Renderer::set_display`.
 - **Captures.** `--capture 60,120` writes frames 60 and 120 to `user/captures/capture-60.png` and
   `user/captures/capture-120.png` (PS2: read back from VRAM; PC: the render target, at the drawing

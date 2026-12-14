@@ -55,6 +55,9 @@ enum class Fault : u8
 // The renderer, at init; a default Context at shutdown.
 void set_context(const Context& context);
 
+// The chain just kicked, for the trail: the display list points it at each chain it sends.
+void set_chain(std::span<const Qword> chain);
+
 // A wait that gave up: the registers, the chain's trail, the program's work, all of VU1 data
 // memory, then fatal_error("renderer stalled: <what>"), which adds the call stack and the screen.
 [[noreturn]] EMBER_COLD_FN void report_stall(const char* what);
@@ -82,6 +85,7 @@ Fault take_fault();
 #else // EMBER_ENABLE_GPU_DUMP
 
 EMBER_FORCEINLINE void set_context(const Context& /*context*/) {}
+EMBER_FORCEINLINE void set_chain(std::span<const Qword> /*chain*/) {}
 EMBER_FORCEINLINE void dump_for_crash() {}
 EMBER_FORCEINLINE bool path_busy()
 {

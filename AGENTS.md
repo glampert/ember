@@ -51,6 +51,7 @@ tools/target/debug/ember-run run  build/pc-debug/bin/replay-test -- --synthetic-
 tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --frame-log user/frames.eflg --frames 600
 tools/target/debug/ember-prof summary build/ps2-profile/runs/<run>/frames.eflg  # or csv: binary frame log rows
 tools/target/debug/ember-run run  build/ps2-debug/bin/display-test.elf -- --cycle 60 --verify  # every display mode, captured and checked
+tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --serial-frames --frame-log user/serial.eflg --frames 600  # PS2 frames serial, not pipelined
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 130 --capture 120 --capture-splash  # user/captures/capture-*.png
 tools/target/debug/ember-run run  build/pc-debug/bin/hello-triangle -- --pc-resolution window  # PC: draw at the window's pixels (or 1920x1080; default console)
 tools/target/debug/ember-lint                                                 # banned APIs in engine/, samples/

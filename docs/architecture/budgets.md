@@ -11,7 +11,7 @@ Numbers marked "measure" are estimates until hardware runs confirm them. See
 | ELF code + data (Release) | ≤ 3 MiB | cold code may use `-Os` (decision D-9) |
 | Main stack + thread stacks | 256 KiB + 128 KiB | main stack set by `EMBER_MAIN_STACK_SIZE` |
 | Core heap (systems, containers, ECS stores) | 4 MiB | small tier + TLSF |
-| Display-list rings 2×256 KiB + frame arenas 2×256 KiB | 1 MiB | measure the peak chain size at M5 |
+| Display-list rings 2×256 KiB (`kChainRingBytes`, Tag::DisplayList) + frame arenas 2×256 KiB | 1 MiB | the renderer logs the run's peak chain at shutdown; measure it at M5 |
 | Streaming heap | 18 MiB | texture EE copies, models, animations, world sections, collision, bank staging; video borrows from it |
 | IO staging + audio EE side | 384 KiB | AsyncReader buffers, audio command ring, status block |
 | Debug/ImGui arena | 1.5 MiB | Debug/Profile only; excluded from the shipping budget |

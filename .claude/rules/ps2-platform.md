@@ -142,7 +142,8 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
   are checked against hand-assembled values on both platforms. If a GS feature "isn't enabled",
   print the encoded value and compare it with the manual's bit table.
 - `packet_init`/`packet2_create` each `calloc` a header and `memalign(64)` the buffer (one reason
-  Ember writes chains into buffers it owns: `dma::ChainBuilder`).
+  Ember writes chains into buffers it owns: `dma::DisplayList` for frames, `dma::ChainBuilder`
+  for one-shots).
 - **`TimerUSec2BusClock` overflows**: it returns `u64` but multiplies `seconds * kBUSCLK` in `u32`
   (147,456,000 bus ticks/s), so 30 s or more wraps (90 s became ~2.6 s). Use Ember's own
   conversion, or a wide multiply of the 1-second result.

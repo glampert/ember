@@ -15,6 +15,8 @@ add_library(ember_engine STATIC
     log.cpp
     math/geometry.cpp
     math/matrix.cpp
+    # Host-safe PS2 graphics code, built everywhere for the unit tests.
+    ps2/gfx/dma/display_list.cpp
     mem/allocator.cpp
     mem/allocator_large.cpp
     mem/allocator_small.cpp
@@ -61,6 +63,7 @@ ember_add_splash_image(ember_engine NAME Ember IMAGE "${EMBER_ROOT}/docs/images/
 if(EMBER_PLATFORM_PS2)
     target_sources(ember_engine PRIVATE
         ps2/gfx/dma/channel.cpp
+        ps2/gfx/dma/frames.cpp
         ps2/gfx/gs/device.cpp
         ps2/gfx/reset.cpp
         ps2/mem/heap.cpp

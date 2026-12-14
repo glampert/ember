@@ -199,6 +199,10 @@ proofs are in performance.md.
   image reader. PCSX2's hardware renderer can return stale targets:
   if a capture looks wrong only there, ask for a software-renderer run.
 - **The splash:** `--splash-ms 3000` holds it 3 s (shown before the IOP boots, D-56).
+- **Pipelined vs serial frames** (D-58): PS2 frames are pipelined by default; `--serial-frames`
+  waits for each chain before the next is built. Pair a pipelined frame log with a serial one of
+  the same build (performance.md). The display list's unit tests (`DisplayList.*`) run on both
+  platforms with a memcpy drain, and in PCSX2 also through the real scratchpad.
 - **PC GPU unit tests** (`VkDevice.*`, `PcBackend.*`) run a headless Vulkan device: uploads read
   back, frames captured, the splash compared whole with its data. Without a device (CI with no GPU)
   each logs `skip: no Vulkan device` and passes, so a skip is not a pass of the GPU path: check the
@@ -225,7 +229,9 @@ proofs are in performance.md.
 - **Graphics path stalls:** `--crash gif-stall` (a DIRECT whose GIF tag wants more data: `GIF_STAT
   OPH=1 APATH=PATH2`, `VIF1_STAT VGW=1` at a FLUSH) and `--crash vu-stall` (an endless microprogram:
   `VIF1_STAT VEW=1`, `VPU_STAT VBS1=1`, "last MSCAL was 1024"). Each dumps within about a second and
-  names `report_stall` <- `gfx::dma::wait` <- `Backend::submit` <- `Renderer::end_frame`. **`vu-stall` needs PCSX2's
+  names `report_stall` <- `gfx::dma::wait` <- `dma::Frames::wait_idle` <- `Frames::kick` <-
+  `Backend::submit` <- `Renderer::end_frame` (with pipelined frames, the next frame's kick meets
+  the stall). **`vu-stall` needs PCSX2's
   MTVU off** (`[EmuCore/Speedhacks] vuThread = false`, under the ini backup rule): with the VU thread
   on, PCSX2 blocks the EE behind a VU1 that never ends, so no EE code runs and the watchdog never
   fires. A console's EE keeps running.

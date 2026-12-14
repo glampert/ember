@@ -260,6 +260,7 @@ int run(Game& game, int argc, char** argv)
         renderer_config.display = config.display;
         renderer_config.splash = config.splash;
         renderer_config.gpu_validation = gpu_validation_flag(config.gpu_validation);
+        renderer_config.pipelined_frames = config.pipelined_frames && !sys::cmdline::has_flag("--serial-frames");
         apply_display_flags(renderer_config.display);
         if (!s_renderer.init(renderer_config, s_window))
         {

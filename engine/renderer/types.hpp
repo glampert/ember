@@ -87,6 +87,10 @@ struct Config
 
     // PC: the Vulkan validation layer, when it is installed. The PS2 ignores it.
     bool gpu_validation = kGpuValidationDefault;
+
+    // PS2: build frame N+1 while frame N draws (D-58); false waits for each frame's chain before
+    // the next is built (--serial-frames), for profiling and debugging. The PC ignores it.
+    bool pipelined_frames = true;
 };
 
 // A 2D vertex: position in pixels (origin at the top-left corner, y down) and a colour with

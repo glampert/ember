@@ -107,8 +107,16 @@ public:
     // Applies a pending pipelined flip before the frame draws into the old front buffer.
     void begin_frame();
 
-    // The drawing is finished (its FINISH waited for): show it.
+    // The drawing is finished (its FINISH waited for): show it. present(Immediate) is
+    // show(finish_drawing()).
     void present(PresentMode mode);
+
+    // Pipelined frames (dma::Frames) split present in two. finish_drawing(): the frame drawing into
+    // the draw buffer has been built, so the next one draws into the other buffer (32/16 has one);
+    // returns the buffer to show. show(buffer): once that frame's FINISH is through, waits for the
+    // next vsync and flips to it (32/16: copies it into the display buffer).
+    u32 finish_drawing();
+    void show(u32 buffer);
 
     // The target buffer's pixels as RGB8 rows (width() x height() x 3 bytes): a LOCAL->HOST
     // transfer read back through VIF1 (gs-renderer.md, VRAM readback). Nothing may be in flight.

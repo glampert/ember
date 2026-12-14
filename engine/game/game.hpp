@@ -54,6 +54,10 @@ struct Config
     // Profile and Release. Also --gpu-validation on|off. The PS2 ignores it.
     bool gpu_validation = renderer::kGpuValidationDefault;
 
+    // PS2: pipelined frames (D-58), the EE building the next frame while the GS draws this one.
+    // --serial-frames turns them off, for profiling and debugging. The PC ignores it.
+    bool pipelined_frames = true;
+
     // The boot splash (renderer/splash.hpp, D-56), shown from before the IOP boots until the first
     // frame: nullptr is Ember's logo. splash_min_ms keeps it up at least that long (also
     // --splash-ms N); 0 shows it only while the game boots and loads.

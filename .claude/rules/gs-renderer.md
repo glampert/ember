@@ -121,7 +121,8 @@ many of them (see testing.md): validate GS display, texture-precision and cohere
   drawing context, texture copies wait for the fence, a program's MPG chain is rewritten only after
   idle. Resetting a cursor inside a helper can overwrite an earlier draw; reserve storage first.
 - Device init resets/claims VIF1 and GIF along with the GS (CSR reset alone stalled PATH2 DIRECT).
-- **Every wait on the graphics path goes through gfx's wait helpers** (`dma::wait`,
+- **Every wait on the graphics path goes through gfx's wait helpers** (`dma::wait`, `dma::Frames`'
+  kicks and `wait_idle`, the fromSPR drain,
   `gs::wait_finish`, all built on `gfx::wait_until` in `engine/ps2/gfx/wait.hpp`; a wait that must
   recover, as VRAM capture's, uses `wait_until_for`). With `EMBER_ENABLE_GPU_DUMP` they give up after a second and dump the path (D-52,
   core.md §2); a bare `dma_channel_wait`/`draw_wait_finish` spin is a silent hang. A renderer

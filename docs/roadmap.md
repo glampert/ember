@@ -167,8 +167,9 @@ D-31). The renderer slice it needs is pulled forward from M3.
   *Done on Ember's own GS/GIF/VIF/DMA encoders, with libgraph, libdraw, packet2 and libdma gone
   (D-55); the splash is baked from a PNG at build time (D-56). Captures on both platforms
   (`--capture`); PCSX2 only so far, the display registers are a console check.*
-- [ ] `dma::DisplayList` + `ChainRing` (scratchpad, fromSPR drain, pipelined kick, fences, hang
-      dump).
+- [x] `dma::DisplayList` + `ChainRing` (scratchpad, fromSPR drain, pipelined kick, fences, hang
+      dump). *Ported from doom3-bfg-ps2 (D-58); pipelined by default, `--serial-frames`; the list
+      runs in host tests with a memcpy drain.*
 - [x] `vif` encoders (shared with host tests). *With GIF and DMA tag encoders and an interim
       `dma::ChainBuilder`; `ember-vif` mirrors them in M4.*
 - [ ] `vu::ProgramManager` with passthrough, clipper and a test Static program.

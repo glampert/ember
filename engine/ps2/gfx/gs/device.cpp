@@ -22,6 +22,7 @@
 #include "ember/engine/ps2/gfx/vif/vif.hpp"
 #include "ember/engine/ps2/gfx/wait.hpp"
 #include "ember/engine/ps2/sys/interrupt.hpp"
+#include "ember/engine/ps2/sys/sync.hpp"
 #include "ember/engine/sys/thread.hpp"
 #include "ember/engine/time/time.hpp"
 
@@ -444,36 +445,57 @@ void Device::begin_frame()
     }
 }
 
-void Device::present(PresentMode mode)
+u32 Device::finish_drawing()
 {
     EMBER_ASSERT(m_initialized);
+
+    const u32 drawn = m_draw;
+    if (!m_layout.split_display)
+    {
+        m_draw = 1 - m_draw;
+    }
+    return drawn;
+}
+
+void Device::show(u32 buffer)
+{
+    EMBER_ASSERT(m_initialized && buffer < 2);
     ++m_stats.presents;
+
+    // Any field: a frame that took one field shows at 60/50 fps.
+    wait_vsync();
 
     if (m_layout.split_display)
     {
-        // 32/16: the copy needs a kick, never made from the handler.
-        wait_vsync();
-        copy_to_display();
+        copy_to_display(); // 32/16: the one draw buffer into the display buffer
         return;
     }
 
+    // Both circuits are repointed (gs-renderer.md: one left behind blends two frames).
+    set_display_buffer(m_layout.draw_page[buffer], m_layout.display);
+}
+
+void Device::present(PresentMode mode)
+{
+    EMBER_ASSERT(m_initialized);
+
+    if (m_layout.split_display || mode == PresentMode::Immediate || !s_vblank_handler.installed())
+    {
+        // 32/16's copy needs a kick, never made from the handler.
+        show(finish_drawing());
+        return;
+    }
+
+    // Pipelined: the VBLANK handler flips; begin_frame waits for it.
+    ++m_stats.presents;
     const u32 shown = m_draw;
     m_draw = 1 - m_draw;
 
-    if (mode == PresentMode::Pipelined && s_vblank_handler.installed())
-    {
-        const DisplayBuffers buffers = display_buffers(m_mode, m_layout.draw_page[shown], m_layout.display);
-        s_vblank.dispfb1 = buffers.dispfb1;
-        s_vblank.dispfb2 = buffers.dispfb2;
-        asm volatile("sync.l" ::: "memory");
-        s_vblank.flip_pending = true;
-        return;
-    }
-
-    // Any field: a frame that took one field shows at 60/50 fps. Both circuits are repointed
-    // (gs-renderer.md: one left behind blends two frames).
-    wait_vsync();
-    set_display_buffer(m_layout.draw_page[shown], m_layout.display);
+    const DisplayBuffers buffers = display_buffers(m_mode, m_layout.draw_page[shown], m_layout.display);
+    s_vblank.dispfb1 = buffers.dispfb1;
+    s_vblank.dispfb2 = buffers.dispfb2;
+    sys::sync_l();
+    s_vblank.flip_pending = true;
 }
 
 // The 32/16 present: textured sprites copy the PSMCT32 draw buffer texel for texel into the
@@ -612,7 +634,7 @@ EMBER_COLD_FN bool read_band(u32 page, Psm psm, u32 width, u32 y, u32 rows, std:
     // Turn VIF1's FIFO and the GS bus around, then take the band.
     *R_EE_VIF1_STAT = kVifStatFdr;
     write_privileged(kBusDirAddress, busdir(true));
-    asm volatile("sync.l" ::: "memory");
+    sys::sync_l();
 
     // Rows of 640 pixels are whole 64-byte lines in either format, as the receive needs.
     const u32 bytes = width * rows * bytes_per_pixel(psm);
@@ -631,7 +653,7 @@ EMBER_COLD_FN bool read_band(u32 page, Psm psm, u32 width, u32 y, u32 rows, std:
     *R_EE_VIF1_STAT = 0;
     write_privileged(kBusDirAddress, busdir(false));
     write_privileged(kCsrAddress, kCsrFinish);
-    asm volatile("sync.l" ::: "memory");
+    sys::sync_l();
 
     dma::send_normal(dma::Channel::Vif1, s_unmask);
     const bool restored = wait_until_for([] { return !dma::busy(dma::Channel::Vif1); }, kCaptureTimeoutCycles) &&

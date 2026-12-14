@@ -25,6 +25,7 @@ ember_add_test_executable(ember-unit-tests
         unit/debug/mips_unwind_tests.cpp
         unit/float_conv_tests.cpp
         unit/game/game_tests.cpp
+        unit/gfx/display_list_tests.cpp
         unit/gfx/display_mode_tests.cpp
         unit/gfx/gif_vif_dma_tests.cpp
         unit/gfx/gs_registers_tests.cpp

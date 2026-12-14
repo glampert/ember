@@ -78,8 +78,8 @@ class GifWriter;   // PACKED A+D and IMAGE tags over a span; finish() sets EOP o
 ```
 
 Ember links none of ps2sdk's libgraph, libdraw, packet2 or libdma (D-55): the encoders above, the
-VIF encoders (§1.3), DMA tags and a `ChainBuilder` (`gfx::dma`, an interim chain writer until
-`DisplayList`) and `dma::send_normal`/`send_chain`/`wait` (the `Dn_` registers written directly)
+VIF encoders (§1.3), DMA tags, the display list (§1.2), a `ChainBuilder` for one-shot chains
+outside frames, and `dma::send_normal`/`send_chain`/`wait` (the `Dn_` registers written directly)
 cover what they did. `ember-lint`'s `gfx-sdk` rule rejects their headers.
 
 Display modes:
@@ -160,41 +160,68 @@ VRAM capture (`Device::capture`, ported from doom3-bfg-ps2's `capture.cpp`):
 ### 1.2 Display list and pipelined frames
 
 ```cpp
-namespace ember::gfx::dma {
-struct BatchRef;     // cooked VIF packet in EE RAM: address, qword count
-struct StateBlock;   // GS state for a batch (rides in the VU output packet)
-class ChainRing;     // main-RAM ring written only by fromSPR DMA (no D-cache flush per kick)
+namespace ember::gfx::dma {                   // engine/ps2/gfx/dma/
+struct ChainRing { std::span<Qword> qwords; };   // main RAM, 64-byte aligned
+struct DrainHook;    // moves a filled scratchpad half into the ring (PS2: fromSPR DMA; tests: memcpy)
 
-class DisplayList {  // 2 × 8 KiB SPR halves → fromSPR drain into a ChainRing (CNT/REF/CALL/END)
+class DisplayList {  // display_list.hpp: host-safe
 public:
-    void begin_frame(ChainRing& ring);
-    gs::GifWriter begin_direct(u32 max_qwords);
-    void end_direct(gs::GifWriter& writer);
-    void flush_paths();
-    void set_program(vu::ProgramId program);
-    void set_frame_constants(const vu::FrameConstants& constants);
-    void draw_batch(const BatchRef& batch, const StateBlock& state);  // MSCAL deferred into the next tag
-    void upload_image(const TextureImage& image, u32 gs_block);       // FLUSHA first
-    void signal_fence(u32 id);
-    void end_frame();                                                 // FLUSH + FINISH + END
+    void begin(ChainRing& ring);
+    std::span<Qword> cnt(u32 qwords, u32 vif0, u32 vif1);       // payload follows the tag
+    gs::GifWriter begin_direct(u32 max_qwords);                 // GIF data over PATH2
+    void end_direct(gs::GifWriter& writer);                     // EOP on its last tag
+    void flush(); void flush_e(); void flush_a(); void mscal(u32 instruction);
+    std::span<Qword> unpack(vif::UnpackFormat format, u32 vectors, u32 address, u32 vif0 = vif::kNop);
+    void ref(const void* data, u32 qwords, u32 vif0, u32 vif1); // kept unchanged until its fence
+    void mpg_upload(u32 address, std::span<const Qword> code);
+    const Qword* close();                                       // FLUSH, FINISH, END; drained
 };
-bool chain_done(u32 frame);
+
+using Fence = u32;   // fence.hpp: chains numbered from 1 as they are kicked
+class Frames {       // frames.hpp, PS2: the list over the scratchpad, two rings, kicks, waits
+public:
+    bool init(u32 ring_bytes);                 // two rings in Tag::DisplayList
+    void begin_frame();                        // the other ring
+    DisplayList& list();
+    void kick();                               // wait for the chain in flight, run the
+                                               // before-send action, send this chain on VIF1
+    void wait_idle();
+    void set_before_send(void (*action)(void*), void* user);
+    Fence open_fence() const; bool fence_done(Fence fence) const;
+};
 }
 ```
 
 **The display list lives in the scratchpad.** Every DMA tag and VIF/GIF payload is written into
-two 8 KiB halves of the 16 KiB scratchpad. A full half drains to the main-RAM `ChainRing` by
-`fromSPR` DMA while the EE fills the other half.
-- The EE never writes the ring through the cache, so no `FlushCache` is needed per kick.
-- Per-frame dynamic data (joint palettes, light blocks, particle emitters) is written into CNT
-  payload, never into cached main memory.
-- The chain uses only CNT, REF, CALL, RET and END tags, so it is position-independent.
-- A ring that fills mid-frame kicks, waits and restarts at offset 0. This is counted as a
-  "drain" and never wraps.
+one of two 8 KiB halves of the 16 KiB scratchpad. A full half drains to the main-RAM `ChainRing`
+by `fromSPR` DMA (channel 8) while the EE fills the other half.
+- The EE never writes the ring through the cache, so no `SyncDCache` is needed per kick
+  (`dma::send_chain_from_ring`); the rings are written back once when they are allocated.
+- Per-frame data (the screen mapping, canvas batches; later joint palettes, light blocks, particle
+  emitters) is written into CNT payload with `unpack`, never into cached main memory. Data that
+  stays in EE memory (microprograms, cooked batches, texture pixels) is REF'd, written back by its
+  owner and kept unchanged until its chain's fence is done.
+- The chain uses CNT, REF and END tags, so it is position-independent. Every reservation leaves
+  room for the 4-qword terminator.
+- A ring that cannot hold the next command calls the restart hook: `Frames` kicks the chain built
+  so far, waits for it and restarts the ring at offset 0. That is a "ring restart", counted per
+  frame and logged once per run: it stops the EE for a whole chain on a console, so rings are sized
+  from measured peaks (budgets.md). The renderer logs the run's peak chain at shutdown.
+- The drain is a hook, so the whole list (reservations, halves, restarts, the chain's shape) runs
+  in the unit tests on both platforms with a `memcpy`; on PS2 a test builds the same frames
+  through the real scratchpad and compares the rings.
 
-**Pipelining.** Two rings: the EE builds frame N+1 while DMA, VU1 and the GS draw frame N.
-`end_frame()` closes the chain. The kick that sends N+1 first waits for N's FINISH and
-presents N.
+**Pipelining** (D-58). Two rings: the EE builds frame N+1 while VIF1, VU1 and the GS draw frame N.
+- `gs::Device::finish_drawing()` ends frame N's build: the next frame draws into the other buffer.
+- Frame N+1's `kick()` waits for N's chain (VIF1's DMA, then its FINISH), runs the before-send
+  action (`Device::show`: wait for the next vsync, flip to N; 32/16 copies into its display
+  buffer), and only then sends N+1, which draws into the buffer that flip took off the screen.
+- `renderer::Config::pipelined_frames = false` (`--serial-frames`) waits for each chain and shows
+  it at once, as a frame with a capture, a display restart and shutdown do (`drain_frames`).
+- Fences are chain numbers: `open_fence()` is the number the chain being built gets,
+  `fence_done(f)` is true once a later chain was kicked or that chain was waited for.
+- Frame log counters (Debug and Profile): `dl kicks`, `dl spr drains`, `dl ring restarts`,
+  `dl chain bytes`, `dl gpu wait us`; profiler scopes `dl kick` and `dl drain`.
 
 **Ordering rules** (VIF1 decodes a DIRECT block as soon as it arrives, so a DIRECT is *not*
 ordered against geometry the previous batch has yet to XGKICK):
@@ -204,9 +231,10 @@ ordered against geometry the previous batch has yet to XGKICK):
 - In a multi-tag XGKICK, only the last GIF tag may set EOP.
 - SCISSOR does not clip image uploads.
 
-**Hang detection.** In assert builds, waits have a one-second deadline. When it expires, the
-engine dumps `D1_CHCR`, `VIF1_STAT`, `GIF_STAT`, `CSR` and VU1 data memory, then calls
-`fatal_error`.
+**Hang detection.** Every wait goes through `gfx::wait_until` (D-52): with
+`EMBER_ENABLE_GPU_DUMP` it gives up after a second and dumps the path. Each kick points the dump
+at the chain it sent (read through the uncached mirror), so the trail walks the real chain to
+`D1_TADR`.
 
 ### 1.3 VIF encoders
 
@@ -229,7 +257,7 @@ constexpr u32 kNop = 0x00000000, kFlushE = 0x10000000, kFlush = 0x11000000, kFlu
 }
 namespace ember::gfx::dma {                   // engine/ps2/gfx/dma/: tag.hpp, chain.hpp, channel.hpp
 constexpr Tag cnt(u32 qwords, u32 vif0, u32 vif1);  // and ref, refe, refs, next, call, ret, end
-class ChainBuilder;                           // open_cnt/open_direct/append/close_cnt, ref, mpg_upload, end
+class ChainBuilder;                           // one-shot chains outside frames (gs::Device): open_cnt/open_direct/append/close_cnt, ref, mpg_upload, end
 void send_normal(Channel, std::span<const Qword>);  void send_chain(Channel, std::span<const Qword>);
 void wait(Channel, const char* what);         // a stall dump after a second (D-52)
 }
@@ -574,12 +602,12 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
 - `renderer::Backend` has **one declaration** (`engine/renderer/backend.hpp`) and one definition
   per platform. Each backend keeps its state in its `.cpp`, so neither ps2sdk nor Vulkan headers
   reach game code (D-31). `sys::Window` follows the same pattern.
-- **PS2** (`engine/ps2/renderer/backend.cpp`) runs on `gs::Device` (§1.1): a PATH3 packet with
-  the frame's environment and clear, then the canvas triangles in batches of up to 252 vertices
-  through `vu1progs/canvas_triangles.vusl` (a `ChainBuilder` chain: FLUSH, unpacks, MSCAL, each
-  waited for), a FLUSH and FINISH over PATH2, then an Immediate present (double-buffered, or
-  the 32/16 copy). Alpha-blended with `(Cs - Cd) * As + Cd`. Serial frames: pipelining comes with
-  `dma::DisplayList`.
+- **PS2** (`engine/ps2/renderer/backend.cpp`) runs on `gs::Device` (§1.1) and `dma::Frames`
+  (§1.2): each frame is one chain of a DIRECT block (the environment and the clear), the screen
+  mapping unpacked into VU1, then the canvas triangles in batches of up to 252 vertices through
+  `vu1progs/canvas_triangles.vusl` (FLUSH, the batch unpacked inline as CNT payload, MSCAL), and
+  the FLUSH/FINISH terminator. Frames are pipelined (D-58): the next frame's kick shows this one
+  (double-buffered, or the 32/16 copy). Alpha-blended with `(Cs - Cd) * As + Cd`.
 - **PC** (`engine/pc/renderer/vk/backend.cpp`, on §1.8's types): the canvas triangles into the
   render target from the frame's upload buffer (`shaders/canvas.{vert,frag}`, the same blend
   equation), then the present pass (`shaders/present.{vert,frag}`). The splash is the same

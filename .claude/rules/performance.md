@@ -66,7 +66,8 @@ docs/architecture/core.md section 7. Code generation facts for the EE are in cpp
   and priced per-vertex, per-list-entry and per-clipper-call VU1 cycles from one console capture).
   The counts and the timing must come from the same program build. Stalls at a fixed interval point at
   a periodic call (a 250 ms keyboard poll waiting on a loader read).
-- Pipeline frames: the kick for frame N+1 waits for chain N (`gpu_us`, what the EE did not cover) and
+- Pipeline frames: the kick for frame N+1 (`dl kick` scope; `dl gpu wait us` counter) waits for
+  chain N (what the EE did not cover) and
   the vsync that shows N (`vsync_us`). Pair a pipelined log with a serial one of the same build and
   deterministic input to tell a chain-bound frame from an EE-bound one.
 - The **GPU sampler** (`profile::GpuSampler`) splits wait time into VU, GS, DIRECT, VIF and tail from

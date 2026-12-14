@@ -26,9 +26,9 @@
 #include "ember/engine/debug/gpu_decode.hpp"
 #include "ember/engine/log.hpp"
 
-#include <ee_regs.h>
 #include <cstdarg>
 #include <cstdio>
+#include <ee_regs.h>
 
 #if EMBER_ENABLE_GPU_DUMP
 
@@ -219,6 +219,11 @@ EMBER_COLD_FN void dump_everything(const char* why)
 void set_context(const Context& context)
 {
     s_context = context;
+}
+
+void set_chain(std::span<const Qword> chain)
+{
+    s_context.chain = chain;
 }
 
 bool path_busy()
