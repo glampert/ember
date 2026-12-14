@@ -9,6 +9,8 @@
 
 #include "ember/engine/log.hpp"
 
+#include <cstring>
+
 namespace ember::gfx::vk
 {
 
@@ -55,7 +57,10 @@ bool check(VkResult result, const char* what)
         return true;
     }
 
-    log::error(log::Channel::Renderer, "%s failed: %s", what, result_name(result));
+    // EMBER_VK_CHECK passes the whole call: log only the function's name.
+    const char* open = std::strchr(what, '(');
+    const int length = open != nullptr ? static_cast<int>(open - what) : static_cast<int>(std::strlen(what));
+    log::error(log::Channel::Renderer, "%.*s failed: %s", length, what, result_name(result));
     return false;
 }
 

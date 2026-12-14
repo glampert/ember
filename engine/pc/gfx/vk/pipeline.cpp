@@ -28,8 +28,7 @@ VkShaderModule create_shader_module(VkDevice device, std::span<const u32> code)
     info.pCode = code.data();
 
     VkShaderModule module = VK_NULL_HANDLE;
-    return check(vkCreateShaderModule(device, &info, nullptr, &module), "vkCreateShaderModule") ? module
-                                                                                                : VK_NULL_HANDLE;
+    return EMBER_VK_CHECK(vkCreateShaderModule(device, &info, nullptr, &module)) ? module : VK_NULL_HANDLE;
 }
 
 VkPipelineColorBlendAttachmentState blend_state(Blend blend)
@@ -87,7 +86,7 @@ bool Pipeline::create(Device& device, const PipelineDesc& desc)
         set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         set.bindingCount = static_cast<u32>(desc.bindings.size());
         set.pBindings = bindings;
-        if (!check(vkCreateDescriptorSetLayout(handle, &set, nullptr, &m_set_layout), "vkCreateDescriptorSetLayout"))
+        if (!EMBER_VK_CHECK(vkCreateDescriptorSetLayout(handle, &set, nullptr, &m_set_layout)))
         {
             m_set_layout = VK_NULL_HANDLE;
             return false;
@@ -104,7 +103,7 @@ bool Pipeline::create(Device& device, const PipelineDesc& desc)
     layout.pSetLayouts = &m_set_layout;
     layout.pushConstantRangeCount = desc.push_constant_bytes > 0 ? 1u : 0u;
     layout.pPushConstantRanges = &push_constants;
-    if (!check(vkCreatePipelineLayout(handle, &layout, nullptr, &m_layout), "vkCreatePipelineLayout"))
+    if (!EMBER_VK_CHECK(vkCreatePipelineLayout(handle, &layout, nullptr, &m_layout)))
     {
         m_layout = VK_NULL_HANDLE;
         destroy(device);

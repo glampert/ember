@@ -39,7 +39,7 @@ bool FrameContext::init(Device& device)
     pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     pool.queueFamilyIndex = device.queue_family();
-    if (!check(vkCreateCommandPool(handle, &pool, nullptr, &m_command_pool), "vkCreateCommandPool"))
+    if (!EMBER_VK_CHECK(vkCreateCommandPool(handle, &pool, nullptr, &m_command_pool)))
     {
         m_command_pool = VK_NULL_HANDLE;
         return false;
@@ -50,14 +50,14 @@ bool FrameContext::init(Device& device)
     allocate.commandPool = m_command_pool;
     allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     allocate.commandBufferCount = 1;
-    if (!check(vkAllocateCommandBuffers(handle, &allocate, &m_command_buffer), "vkAllocateCommandBuffers"))
+    if (!EMBER_VK_CHECK(vkAllocateCommandBuffers(handle, &allocate, &m_command_buffer)))
     {
         return false;
     }
 
     VkSemaphoreCreateInfo semaphore = {};
     semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    if (!check(vkCreateSemaphore(handle, &semaphore, nullptr, &m_image_available), "vkCreateSemaphore"))
+    if (!EMBER_VK_CHECK(vkCreateSemaphore(handle, &semaphore, nullptr, &m_image_available)))
     {
         m_image_available = VK_NULL_HANDLE;
         return false;
@@ -67,7 +67,7 @@ bool FrameContext::init(Device& device)
     VkFenceCreateInfo fence = {};
     fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-    if (!check(vkCreateFence(handle, &fence, nullptr, &m_fence), "vkCreateFence"))
+    if (!EMBER_VK_CHECK(vkCreateFence(handle, &fence, nullptr, &m_fence)))
     {
         m_fence = VK_NULL_HANDLE;
         return false;
@@ -79,7 +79,7 @@ bool FrameContext::init(Device& device)
     descriptors.maxSets = kFrameDescriptorSets;
     descriptors.poolSizeCount = 1;
     descriptors.pPoolSizes = sizes;
-    if (!check(vkCreateDescriptorPool(handle, &descriptors, nullptr, &m_descriptors), "vkCreateDescriptorPool"))
+    if (!EMBER_VK_CHECK(vkCreateDescriptorPool(handle, &descriptors, nullptr, &m_descriptors)))
     {
         m_descriptors = VK_NULL_HANDLE;
         return false;
@@ -138,7 +138,7 @@ VkDescriptorSet FrameContext::allocate_set(Device& device, VkDescriptorSetLayout
     info.pSetLayouts = &layout;
 
     VkDescriptorSet set = VK_NULL_HANDLE;
-    const bool allocated = check(vkAllocateDescriptorSets(device.handle(), &info, &set), "vkAllocateDescriptorSets");
+    const bool allocated = EMBER_VK_CHECK(vkAllocateDescriptorSets(device.handle(), &info, &set));
     EMBER_ASSERT_MSG(allocated, "frame descriptor pool exhausted (%u sets)", kFrameDescriptorSets);
     return allocated ? set : VK_NULL_HANDLE;
 }
@@ -214,7 +214,7 @@ bool Frames::submit(Device& device, VkSemaphore wait, VkSemaphore signal)
         frame.m_upload.flush(device, 0, frame.m_bump.used());
     }
 
-    const bool ended = check(vkEndCommandBuffer(frame.m_command_buffer), "vkEndCommandBuffer");
+    const bool ended = EMBER_VK_CHECK(vkEndCommandBuffer(frame.m_command_buffer));
 
     const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 
@@ -229,7 +229,7 @@ bool Frames::submit(Device& device, VkSemaphore wait, VkSemaphore signal)
     submit_info.pSignalSemaphores = &signal;
 
     // Submitted even when recording failed, so the fence (and any semaphores) still signal.
-    const bool submitted = check(vkQueueSubmit(device.queue(), 1, &submit_info, frame.m_fence), "vkQueueSubmit");
+    const bool submitted = EMBER_VK_CHECK(vkQueueSubmit(device.queue(), 1, &submit_info, frame.m_fence));
 
     m_last_submitted = m_index;
     m_index = (m_index + 1) % kFramesInFlight;

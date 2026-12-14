@@ -45,8 +45,7 @@ bool Buffer::create(Device& device, VkDeviceSize size, VkBufferUsageFlags usage,
     }
 
     VmaAllocationInfo allocated = {};
-    if (!check(vmaCreateBuffer(device.allocator(), &info, &allocation, &m_buffer, &m_allocation, &allocated),
-               "vmaCreateBuffer"))
+    if (!EMBER_VK_CHECK(vmaCreateBuffer(device.allocator(), &info, &allocation, &m_buffer, &m_allocation, &allocated)))
     {
         m_buffer = VK_NULL_HANDLE;
         m_allocation = VK_NULL_HANDLE;

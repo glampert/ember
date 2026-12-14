@@ -42,6 +42,11 @@ void fill_pattern(u8 seed)
     }
 }
 
+VkResult returns(VkResult result)
+{
+    return result;
+}
+
 bool equal_fit(const vk::FitRect& rect, u32 x, u32 y, u32 width, u32 height)
 {
     return rect.x == x && rect.y == y && rect.width == width && rect.height == height;
@@ -172,6 +177,13 @@ EMBER_TEST(VkCheck, NamesResults)
     EMBER_CHECK(std::strcmp(vk::result_name(VK_ERROR_OUT_OF_DATE_KHR), "VK_ERROR_OUT_OF_DATE_KHR") == 0);
     EMBER_CHECK(std::strcmp(vk::result_name(static_cast<VkResult>(-12345)), "VK_RESULT_UNKNOWN") == 0);
     EMBER_CHECK(vk::check(VK_SUCCESS, "nothing"));
+}
+
+EMBER_TEST(VkCheck, MacroChecksTheCall)
+{
+    // Logs "returns failed: VK_ERROR_DEVICE_LOST": the call's name, not its arguments.
+    EMBER_CHECK(EMBER_VK_CHECK(returns(VK_SUCCESS)));
+    EMBER_CHECK(!EMBER_VK_CHECK(returns(VK_ERROR_DEVICE_LOST)));
 }
 
 // ---- A headless device ------------------------------------------------------------------------

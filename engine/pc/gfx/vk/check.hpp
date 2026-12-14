@@ -16,6 +16,14 @@ namespace ember::gfx::vk
 const char* result_name(VkResult result);
 
 // True for VK_SUCCESS. Anything else is logged as "<what> failed: <name>" and returns false.
+// `what` is a function name, or a call's text, of which only the name (up to '(') is logged.
 bool check(VkResult result, const char* what);
 
 } // namespace ember::gfx::vk
+
+// Checks a call returning VkResult, named in the log by itself:
+//
+//   if (!EMBER_VK_CHECK(vkCreateFence(device, &info, nullptr, &fence))) // "vkCreateFence failed: ..."
+//
+// For a result already in a variable, call check(result, "vkAcquireNextImageKHR") directly.
+#define EMBER_VK_CHECK(call) ::ember::gfx::vk::check((call), #call)

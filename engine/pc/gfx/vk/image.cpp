@@ -82,8 +82,7 @@ bool Image::create(Device& device, const ImageDesc& desc)
     VmaAllocationCreateInfo allocation = {};
     allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 
-    if (!check(vmaCreateImage(device.allocator(), &info, &allocation, &m_image, &m_allocation, nullptr),
-               "vmaCreateImage"))
+    if (!EMBER_VK_CHECK(vmaCreateImage(device.allocator(), &info, &allocation, &m_image, &m_allocation, nullptr)))
     {
         m_image = VK_NULL_HANDLE;
         m_allocation = VK_NULL_HANDLE;
@@ -101,7 +100,7 @@ bool Image::create(Device& device, const ImageDesc& desc)
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view.format = desc.format;
     view.subresourceRange = { aspect(), 0, 1, 0, 1 };
-    if (!check(vkCreateImageView(device.handle(), &view, nullptr, &m_view), "vkCreateImageView"))
+    if (!EMBER_VK_CHECK(vkCreateImageView(device.handle(), &view, nullptr, &m_view)))
     {
         m_view = VK_NULL_HANDLE;
         destroy(device);

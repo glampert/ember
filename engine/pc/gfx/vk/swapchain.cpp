@@ -115,7 +115,7 @@ bool Swapchain::create(Device& device, VkExtent2D extent)
     info.clipped = VK_TRUE;
 
     const VkDevice handle = device.handle();
-    if (!check(vkCreateSwapchainKHR(handle, &info, nullptr, &m_swapchain), "vkCreateSwapchainKHR"))
+    if (!EMBER_VK_CHECK(vkCreateSwapchainKHR(handle, &info, nullptr, &m_swapchain)))
     {
         m_swapchain = VK_NULL_HANDLE;
         return false;
@@ -134,11 +134,11 @@ bool Swapchain::create(Device& device, VkExtent2D extent)
         view.viewType = VK_IMAGE_VIEW_TYPE_2D;
         view.format = m_format.format;
         view.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-        check(vkCreateImageView(handle, &view, nullptr, &m_views[i]), "vkCreateImageView (swapchain)");
+        EMBER_VK_CHECK(vkCreateImageView(handle, &view, nullptr, &m_views[i]));
 
         VkSemaphoreCreateInfo semaphore = {};
         semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        check(vkCreateSemaphore(handle, &semaphore, nullptr, &m_render_finished[i]), "vkCreateSemaphore");
+        EMBER_VK_CHECK(vkCreateSemaphore(handle, &semaphore, nullptr, &m_render_finished[i]));
     }
 
     m_out_of_date = false;

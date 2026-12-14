@@ -114,7 +114,7 @@ VkSampler create_sampler(VkDevice device, VkFilter filter)
     info.maxLod = 0.0f;
 
     VkSampler sampler = VK_NULL_HANDLE;
-    return check(vkCreateSampler(device, &info, nullptr, &sampler), "vkCreateSampler") ? sampler : VK_NULL_HANDLE;
+    return EMBER_VK_CHECK(vkCreateSampler(device, &info, nullptr, &sampler)) ? sampler : VK_NULL_HANDLE;
 }
 
 } // namespace
@@ -298,8 +298,7 @@ bool Device::create_instance(bool validation)
                                 VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                                 VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
         messenger.pfnUserCallback = &on_validation_message;
-        if (check(vkCreateDebugUtilsMessengerEXT(m_instance, &messenger, nullptr, &m_messenger),
-                  "vkCreateDebugUtilsMessengerEXT"))
+        if (EMBER_VK_CHECK(vkCreateDebugUtilsMessengerEXT(m_instance, &messenger, nullptr, &m_messenger)))
         {
             log::info(log::Channel::Renderer, "Vulkan validation layers enabled");
         }
@@ -309,8 +308,7 @@ bool Device::create_instance(bool validation)
         }
     }
 
-    if (m_window != nullptr &&
-        !check(glfwCreateWindowSurface(m_instance, m_window, nullptr, &m_surface), "glfwCreateWindowSurface"))
+    if (m_window != nullptr && !EMBER_VK_CHECK(glfwCreateWindowSurface(m_instance, m_window, nullptr, &m_surface)))
     {
         m_surface = VK_NULL_HANDLE;
         return false;
@@ -418,7 +416,7 @@ bool Device::create_device()
     info.enabledExtensionCount = extension_count;
     info.ppEnabledExtensionNames = extensions;
 
-    if (!check(vkCreateDevice(m_physical_device, &info, nullptr, &m_device), "vkCreateDevice"))
+    if (!EMBER_VK_CHECK(vkCreateDevice(m_physical_device, &info, nullptr, &m_device)))
     {
         m_device = VK_NULL_HANDLE;
         return false;
@@ -438,13 +436,13 @@ bool Device::create_allocator()
     info.device = m_device;
 
     VmaVulkanFunctions functions = {};
-    if (!check(vmaImportVulkanFunctionsFromVolk(&info, &functions), "vmaImportVulkanFunctionsFromVolk"))
+    if (!EMBER_VK_CHECK(vmaImportVulkanFunctionsFromVolk(&info, &functions)))
     {
         return false;
     }
     info.pVulkanFunctions = &functions;
 
-    if (!check(vmaCreateAllocator(&info, &m_allocator), "vmaCreateAllocator"))
+    if (!EMBER_VK_CHECK(vmaCreateAllocator(&info, &m_allocator)))
     {
         m_allocator = VK_NULL_HANDLE;
         return false;
@@ -465,7 +463,7 @@ bool Device::create_immediate()
     pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT | VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     pool.queueFamilyIndex = m_queue_family;
-    if (!check(vkCreateCommandPool(m_device, &pool, nullptr, &m_immediate_pool), "vkCreateCommandPool"))
+    if (!EMBER_VK_CHECK(vkCreateCommandPool(m_device, &pool, nullptr, &m_immediate_pool)))
     {
         m_immediate_pool = VK_NULL_HANDLE;
         return false;
@@ -476,14 +474,14 @@ bool Device::create_immediate()
     allocate.commandPool = m_immediate_pool;
     allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     allocate.commandBufferCount = 1;
-    if (!check(vkAllocateCommandBuffers(m_device, &allocate, &m_immediate_buffer), "vkAllocateCommandBuffers"))
+    if (!EMBER_VK_CHECK(vkAllocateCommandBuffers(m_device, &allocate, &m_immediate_buffer)))
     {
         return false;
     }
 
     VkFenceCreateInfo fence = {};
     fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    if (!check(vkCreateFence(m_device, &fence, nullptr, &m_immediate_fence), "vkCreateFence"))
+    if (!EMBER_VK_CHECK(vkCreateFence(m_device, &fence, nullptr, &m_immediate_fence)))
     {
         m_immediate_fence = VK_NULL_HANDLE;
         return false;
@@ -520,7 +518,7 @@ bool Device::end_immediate()
     EMBER_ASSERT(m_immediate_open);
     m_immediate_open = false;
 
-    if (!check(vkEndCommandBuffer(m_immediate_buffer), "vkEndCommandBuffer"))
+    if (!EMBER_VK_CHECK(vkEndCommandBuffer(m_immediate_buffer)))
     {
         return false;
     }
@@ -531,11 +529,11 @@ bool Device::end_immediate()
     submit.pCommandBuffers = &m_immediate_buffer;
 
     vkResetFences(m_device, 1, &m_immediate_fence);
-    if (!check(vkQueueSubmit(m_queue, 1, &submit, m_immediate_fence), "vkQueueSubmit (immediate)"))
+    if (!EMBER_VK_CHECK(vkQueueSubmit(m_queue, 1, &submit, m_immediate_fence)))
     {
         return false;
     }
-    return check(vkWaitForFences(m_device, 1, &m_immediate_fence, VK_TRUE, UINT64_MAX), "vkWaitForFences (immediate)");
+    return EMBER_VK_CHECK(vkWaitForFences(m_device, 1, &m_immediate_fence, VK_TRUE, UINT64_MAX));
 }
 
 void Device::wait_idle()
