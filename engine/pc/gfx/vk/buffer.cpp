@@ -2,7 +2,7 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: buffer.cpp
-// Brief: Buffers through VulkanMemoryAllocator, and the deletion queue.
+// Brief: Buffers through VulkanMemoryAllocator.
 // ================================================================================================
 
 #include "ember/engine/pc/gfx/vk/buffer.hpp"
@@ -13,43 +13,6 @@
 
 namespace ember::gfx::vk
 {
-
-// ---- DeletionQueue ----------------------------------------------------------------------------
-
-DeletionQueue::~DeletionQueue()
-{
-    EMBER_ASSERT_MSG(m_items.empty(), "vk::DeletionQueue destroyed with %u objects never freed", m_items.size());
-}
-
-void DeletionQueue::push(const Retired& retired)
-{
-    EMBER_ASSERT_MSG(!m_items.full(), "deletion queue full (%u)", kCapacity);
-    m_items.push_back(retired);
-}
-
-void DeletionQueue::flush(Device& device)
-{
-    const VkDevice handle = device.handle();
-
-    for (const Retired& item : m_items)
-    {
-        vkDestroyPipeline(handle, item.pipeline, nullptr);
-        vkDestroyPipelineLayout(handle, item.pipeline_layout, nullptr);
-        vkDestroyDescriptorSetLayout(handle, item.set_layout, nullptr);
-        vkDestroyImageView(handle, item.view, nullptr);
-
-        if (item.buffer != VK_NULL_HANDLE)
-        {
-            vmaDestroyBuffer(device.allocator(), item.buffer, item.allocation);
-        }
-        else if (item.image != VK_NULL_HANDLE)
-        {
-            vmaDestroyImage(device.allocator(), item.image, item.allocation);
-        }
-    }
-
-    m_items.clear();
-}
 
 // ---- Buffer -----------------------------------------------------------------------------------
 

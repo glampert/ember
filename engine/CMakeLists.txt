@@ -115,6 +115,7 @@ else()
         target_sources(ember_engine PRIVATE
             pc/gfx/vk/buffer.cpp
             pc/gfx/vk/check.cpp
+            pc/gfx/vk/deletion_queue.cpp
             pc/gfx/vk/device.cpp
             pc/gfx/vk/frame.cpp
             pc/gfx/vk/image.cpp
