@@ -69,8 +69,8 @@ namespace vu = vusl::CanvasTriangles;
 // Vertices per VU1 batch: what the generated layout allows, in whole triangles.
 constexpr u32 kMaxBatchVertices =
     next_triangle_batch(static_cast<u32>(vu::kBatchMaxCount), static_cast<u32>(vu::kBatchMaxCount));
-static_assert(kMaxBatchVertices >= 3, "VU1 data memory holds a batch of at least one triangle");
 
+static_assert(kMaxBatchVertices >= 3, "VU1 data memory holds a batch of at least one triangle");
 static_assert(sizeof(vu::Batch) == vu::kBatchVertices * 16, "the vertices follow the batch head");
 static_assert(sizeof(vu::Screen) % 16 == 0, "the screen mapping is whole qwords");
 static_assert(sizeof(vu::Vertex) == vu::kBatchVerticesStride * 16, "a vertex is two qwords");
@@ -100,16 +100,6 @@ static State s_state;
 // Copied into each frame's chain: the screen mapping, and the batch head (its NLOOP set per batch).
 alignas(16) static vu::Screen s_screen;
 alignas(16) static vu::Batch s_batch_head;
-
-// The PATH3 packet that draws the splash.
-alignas(64) static Qword s_packet[48];
-
-#if EMBER_ENABLE_GPU_DUMP
-// The micro address of the last MSCAL that went out, for the dumps: the chain buffer is reused for
-// every batch, so the trail sees only the MSCALs of the chain in flight. Set once a chain is
-// through.
-static u32 s_last_program = 0;
-#endif // EMBER_ENABLE_GPU_DUMP
 
 // ------------------------------------------------------------------------------------------------
 // Display modes
@@ -303,6 +293,9 @@ void draw_splash(const SplashImage& splash)
     const u32 x0 = device.origin_x() + (device.width() - kSplashWidth) / 2;
     const u32 y0 = device.origin_y() + (device.height() - height) / 2;
 
+    // The PATH3 packet that draws the splash.
+    alignas(64) static Qword s_packet[48];
+
     gs::GifWriter writer{ s_packet };
     writer.begin_ad();
     device.write_frame_state(writer, gs::Target::Displayed);
@@ -341,6 +334,11 @@ void draw_splash(const SplashImage& splash)
 
 // Where send_fault puts its endless microprogram: in micro memory past CanvasTriangles.
 constexpr u32 kLoopAddress = 1024;
+
+// The micro address of the last MSCAL that went out, for the dumps: the chain buffer is reused for
+// every batch, so the trail sees only the MSCALs of the chain in flight. Set once a chain is
+// through.
+static u32 s_last_program = 0;
 
 // For the graphics path dumps: what CanvasTriangles was doing. The layout is the generated
 // header's: the batch at kBatchAddress, its count in qword 0's w lane, the XGKICK packet at
@@ -422,6 +420,7 @@ void set_dump_context()
     // The dumps walk the VIF1 chain to where the DMAC stopped (engine/debug/gpu.hpp); dma::Frames
     // points them at each chain it kicks.
     debug::gpu::Context dump_context;
+
 #if EMBER_ENABLE_GPU_DUMP
     dump_context.describe_vu1 = &describe_vu1;
 #endif // EMBER_ENABLE_GPU_DUMP
