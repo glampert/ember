@@ -173,8 +173,54 @@ D-31). The renderer slice it needs is pulled forward from M3.
 - [x] `vif` encoders (shared with host tests). *With GIF and DMA tag encoders and an interim
       `dma::ChainBuilder`; `ember-vif` mirrors them in M4.*
 - [x] `vu::ProgramManager` with passthrough, clipper and a test Static program.
-- [ ] `vram::Allocator`; image upload path.
-- [ ] Minimal 2D (sprites, rects, debug font).
+  *Resident and swap regions, the clipper library at 1464, uploads written into the frame's list
+  (D-59); CanvasTriangles on the shared, double-buffered VU1 layout.*
+
+The rest of M3 builds towards two samples modelled on maxsdk's `examples/bump` and
+`examples/displace` (design reference only, D-60): a bump-mapped cube lit per texel through
+per-frame palettes, and a displacement-mapped cube. Every feature they use is an engine feature on
+both platforms. Each phase gets its own plan.
+
+- [ ] **R1. Textures, VRAM and per-frame palettes** (`vram::Allocator`; image upload path).
+  - `gfx::vram::Allocator` (host-safe) over the device's texture range.
+  - `renderer::Texture`: `Rgba32` and `Indexed8`, uploaded through the frame's list (PATH2 IMAGE
+    after FLUSHA, TEXFLUSH), the source reusable at its fence.
+  - `renderer::Palette`: 256 colours written every frame; on PS2 a CLUT slot each, the changed
+    ones uploaded at frame start; one CLD policy (CLD=1 on every indexed TEX0).
+  - PC: `R8_UINT` index images and 256×1 palettes, filtered after the lookup as the GS does; the
+    splash pipeline merges into this path.
+- [ ] **R2. Minimal 2D and the debug overlay** (sprites, rects, debug font).
+  - Canvas sprites, rects and `text()`, the font from the debug screen's 8×8 glyphs.
+  - `Renderer::stats()`: fps and frame time on both platforms.
+  - An overlay helper for samples (title, mode, fps, frame time, counters).
+- [ ] **R3. Lit, textured, multi-pass 3D.**
+  - `Camera`, `Mesh` (with a cube-grid helper), `Lights` (sky ambient, a directional light, up to
+    4 point lights), `Material` (up to 3 passes: texture or palette, Decal/Modulate, blends
+    `Opaque`, `MultiplyDest` = Cd·As, `Add` = Cs·FIX + Cd), `draw(mesh, transform, material)`.
+  - VU1 `StaticLit` (replaces StaticTest): transform, the clipper, per-vertex light into the
+    outputs the passes read; pass state in the batch. A batch is transformed and lit once: its
+    output windows are kept and kicked again for each pass, behind that pass's A+D block (as
+    displace.vsm does), rather than run once a pass.
+  - Depth testing on both platforms. The PC rescales in the shader for blends above alpha 1.0
+    (GS 0x80 = 1.0, palette alphas to about 2.0), so the render target stays RGBA8.
+  - Gives the spinning lit cube.
+- [ ] **R4. `ember-tex`, material subset** (Rust, alongside R1-R3).
+  - The splash's quantiser moves in; image decoding on the `image` crate.
+  - `ember-tex material`: a 256-colour palette and PSMT8 indices; 256 k-means normals and
+    indices; from a height map, displacement points with gradients per LOD level and the relief
+    palette they leave out.
+  - C++ output through `ember_add_material()` until M4's `.etex`.
+  - ambientCG (CC0) sources committed under each sample's `assets/`.
+- [ ] **R5. `samples/bump-cube`** (the gate scene).
+  - Six faces of 8×8 grids, three materials, a moving point light with fill and sky.
+  - Each visible face's 256 palette normals lit on the EE every frame; three passes a face; a
+    glow sprite at the light; the overlay; pad modes (bump, flat, light only).
+  - `EMBER_SMOKETEST` capture references on both platforms.
+- [ ] **R6. `samples/displace-cube`.**
+  - VU1 `Displace`: patches of height-map points moved out along the normal, the normal rebuilt
+    from the gradient, lit, projected, kicked once a pass; LOD 1/2/4/8 and a wire mode.
+  - Faces' heights fall to 0 at their edges; the fine relief through per-frame palettes; the PC
+    displaces in a vertex shader.
 - [x] PC: Vulkan device, swapchain, frame contexts, pipelines, uploads.
   *`vk::Device`, `Swapchain`, `FrameContext`, `Buffer`, `Image`, `UploadQueue`, `Pipeline` on VMA
   (rendering.md §1.8). Frames draw into an own target at the PS2 canvas size by default and are
@@ -183,18 +229,24 @@ D-31). The renderer slice it needs is pulled forward from M3.
 
 **Gate**
 - A spinning lit cube with a 2D overlay runs at 60 fps NTSC / 50 PAL on hardware.
+  *The cube is `samples/bump-cube` (R5): textured, lit per texel, with the debug overlay. The
+  displaced cube (R6) is the last M3 item, outside the gate.*
 - A mode-switch matrix test cycles every mode and format live without corruption.
   *`samples/display-test --verify`: 25 of 25 modes in PCSX2 (ps2-debug), each read back and
   compared whole with the pattern it drew. A console run, and eyes on the picture (no garbage
   between modes, DISPLAY position, 480p), are still to do.*
 - A capture-compare smoketest passes on both platforms.
-  *display-test's comparison passes on PC and in PCSX2; a reference-image smoketest
-  (`EMBER_SMOKETEST`) comes with the cube scene.*
+  *display-test's comparison passes on PC and in PCSX2; the reference-image smoketest
+  (`EMBER_SMOKETEST`) is bump-cube's (R5).*
 
 ## M4: Assets v1
 
 - [ ] `ember-formats` with C++ header codegen and CI `--check`.
-- [ ] `ember-gs`, `ember-vif`, `ember-tex` (palettization, mips, fallback mips).
+- [ ] `ember-gs`, `ember-vif`, `ember-tex` (palettization, mips, fallback mips). *`ember-tex`'s
+      material subset starts in M3 (R4).*
+- [ ] More texture formats: `Indexed4` (PSMT4, 16-entry palettes) and `Rgba5551` (PSMCT16; the GS
+      has no 565, so RGB565 sources become 5551 at cook time); mipmaps (each level's TBP/TBW in
+      MIPTBP1/2). `renderer::Texture`'s format enum is laid out for them in R1.
 - [ ] `ember-mesh` (static and skinned meshes, VU batch partitioning, `.eanm` animations).
 - [ ] `ember-world` (graybox `.ewld`/`.ecol`, spawns from glTF `extras`).
 - [ ] `ember-pack` (with optional miniz); `ember-cook` (incremental cache).

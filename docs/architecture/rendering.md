@@ -649,3 +649,34 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
 - On macOS, Homebrew's validation layer manifest names its library without a path; run with
   `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` to load it. Without it the backend logs a
   warning and runs unvalidated.
+
+### 2.6 Palette lighting and displacement (M3 samples, D-60)
+
+The rest of M3 builds two samples (roadmap R1-R6); each phase's plan fills in its part here.
+
+- **Palette textures.** `Indexed8` textures with `Palette`s the game rewrites every frame. On PS2 each
+  palette has a CLUT slot uploaded at frame start, and every indexed TEX0 uses CLD=1; on PC an
+  `R8_UINT` index image and a 256×1 palette, filtered after the lookup as the GS filters (the
+  splash's pipeline becomes this one).
+- **Per-texel lighting by palette** (`samples/bump-cube`). A normal map is 256 palette normals
+  (k-means) and an index per texel. Each frame the EE lights the palette normals in a face's
+  tangent space into that face's palette: alpha the relief's share of the diffuse light (0x40 = 1),
+  RGB the highlight. A face draws in three passes:
+  1. colour (Decal);
+  2. the normal map, Modulate by the vertex alpha (the flat surface's light), blend `MultiplyDest`
+     (Cd·As);
+  3. the normal map, Modulate by the vertex RGB (the highlight's window), blend `Add` (Cs + Cd).
+  Bilinear filtering of the looked-up colours makes the light move smoothly over the relief.
+- **Displacement** (`samples/displace-cube`). VU1's `Displace` program takes patches of height-map
+  points (height and its two gradients, V4_16), moves each out along the normal by this frame's
+  scale, rebuilds the normal from the gradient, lights and projects it, and kicks the strips once a
+  pass. The normal map carries the relief the points leave out, lit as above. The PC displaces in a
+  vertex shader from the same data.
+- **Blends** are the subset the GS's `(A - B) * C + D` expresses with C a scalar alpha. GS alpha
+  0x80 is 1.0 and palette alphas go to about 2. The PC rescales in the shader (the blend factor
+  stays within what an RGBA8 target holds), so its render target stays RGBA8; R3's plan gives the
+  exact form.
+- **Passes on VU1.** A batch is transformed and lit once; its output windows are kept and kicked
+  again for each pass, behind that pass's A+D block, as displace.vsm does. Running the program once
+  a pass is the fallback if keeping the output costs too much data memory.
+

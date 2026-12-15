@@ -76,6 +76,13 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 | oxide-vcl: `samples/hello_triangle/{main.cpp, hello_triangle.vusl}` | `engine/ps2/renderer/backend.cpp`, `engine/ps2/gfx/vu1progs/canvas_triangles.vusl` | ported in M0 (sample), moved into the engine by the game framework; MIT OR Apache-2.0, as the source |
 | ps2sdk: `ee/startup/linkfile` | `engine/ps2/linkfile.ld` | ported in M0; stays AFL-2.0 and keeps the ps2sdk notice |
 | ps2sdk: `ee/debug/src/font.c` (`msx`) | `engine/ps2/debug/font.cpp` | taken in M2 from commit b452878: the printable ASCII glyphs (0x20-0x7E) of the debug screen font; stays AFL-2.0 and keeps the ps2sdk notice |
+| maxsdk (github.com/ps2max32/maxsdk): `examples/bump/{bump.c, mkmat.py}`, `examples/displace/{displace.c, displace.vsm, mkwall.py}` | `samples/bump-cube`, `samples/displace-cube`, `tools/crates/ember-tex` (M3, R4-R6) | design reference only, no code (the repository states no license; D-60): the normal map as 256 k-means palette normals lit on the EE into a CLUT each frame, the three passes (colour, Cd·As, Cs + Cd), the highlight's mirror point and window, displacement on VU1 from heights and gradients, the relief left out by the points |
+
+**Assets** (CC0, so no notice is required; credited anyway in each sample's `assets/ATTRIBUTION.md`):
+
+| Source | Used in |
+|---|---|
+| ambientCG (ambientcg.com): Bricks113A, PavingStones138, DiamondPlate008C, 1K JPG, Color and NormalGL; Bricks113A's Displacement | `samples/bump-cube/assets/`, `samples/displace-cube/assets/` (M3, R4-R6) |
 
 **Not ported (id-derived or superseded):**
 - quake2-ps2's `snd_mix.c` mixer and `audsrv` device: replaced by `ember_audio.irx`.
