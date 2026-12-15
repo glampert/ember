@@ -18,7 +18,7 @@ timeline and [budgets.md](budgets.md) for VRAM and VU1 budgets.
 | `gfx::gs` `ps2/gfx/gs/` | GS init/restart, display modes, contexts, register encoders, vsync/flip, capture | doom3-bfg-ps2 `gs.cpp`, `video_mode.h`; quake2-ps2 `gs.cpp`, `splash_screen.cpp`, `gamma.h` |
 | `gfx::dma` `ps2/gfx/dma/` | scratchpad `DisplayList`, `ChainRing`, fences, pipelined kick | doom3-bfg-ps2 `dma.h`, `dma_list.*`, `pipeline_wait.h` |
 | `gfx::vif` `ps2/gfx/vif/` | constexpr VIFcode encoders, host-safe (shared with tools and tests) | doom3-bfg-ps2 `vif.h` |
-| `gfx::vu` `ps2/gfx/vu/` | `ProgramManager` (resident clipper + swap region), VUSL programs, layouts | doom3-bfg-ps2 `vu.*`, `vu1progs/` |
+| `gfx::vu` `ps2/gfx/vu/` | `ProgramManager` (resident region, swap region, clipper library), frame constants, VUSL programs (`ps2/gfx/vu1progs/`), layouts | doom3-bfg-ps2 `vu.*`, `vu1progs/` |
 | `gfx::vram` `ps2/gfx/vram/` | page/block allocator, texture cache with a per-pass plan and Belady eviction | doom3-bfg-ps2 `vram.*`, `world_textures.*` |
 | `gfx::hires` `ps2/gfx/hires/` | 720p/1080i beam-racing strip presenter | quake2-ps2 `hi_res.*` |
 
@@ -272,49 +272,79 @@ tests decode cooked packets with the C++ decoder.
 
 ```cpp
 namespace ember::gfx::vu {
-enum class ProgramId : u8 { Passthrough, Clipper, Static, StaticLit, Skinned, EnvMap, Particles,
-                            Sprites, Sky, DebugLines, Count };
-struct MpgChain;     // prebuilt DMA sub-chain that uploads a program with MPG
+enum class Program : u8 { Passthrough, CanvasTriangles, StaticTest, Count };   // grows per pipeline
+enum class Residency : u8 { Resident, Swappable };
+struct ProgramCode { const char* name; std::span<const Qword> code; Residency residency; bool calls_clipper; };
 class ProgramManager {
 public:
-    void init();                                  // uploads the resident set (passthrough, clipper)
-    const MpgChain* bind(ProgramId program);      // nullptr if already resident
-    void invalidate();                            // after anything else touched micro memory
+    bool init(std::span<const ProgramCode> programs, const ProgramCode& clipper, u32 clipper_address);
+    u32 bind(dma::DisplayList& list, Program program); // writes the uploads it needs; returns the entry
+    void invalidate();                                 // after anything else touched micro memory
 };
-} // layouts: #include "vu/static.vusl.hpp" (generated) + static_asserts on EE structs
+// frame_constants.hpp: FrameConstants, init_frame_constants, set_view_projection,
+// set_canvas_mapping, write_frame_constants (once a frame), write_view_projection (mid-frame)
+} // programs.hpp (PS2): init_programs(manager), viewport(device), the batch layouts
 ```
 
-**Programs.** Written in VUSL and compiled by oxide-vusl ([build.md §3](build.md#3-custom-build-steps)).
-The generated header holds the VU memory layout, and EE structs `static_assert` against it, so a
-layout mismatch fails the build instead of rendering garbage.
+**Programs.** Written in VUSL in `engine/ps2/gfx/vu1progs/` and compiled by oxide-vusl
+([build.md §3](build.md#3-custom-build-steps)). The generated header holds the VU memory layout,
+and `programs.cpp` `static_assert`s every program's against `layout.hpp`, so a layout mismatch
+fails the build instead of rendering garbage. `engine/ps2/gfx/vu/program_code.hpp` defines
+`VUSL_DECLARE_PROGRAM`, which each generated header expands into `vusl::<name>::code()`: the code
+as whole qwords, so nothing else names the link symbols.
 
-**Micro memory.**
-- The resident clipper library sits at the top of micro memory, and programs call it with
-  `jalr`.
-- Swappable programs are bump-allocated below it and evicted wholesale when a new program does
+| Program | Residency | Instructions | What it does |
+|---|---|---|---|
+| `Passthrough` | resident | 5 | kicks the GIF packet at XTOP, then the null tag |
+| `CanvasTriangles` | resident | 36 | `renderer::Canvas` triangles: maps pixels with the frame's canvas mapping, kicks its packet from its own half, then the null tag; 75 vertices a batch |
+| `StaticTest` | swappable | 189 | an unlit float triangle list through the output windows, each triangle sent, rejected or clipped (M4's cooked Static replaces it) |
+| `Clipper` (library) | at 1464 | 579 | `clip_triangle`: near plane and guard band, a fan into the window |
+
+**Micro memory** (2048 instructions; D-59):
+- Resident programs are placed from 0 at init and never evicted; the clipper library sits at its
+  `#pragma library` address at the top, and programs call it with `jalr`.
+- Swappable programs are bump-allocated between them and evicted wholesale when the next one does
   not fit.
-- `bind` returns a prebuilt MPG chain that the display list CALLs only when the program is not
-  already resident.
+- `bind` writes the uploads a program needs into the frame's display list: the clipper's first
+  when the program calls it and it is absent, then the program's, as REF + MPG pieces of 256
+  instructions at its current address. Nothing is prebuilt or rewritten, so a swap never waits for
+  the GPU; chains run in order, so the residency tracked while building a chain is what micro
+  memory holds when VIF1 runs it, pipelined frames and ring restarts included. A device restart,
+  and anything that uploads behind the manager's back, calls `invalidate`.
+- The init log gives the layout: `VU1 programs: 3, resident 42 instructions, swap region 1422,
+  clipper 580 at 1464`.
 
-**Data memory** (1024 qwords; the layout lives in `vu_memory.vush`):
+**Data memory** (1024 qwords; the layout lives in `vu_memory.vush`, the EE's side in
+`layout.hpp`):
 
 ```
-qw 0..15     frame constants: view-projection, GS scale/offset, clip scale, fog, null tag, stats
-qw 16..39    per-program work area (lights, joint palette window, env-map params)
-qw 40..651   double-buffered input (BASE 40, OFFSET 306) → XTOP / XITOP
-qw 652..953  two output windows, alternated across batches, XGKICKed over PATH1
-qw 954..1023 clipper ping-pong buffers + saves
+qw 0..15     frame constants (12 used): view-projection, GS scale/offset with the clipper's shrink
+             and distance, clip scale, the output window state, the null tag, StaticTest's
+             drawing tag, the canvas mapping
+qw 16..39    the running program's work area (spills; kept by no program across another)
+qw 40..651   double-buffered input (BASE 40, OFFSET 306) → XTOP
+qw 652..953  two output windows (a tag + 50 vertices of ST, RGBAQ, XYZ2), alternated across batches
+qw 954..956  scratch
+qw 957..1023 the clipper's ping-pong buffers, saved registers and spills
 ```
-- These are starting numbers from doom3-bfg-ps2. Each program's generated header is the
-  source of truth.
+- `write_frame_constants` sends the block after a FLUSHE, with VIF1's BASE and OFFSET, and resets
+  the window state: once a frame, before any program runs. `write_view_projection` updates only the
+  matrix and the GS mapping mid-frame. The canvas mapping lives in the frame constants, not the work
+  area, so a 3D program's spills cannot clobber it between canvas batches.
+- Batches are unpacked at TOPS (`UnpackAddress::AddTops`) and run with no FLUSH between them: VIF1
+  fills one half while VU1 runs the other. Every program that kicks from its input half kicks the
+  null tag last (vu-microprograms.md).
 - Size a batch by its *last* write. An overrun into the other half of the double buffer hangs
   a real console while PCSX2 shows nothing.
 
 **Clipping.**
 - The screen maps to ±(width/4096, height/4096) of clip space, so the GS's 4096-pixel window
-  acts as a guard band. The picture is centred at X = 2048. The scale is a frame constant ("clip
-  scale" above) applied after `math`'s `perspective()`, which knows no screen size (D-39).
-- A batch with every vertex inside the band takes the fast strip path.
+  acts as a guard band. The picture is centred at X = 2048. `set_view_projection` applies that
+  scale to the columns of `math`'s `perspective()` result, which knows no screen size (D-39); the
+  frame's clip scale (1/0.8, `kGuardBandScale`) then judges corners against 0.8 of the window, the
+  reach of 12.4 coordinates.
+- A batch with every vertex inside the band takes the fast strip path (M4's cooked Static;
+  StaticTest walks every batch as triangles).
 - Otherwise each triangle tests its vertices' clip flags: OR = 0 means emit as is, AND ≠ 0
   means reject, and anything else goes to the Sutherland-Hodgman clipper (near plane and band).
   In doom3-bfg-ps2, 92% of clipper calls used to emit nothing before this flag test.
@@ -603,10 +633,10 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
   per platform. Each backend keeps its state in its `.cpp`, so neither ps2sdk nor Vulkan headers
   reach game code (D-31). `sys::Window` follows the same pattern.
 - **PS2** (`engine/ps2/renderer/backend.cpp`) runs on `gs::Device` (§1.1) and `dma::Frames`
-  (§1.2): each frame is one chain of a DIRECT block (the environment and the clear), the screen
-  mapping unpacked into VU1, then the canvas triangles in batches of up to 252 vertices through
-  `vu1progs/canvas_triangles.vusl` (FLUSH, the batch unpacked inline as CNT payload, MSCAL), and
-  the FLUSH/FINISH terminator. Frames are pipelined (D-58): the next frame's kick shows this one
+  (§1.2): each frame is one chain of a DIRECT block (the environment and the clear), the VU1 frame
+  constants (§1.4), then the canvas triangles in batches of up to 75 vertices through
+  `ps2/gfx/vu1progs/canvas_triangles.vusl` (bound once a frame; each batch unpacked inline at TOPS,
+  then MSCAL, with no FLUSH between them), and the FLUSH/FINISH terminator. Frames are pipelined (D-58): the next frame's kick shows this one
   (double-buffered, or the 32/16 copy). Alpha-blended with `(Cs - Cd) * As + Cd`.
 - **PC** (`engine/pc/renderer/vk/backend.cpp`, on §1.8's types): the canvas triangles into the
   render target from the frame's upload buffer (`shaders/canvas.{vert,frag}`, the same blend

@@ -100,8 +100,11 @@ public:
     void mscal(u32 instruction) { vif_codes(vif::kNop, vif::mscal(instruction)); }
 
     // `vectors` of `format` unpacked at VU1 data `address`: the payload to fill (whole qwords).
-    // `vif0` goes before the UNPACK (an STCYCL, or NOP).
-    std::span<Qword> unpack(vif::UnpackFormat format, u32 vectors, u32 address, u32 vif0 = vif::kNop);
+    // `vif0` goes before the UNPACK (an STCYCL, or NOP). With UnpackAddress::AddTops, `address`
+    // is an offset into the double-buffer half VIF1 is filling (TOPS), which the next MSCAL hands
+    // the program as XTOP.
+    std::span<Qword> unpack(vif::UnpackFormat format, u32 vectors, u32 address, u32 vif0 = vif::kNop,
+                            vif::UnpackAddress mode = vif::UnpackAddress::Absolute);
 
     // `qwords` at `data` (16-byte aligned) sent in place; the caller writes them back from the
     // D-cache and keeps them unchanged until the chain's fence.

@@ -5,10 +5,12 @@
 // Brief: renderer::Backend on PS2, on gfx::gs::Device, the GIF/VIF/DMA encoders and VU1.
 //
 // Each frame is one VIF1 chain built by the display list (dma::Frames, rendering.md §1.2): a
-// DIRECT block with the drawing environment and the clear, the screen mapping unpacked into VU1,
-// then the canvas triangles in batches (canvas_triangles.vusl), each unpacked inline as CNT payload
-// and run by an MSCAL that transforms them to the GS window and XGKICKs them; the chain ends with
-// FLUSH and FINISH.
+// DIRECT block with the drawing environment and the clear, the VU1 frame constants (with the
+// canvas mapping), then the canvas triangles in batches (canvas_triangles.vusl), each unpacked
+// inline as CNT payload into the double-buffer half VIF1 is filling and run by an MSCAL that maps
+// them to the GS window and XGKICKs them, so VIF1 fills one half while VU1 runs the other; the
+// chain ends with FLUSH and FINISH. vu::ProgramManager uploads the programs a frame binds
+// (rendering.md §1.4).
 //
 // Pipelined (the default, D-58): the EE builds frame N+1 while VIF1, VU1 and the GS draw frame N.
 // Frame N+1's kick waits for N's FINISH, shows N at the next vsync (asleep on the VBLANK_S
@@ -35,21 +37,18 @@
 #include "ember/engine/ps2/gfx/gs/device.hpp"
 #include "ember/engine/ps2/gfx/gs/gif.hpp"
 #include "ember/engine/ps2/gfx/vif/vif.hpp"
+#include "ember/engine/ps2/gfx/vu/layout.hpp"
+#include "ember/engine/ps2/gfx/vu/program_code.hpp"
+#include "ember/engine/ps2/gfx/vu/programs.hpp"
+#include "ember/engine/ps2/sys/sync.hpp"
 #include "ember/engine/renderer/batching.hpp"
 #include "ember/engine/renderer/splash.hpp"
 #include "ember/engine/time/time.hpp"
 
 #include "splash/ember.splash.hpp"
 
-#include <kernel.h> // SyncDCache
-
 #include <cstddef>
 #include <cstring>
-
-// The program's code symbols, declared by the generated header.
-#define VUSL_DECLARE_PROGRAM(name)                                         \
-    extern "C" ::u32 name##_CodeStart __attribute__((section(".vudata"))); \
-    extern "C" ::u32 name##_CodeEnd __attribute__((section(".vudata")));
 
 #include "vu/canvas_triangles.vusl.hpp"
 
@@ -61,19 +60,20 @@ namespace
 namespace gs = gfx::gs;
 namespace dma = gfx::dma;
 namespace vif = gfx::vif;
-namespace vu = vusl::CanvasTriangles;
+namespace vu = gfx::vu;
+namespace canvas = vusl::CanvasTriangles;
 
 // ------------------------------------------------------------------------------------------------
 // Backend internal state
 
-// Vertices per VU1 batch: what the generated layout allows, in whole triangles.
+// Vertices per VU1 batch: what a double-buffer half holds, in whole triangles.
 constexpr u32 kMaxBatchVertices =
-    next_triangle_batch(static_cast<u32>(vu::kBatchMaxCount), static_cast<u32>(vu::kBatchMaxCount));
+    next_triangle_batch(static_cast<u32>(canvas::kBatchMaxCount), static_cast<u32>(canvas::kBatchMaxCount));
 
-static_assert(kMaxBatchVertices >= 3, "VU1 data memory holds a batch of at least one triangle");
-static_assert(sizeof(vu::Batch) == vu::kBatchVertices * 16, "the vertices follow the batch head");
-static_assert(sizeof(vu::Screen) % 16 == 0, "the screen mapping is whole qwords");
-static_assert(sizeof(vu::Vertex) == vu::kBatchVerticesStride * 16, "a vertex is two qwords");
+static_assert(kMaxBatchVertices >= 3, "a double-buffer half holds a batch of at least one triangle");
+static_assert(sizeof(canvas::Batch) == canvas::kBatchVertices * 16, "the vertices follow the batch head");
+static_assert(sizeof(canvas::Vertex) == canvas::kBatchVerticesStride * 16, "a vertex is two qwords");
+static_assert(canvas::BatchQwords(kMaxBatchVertices) <= vif::kMaxUnpackVectors, "a batch is one UNPACK");
 
 // Two chain rings (budgets.md); a frame that outgrows one restarts it, logged.
 constexpr u32 kChainRingBytes = 256 * 1024;
@@ -85,6 +85,9 @@ struct State
 {
     gs::Device device;
     dma::Frames frames;
+    vu::ProgramManager programs;
+    vu::FrameConstants frame_constants;
+    vu::ProgramStats reported; // the program stats at the last frame's counters
     gs::DisplayMode pending_mode;
     bool mode_pending = false;
     bool pipelined = true;
@@ -97,9 +100,8 @@ struct State
 
 static State s_state;
 
-// Copied into each frame's chain: the screen mapping, and the batch head (its NLOOP set per batch).
-alignas(16) static vu::Screen s_screen;
-alignas(16) static vu::Batch s_batch_head;
+// Copied into each batch: its head (the count and the GIF tag, its NLOOP set per batch).
+alignas(16) static canvas::Batch s_batch_head;
 
 // ------------------------------------------------------------------------------------------------
 // Display modes
@@ -123,13 +125,6 @@ gs::DisplayMode to_gs_mode(const DisplayConfig& display)
 // ------------------------------------------------------------------------------------------------
 // Chains
 
-// Writes back data a chain REFs (the microprogram, the fault's loop) from the D-cache.
-void write_back(const void* data, usize bytes)
-{
-    u8* const begin = static_cast<u8*>(const_cast<void*>(data));
-    SyncDCache(begin, begin + bytes);
-}
-
 // The frame drawn last, if it waits to be shown: the before-send action of the next kick.
 void show_pending(void* /*user*/)
 {
@@ -151,37 +146,18 @@ void drain_frames()
     show_pending(nullptr);
 }
 
-// A chain of its own, sent and waited for (the microprogram upload).
-template<typename Build>
-void send_now(Build build)
+// The frame constants for the device's mode: canvas pixels to the GS window (the canvas's top-left
+// corner is the buffer's, both y axes grow down, and a FRAME mode buffer holds every other line of
+// the picture), and the 3D mapping of its draw buffers.
+void init_frame_mapping(const gs::Device& device, u32 canvas_height)
 {
-    s_state.frames.begin_frame();
-    build(s_state.frames.list());
-    s_state.frames.kick();
-    s_state.frames.wait_idle();
-}
+    vu::FrameConstants& frame = s_state.frame_constants;
+    vu::init_frame_constants(frame);
 
-std::span<const Qword> program_code()
-{
-    const auto* const begin = static_cast<const Qword*>(static_cast<const void*>(&CanvasTriangles_CodeStart));
-    const auto* const end = static_cast<const Qword*>(static_cast<const void*>(&CanvasTriangles_CodeEnd));
-    return { begin, static_cast<usize>(end - begin) };
-}
-
-void upload_vu_program()
-{
-    const std::span<const Qword> code = program_code();
-    write_back(code.data(), code.size_bytes());
-    send_now([code](dma::DisplayList& list) { list.mpg_upload(0, code); });
-}
-
-// Canvas pixels to the GS window: the canvas's top-left corner is the buffer's, both y axes grow
-// down, and a FRAME mode buffer holds every other line of the picture.
-void init_screen_mapping(const gs::Device& device, u32 canvas_height)
-{
     const f32 y_scale = static_cast<f32>(device.height()) / static_cast<f32>(canvas_height);
-    s_screen.scale = { 1.0f, y_scale, 0.0f, 0.0f };
-    s_screen.offset = { static_cast<f32>(device.origin_x()), static_cast<f32>(device.origin_y()), 0.0f, 0.0f };
+    vu::set_canvas_mapping(frame, { 1.0f, y_scale },
+                           { static_cast<f32>(device.origin_x()), static_cast<f32>(device.origin_y()) });
+    vu::set_view_projection(frame, Mat4::identity(), vu::viewport(device));
 
     // Gouraud-shaded, alpha-blended triangles: one GIF tag per batch, RGBAQ + XYZ2 per vertex. The
     // VU program copies the tag into its output packet; NLOOP is set per batch.
@@ -201,8 +177,8 @@ u32 canvas_height(const gs::Device& device)
 // ------------------------------------------------------------------------------------------------
 // Frames
 
-// The drawing environment, the clear and the screen mapping: the chain's first commands, so the
-// DIRECT block is ordered (nothing runs before it).
+// The drawing environment and the clear, then the VU1 frame constants: the chain's first
+// commands, so the DIRECT block is ordered (nothing runs before it).
 void begin_gs_frame(dma::DisplayList& list, Color clear_color)
 {
     gs::GifWriter writer = list.begin_direct(kFrameStateQwords);
@@ -212,61 +188,44 @@ void begin_gs_frame(dma::DisplayList& list, Color clear_color)
     writer.end_ad();
     list.end_direct(writer);
 
-    constexpr u32 kScreenQwords = sizeof(vu::Screen) / 16;
-    const std::span<Qword> screen =
-        list.unpack(vif::UnpackFormat::V4_32, kScreenQwords, static_cast<u32>(vu::kScreenAddress));
-    std::memcpy(screen.data(), &s_screen, sizeof(s_screen));
+    vu::write_frame_constants(list, s_state.frame_constants);
 }
 
-// One batch: FLUSH waits for the previous batch's program and its XGKICK, so the unpack never
-// overwrites a packet still going to the GS; the batch is written straight into the chain (UNPACKs
-// of at most 256 qwords), then MSCAL runs the program.
-void draw_batch(dma::DisplayList& list, const CanvasVertex* vertices, u32 count)
+// One batch, written straight into the chain as one UNPACK into the double-buffer half VIF1 is
+// filling (TOPS), then MSCAL runs CanvasTriangles on it at `entry`. No FLUSH: VIF1 fills the
+// other half while VU1 runs this one, and the program's null-tag kick keeps its packet from
+// being overwritten under the GIF.
+void draw_batch(dma::DisplayList& list, u32 entry, const CanvasVertex* vertices, u32 count)
 {
     EMBER_ASSERT(count > 0 && count <= kMaxBatchVertices && count % 3 == 0);
 
     s_batch_head.count = static_cast<vusl::int16_lane>(count);
     s_batch_head.tag.dw[0] = (s_batch_head.tag.dw[0] & ~u64{ 0x7FFF }) | count; // NLOOP
 
-    list.flush();
+    const u32 head_qwords = static_cast<u32>(canvas::kBatchVertices);
+    const u32 batch_qwords = head_qwords + count * static_cast<u32>(canvas::kBatchVerticesStride);
+    const std::span<Qword> out =
+        list.unpack(vif::UnpackFormat::V4_32, batch_qwords, 0, vif::kNop, vif::UnpackAddress::AddTops);
 
-    const u32 head_qwords = static_cast<u32>(vu::kBatchVertices);
-    const u32 batch_qwords = head_qwords + count * static_cast<u32>(vu::kBatchVerticesStride);
-    const Qword* const head = static_cast<const Qword*>(static_cast<const void*>(&s_batch_head));
+    std::memcpy(out.data(), &s_batch_head, sizeof(s_batch_head));
 
-    for (u32 done = 0; done < batch_qwords;)
+    // Two qwords a vertex: its colour, then its position.
+    Qword* q = out.data() + head_qwords;
+    for (u32 i = 0; i < count; ++i, q += 2)
     {
-        const u32 part = batch_qwords - done < vif::kMaxUnpackVectors ? batch_qwords - done : vif::kMaxUnpackVectors;
-        const std::span<Qword> out =
-            list.unpack(vif::UnpackFormat::V4_32, part, static_cast<u32>(vu::kBatchAddress) + done);
-
-        for (u32 i = 0; i < part; ++i)
-        {
-            const u32 q = done + i;
-            if (q < head_qwords)
-            {
-                out[i] = head[q];
-                continue;
-            }
-
-            // Two qwords a vertex: its colour, then its position.
-            const CanvasVertex& in = vertices[(q - head_qwords) / 2];
-            if ((q - head_qwords) % 2 == 0)
-            {
-                const f32 color[4] = { static_cast<f32>(in.color.r), static_cast<f32>(in.color.g),
-                                       static_cast<f32>(in.color.b), static_cast<f32>(in.color.a) };
-                std::memcpy(&out[i], color, sizeof(color));
-            }
-            else
-            {
-                const f32 position[4] = { in.position.x, in.position.y, 0.0f, 0.0f };
-                std::memcpy(&out[i], position, sizeof(position));
-            }
-        }
-        done += part;
+        const CanvasVertex& in = vertices[i];
+        const f32 vertex[8] = { static_cast<f32>(in.color.r),
+                                static_cast<f32>(in.color.g),
+                                static_cast<f32>(in.color.b),
+                                static_cast<f32>(in.color.a),
+                                in.position.x,
+                                in.position.y,
+                                0.0f,
+                                0.0f };
+        std::memcpy(q, vertex, sizeof(vertex));
     }
 
-    list.mscal(0);
+    list.mscal(entry);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -332,45 +291,55 @@ void draw_splash(const SplashImage& splash)
 
 #if EMBER_ENABLE_GPU_DUMP
 
-// Where send_fault puts its endless microprogram: in micro memory past CanvasTriangles.
+// Where send_fault puts its endless microprogram: in the swap region, past the resident programs.
 constexpr u32 kLoopAddress = 1024;
 
-// The micro address of the last MSCAL that went out, for the dumps: the chain buffer is reused for
-// every batch, so the trail sees only the MSCALs of the chain in flight. Set once a chain is
-// through.
+// The micro address of the last MSCAL that went out, for the dumps: the trail sees only the MSCALs
+// of the chain in flight.
 static u32 s_last_program = 0;
 
-// For the graphics path dumps: what CanvasTriangles was doing. The layout is the generated
-// header's: the batch at kBatchAddress, its count in qword 0's w lane, the XGKICK packet at
-// BatchPacket(count) (a tag, then two qwords per vertex).
+// The program at a micro address, for the dumps.
+EMBER_COLD_FN const char* program_name(u32 address)
+{
+    if (address == kLoopAddress)
+    {
+        return "the injected endless loop";
+    }
+    const char* const name = s_state.programs.program_name_for_address(address);
+    return name != nullptr ? name : "unknown";
+}
+
+// For the graphics path dumps: what CanvasTriangles was doing. Its batch is in one of the two
+// double-buffer halves (the layout is the generated header's: the count in qword 0's w lane, the
+// XGKICK packet at BatchPacket(count), a tag then two qwords per vertex); each half is described.
 EMBER_COLD_FN void describe_vu1(s32 last_mscal)
 {
-    const char* const program = s_last_program == 0              ? "CanvasTriangles"
-                                : s_last_program == kLoopAddress ? "the injected endless loop"
-                                                                 : "unknown";
     log::write_always(log::Level::Fatal, log::Channel::Core,
-                      "VU1: the renderer's last MSCAL was %u (%s); the chain's last MSCAL %d", s_last_program, program,
-                      last_mscal);
+                      "VU1: the renderer's last MSCAL was %u (%s); the chain's last MSCAL %d", s_last_program,
+                      program_name(s_last_program), last_mscal);
 
-    const u32 count = debug::gpu::vu1_data_word(vu::kBatchAddress, 3) & 0xFFFFu;
-    log::write_always(log::Level::Fatal, log::Channel::Core,
-                      "VU1: the CanvasTriangles batch at qword %u holds %u vertices",
-                      static_cast<u32>(vu::kBatchAddress), count);
+    debug::gpu::dump_vu1_data("the frame constants' window state and tags", 7, 3);
 
-    if (count == 0 || count > kMaxBatchVertices)
+    for (u32 half = 0; half < 2; ++half)
     {
+        const u32 base = vu::kInputBase + half * vu::kInputHalfQwords;
+        const u32 count = debug::gpu::vu1_data_word(base, 3) & 0xFFFFu;
         log::write_always(log::Level::Fatal, log::Channel::Core,
-                          "VU1: THE BATCH COUNT IS %u, NOT 3..%u: something overwrote the batch head", count,
-                          kMaxBatchVertices);
-    }
-    else
-    {
-        const u32 packet = static_cast<u32>(vu::kBatchAddress + vu::BatchPacket(count));
-        debug::gpu::dump_vu1_gif_packet("CanvasTriangles' XGKICK packet", packet,
-                                        static_cast<u32>(vu::kPacketQwords) + 2 * count);
-    }
+                          "VU1: double-buffer half %u (qword %u): a CanvasTriangles batch would hold %u vertices", half,
+                          base, count);
 
-    debug::gpu::dump_vu1_data("the screen and the batch head", vu::kScreenAddress, 4);
+        if (count == 0 || count > kMaxBatchVertices)
+        {
+            log::write_always(log::Level::Fatal, log::Channel::Core,
+                              "VU1: count %u is not 3..%u: not a canvas batch, or its head was overwritten", count,
+                              kMaxBatchVertices);
+            continue;
+        }
+
+        const u32 packet = base + static_cast<u32>(canvas::BatchPacket(count));
+        debug::gpu::dump_vu1_gif_packet("CanvasTriangles' XGKICK packet", packet,
+                                        static_cast<u32>(canvas::kPacketQwords) + 2 * count);
+    }
 }
 
 // samples/crash-test's broken packets (debug::gpu::inject_fault), sent through the renderer's own
@@ -378,17 +347,15 @@ EMBER_COLD_FN void describe_vu1(s32 last_mscal)
 EMBER_COLD_FN void send_fault(dma::DisplayList& list, debug::gpu::Fault fault)
 {
     // A microprogram that branches to itself, as dvp-as assembles `nop b loop` then `nop nop` (its
-    // delay slot): each instruction is its lower word, then its upper. Placed in micro memory past
-    // CanvasTriangles.
+    // delay slot): each instruction is its lower word, then its upper. Placed in the swap region.
     alignas(16) static const u32 s_loop_program[4] = { 0x400007FFu, 0x000002FFu, 0x8000033Cu, 0x000002FFu };
-    static_assert(vu::kInstructions <= kLoopAddress, "the loop must not overwrite CanvasTriangles");
 
     switch (fault)
     {
     case debug::gpu::Fault::GifPacketOpen:
     {
         // A DIRECT of 2 qwords whose IMAGE tag wants 8: the GIF holds PATH2 open for the rest,
-        // and the next batch's FLUSH waits for it.
+        // and the next batch's XGKICK, then the chain's FLUSH, wait for it.
         log::warning(log::Channel::Renderer, "injecting a fault: a GIF packet short of its data on PATH2");
         const std::span<Qword> data = list.cnt(2, vif::kNop, vif::direct(2));
         const gs::GifTag image = gs::image_tag(8, true);
@@ -400,11 +367,13 @@ EMBER_COLD_FN void send_fault(dma::DisplayList& list, debug::gpu::Fault fault)
     }
 
     case debug::gpu::Fault::Vu1Loop:
-        // VU1 never ends: the next batch's FLUSH waits for it.
+        // VU1 never ends: the next MSCAL, or the chain's FLUSH, waits for it. The upload went
+        // behind the program manager's back.
         log::warning(log::Channel::Renderer, "injecting a fault: a VU1 microprogram that never ends");
-        write_back(s_loop_program, sizeof(s_loop_program));
+        sys::write_back(std::span{ s_loop_program });
         list.mpg_upload(kLoopAddress, { static_cast<const Qword*>(static_cast<const void*>(s_loop_program)), 1 });
         list.mscal(kLoopAddress);
+        s_state.programs.invalidate();
         break;
 
     case debug::gpu::Fault::None: return;
@@ -428,11 +397,12 @@ void set_dump_context()
     debug::gpu::set_context(dump_context);
 }
 
-// After the device came up (init, or a restart that reset VU1 and the paths).
+// After the device came up (init, or a restart that reset VU1 and the paths): micro memory is
+// unknown, so the first frame's binds upload what it draws with.
 void start_drawing(u32 canvas_lines)
 {
-    upload_vu_program();
-    init_screen_mapping(s_state.device, canvas_lines);
+    s_state.programs.invalidate();
+    init_frame_mapping(s_state.device, canvas_lines);
 }
 
 } // namespace
@@ -463,12 +433,18 @@ bool Backend::init(const Config& config, sys::Window& /*window*/)
     s_state.pipelined = config.pipelined_frames;
     s_state.show_pending = false;
 
+    if (!vu::init_programs(s_state.programs))
+    {
+        s_state.frames.shutdown();
+        s_state.device.shutdown();
+        return false;
+    }
+    s_state.reported = {};
+
     set_dump_context();
     start_drawing(m_height);
 
-    // Generated constants are std::uint32_t (unsigned long on the EE): cast for printf.
-    log::info(log::Channel::Renderer, "VU1 program CanvasTriangles (%u instructions, %u vertices per batch)",
-              static_cast<u32>(vu::kInstructions), kMaxBatchVertices);
+    log::info(log::Channel::Renderer, "Canvas: %u vertices per VU1 batch", kMaxBatchVertices);
     log::info(log::Channel::Renderer, "Display list: 2 x %u KiB chain rings, frames %s", kChainRingBytes / 1024,
               s_state.pipelined ? "pipelined" : "serial");
 
@@ -487,6 +463,7 @@ void Backend::shutdown()
     log::info(log::Channel::Renderer, "Display list: peak chain %u bytes of %u, %u ring restarts",
               s_state.frames.peak_ring_bytes(), kChainRingBytes, s_state.frames.total_ring_restarts());
     s_state.frames.shutdown();
+    s_state.programs.shutdown();
     debug::gpu::set_context({});
     s_state.device.shutdown();
     s_state.mode_pending = false;
@@ -553,17 +530,27 @@ void Backend::submit(const FrameData& frame, Image* capture)
     send_fault(list, debug::gpu::take_fault());
 #endif // EMBER_ENABLE_GPU_DUMP
 
-    u32 done = 0;
-    while (done < frame.vertex_count)
+    if (frame.vertex_count >= 3)
     {
-        const u32 count = next_triangle_batch(frame.vertex_count - done, kMaxBatchVertices);
-        if (count == 0)
-        {
-            break;
-        }
+        const u32 entry = s_state.programs.bind(list, vu::Program::CanvasTriangles);
 
-        draw_batch(list, frame.vertices + done, count);
-        done += count;
+#if EMBER_ENABLE_GPU_DUMP
+        // An injected endless loop stays the program the dumps name.
+        s_last_program = s_last_program == kLoopAddress ? s_last_program : entry;
+#endif // EMBER_ENABLE_GPU_DUMP
+
+        u32 done = 0;
+        while (done < frame.vertex_count)
+        {
+            const u32 count = next_triangle_batch(frame.vertex_count - done, kMaxBatchVertices);
+            if (count == 0)
+            {
+                break;
+            }
+
+            draw_batch(list, entry, frame.vertices + done, count);
+            done += count;
+        }
     }
 
     // The next frame draws into the other buffer; this one is shown once its chain has drawn.
@@ -593,6 +580,14 @@ void Backend::submit(const FrameData& frame, Image* capture)
     EMBER_PROFILE_COUNTER("dl ring restarts", stats.ring_restarts);
     EMBER_PROFILE_COUNTER("dl chain bytes", stats.ring_bytes);
     EMBER_PROFILE_COUNTER("dl gpu wait us", static_cast<u32>(time::cycles_to_us(stats.gpu_wait_cycles)));
+
+    // The program manager's totals, as this frame's share.
+    const vu::ProgramStats& programs = s_state.programs.stats();
+    EMBER_PROFILE_COUNTER("vu uploads", programs.uploads + programs.library_uploads - s_state.reported.uploads -
+                                            s_state.reported.library_uploads);
+    EMBER_PROFILE_COUNTER("vu evictions", programs.evictions - s_state.reported.evictions);
+    EMBER_PROFILE_COUNTER("vu upload qwords", programs.upload_qwords - s_state.reported.upload_qwords);
+    s_state.reported = programs;
 #endif // EMBER_ENABLE_PROFILER
 
     if (capture != nullptr)

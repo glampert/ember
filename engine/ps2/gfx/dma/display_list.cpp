@@ -91,10 +91,11 @@ void DisplayList::end_direct(gs::GifWriter& writer)
     m_direct_capacity = 0;
 }
 
-std::span<Qword> DisplayList::unpack(vif::UnpackFormat format, u32 vectors, u32 address, u32 vif0)
+std::span<Qword> DisplayList::unpack(vif::UnpackFormat format, u32 vectors, u32 address, u32 vif0,
+                                     vif::UnpackAddress mode)
 {
     const u32 qwords = vif::unpack_qwords(format, vectors);
-    return cnt(qwords, vif0, vif::unpack(format, vectors, address));
+    return cnt(qwords, vif0, vif::unpack(format, vectors, address, mode));
 }
 
 void DisplayList::ref(const void* data, u32 qwords, u32 vif0, u32 vif1)

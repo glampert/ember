@@ -20,7 +20,6 @@
 #include "ember/engine/time/time.hpp"
 
 #include <ee_regs.h> // R_EE_D8_*, R_EE_D_STAT
-#include <kernel.h>  // SyncDCache
 
 namespace ember::gfx::dma
 {
@@ -95,8 +94,7 @@ bool Frames::init(u32 ring_bytes)
 
         // The drain writes the ring behind the D-cache: no line of it may be dirty, or its write-back
         // would land over a chain later.
-        u8* const begin = static_cast<u8*>(static_cast<void*>(m_rings[i].get()));
-        SyncDCache(begin, begin + ring_bytes);
+        sys::write_back(std::span{ m_rings[i].get(), qwords });
 
         m_chain_rings[i].qwords = { m_rings[i].get(), qwords };
     }

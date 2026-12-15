@@ -17,6 +17,8 @@ add_library(ember_engine STATIC
     math/matrix.cpp
     # Host-safe PS2 graphics code, built everywhere for the unit tests.
     ps2/gfx/dma/display_list.cpp
+    ps2/gfx/vu/frame_constants.cpp
+    ps2/gfx/vu/program_manager.cpp
     mem/allocator.cpp
     mem/allocator_large.cpp
     mem/allocator_small.cpp
@@ -66,6 +68,7 @@ if(EMBER_PLATFORM_PS2)
         ps2/gfx/dma/frames.cpp
         ps2/gfx/gs/device.cpp
         ps2/gfx/reset.cpp
+        ps2/gfx/vu/programs.cpp
         ps2/mem/heap.cpp
         ps2/renderer/backend.cpp
         ps2/sys/boot.cpp
@@ -77,10 +80,22 @@ if(EMBER_PLATFORM_PS2)
         ps2/sys/input/pads.cpp
         ps2/sys/interrupt.cpp
         ps2/sys/iop/module_manager.cpp
+        ps2/sys/sync.cpp
         ps2/sys/thread.cpp
         ps2/sys/window.cpp
         ps2/time/time.cpp)
-    ember_add_vu_programs(ember_engine SOURCES ps2/renderer/vu1progs/canvas_triangles.vusl)
+    # The engine's VU1 programs and the clipper library (engine/ps2/gfx/vu/programs.cpp). PUBLIC: the
+    # unit tests read their layouts.
+    ember_add_vu_programs(ember_engine PUBLIC
+        SOURCES
+            ps2/gfx/vu1progs/canvas_triangles.vusl
+            ps2/gfx/vu1progs/clipper.vusl
+            ps2/gfx/vu1progs/passthrough.vusl
+            ps2/gfx/vu1progs/static_test.vusl
+        DEPENDS
+            ps2/gfx/vu1progs/clipper.vush
+            ps2/gfx/vu1progs/vu_memory.vush
+            ps2/gfx/vu1progs/windows.vush)
     target_link_libraries(ember_engine PUBLIC fileXio cdvd mc pad kbd patches)
 
     # The debug features (D-51), each under its switch: what is off is not compiled at all.

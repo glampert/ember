@@ -29,6 +29,8 @@ ember_add_test_executable(ember-unit-tests
         unit/gfx/display_mode_tests.cpp
         unit/gfx/gif_vif_dma_tests.cpp
         unit/gfx/gs_registers_tests.cpp
+        unit/gfx/vu_programs_tests.cpp
+        unit/gfx/vu_tests.cpp
         unit/hash_tests.cpp
         unit/json/document_tests.cpp
         unit/json/reader_tests.cpp

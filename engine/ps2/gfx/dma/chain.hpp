@@ -14,7 +14,7 @@
 //   chain.end(vif::kNop, vif::kNop);
 //
 // The chain uses tags with VIFcodes in their upper half: VIF1's channel runs with TTE set. Data a
-// REF points at is the caller's to write back from the D-cache before the kick (SyncDCache); the
+// REF points at is the caller's to write back from the D-cache before the kick (sys::write_back); the
 // chain buffer itself is written back by dma::send_chain.
 // ================================================================================================
 #pragma once

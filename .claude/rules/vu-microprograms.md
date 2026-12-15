@@ -15,7 +15,7 @@ live in that repo (`docs/VUSL.md`, `docs/VUSL_COMPILER.md`).
 
 ## Build pipeline and the generated header
 
-- Programs: `engine/ps2/renderer/vu1progs/*.vusl (and later `engine/ps2/gfx/vu1progs/`, the doom3/quake2 `vu1progs` convention)` and shared `*.vush`. CMake
+- Programs: `engine/ps2/gfx/vu1progs/*.vusl` (the doom3/quake2 `vu1progs` convention, D-29) and shared `*.vush`. CMake
   (`ember_add_vu_programs`) runs `oxide-vusl --warnings-as-errors --header=<bin>/vu/<name>.vusl.hpp
   -o<name>.vsm` then `dvp-as` to an object. The code lands in `.vutext`; `.vudata` is empty.
 - **The generated header is the EE/VU contract.** Take VU data-memory addresses, double-buffer
@@ -53,8 +53,16 @@ live in that repo (`docs/VUSL.md`, `docs/VUSL_COMPILER.md`).
   and the tests do).
 - A library's entry table must branch to a local label: dvp-as leaves a branch to a global symbol as
   a relocation ld rejects ("unsupported relocation"). oxide-vusl does this.
-- Draw code reaches VU1 only through `dma::DisplayList` (`set_program`, `set_frame_constants`,
-  `draw_batch`); call `vu::ProgramManager::invalidate` after anything else touches micro memory.
+- Include `engine/ps2/gfx/vu/program_code.hpp` before a generated header: its
+  `VUSL_DECLARE_PROGRAM` declares the symbols and adds `vusl::<name>::code()`, and nothing else
+  names `<name>_CodeStart`/`_CodeEnd`.
+- Draw code reaches VU1 only through the display list: `vu::ProgramManager::bind` (writes any
+  upload, returns the entry for MSCAL), `vu::write_frame_constants` once a frame and
+  `vu::write_view_projection` mid-frame (both FLUSHE first), batches unpacked at TOPS. Call
+  `vu::ProgramManager::invalidate` after anything else touches micro memory (a device restart,
+  crash-test's loop program).
+- A library's size sets its address: a clipper that grows past 2048 from its `#pragma library`
+  address fails the VU build. Move the address down (programs.cpp asserts the rest still fits).
 
 ## Memory layout and VU1 execution rules
 

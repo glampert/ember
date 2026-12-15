@@ -4,7 +4,10 @@
 # File: EmberVu.cmake
 # Brief: ember_add_vu_programs(): compiles VUSL programs for VU1 and links them into a target.
 #
-#   ember_add_vu_programs(<target> SOURCES a.vusl b.vusl [DEPENDS shared.vush ...])
+#   ember_add_vu_programs(<target> [PUBLIC] SOURCES a.vusl b.vusl [DEPENDS shared.vush ...])
+#
+# PUBLIC lets the target's dependents include the generated headers too (the engine's tests read
+# its programs' layouts).
 #
 # Per program:  oxide-vusl --warnings-as-errors --header=<bin>/vu/a.vusl.hpp -o<bin>/vu/a.vsm a.vusl
 #               dvp-as <bin>/vu/a.vsm -o <bin>/vu/a.vu.o
@@ -34,7 +37,7 @@ function(_ember_add_oxide_vusl_target)
 endfunction()
 
 function(ember_add_vu_programs target)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES;DEPENDS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "PUBLIC" "" "SOURCES;DEPENDS")
     if(NOT EMBER_PLATFORM_PS2)
         return()
     endif()
@@ -74,5 +77,9 @@ function(ember_add_vu_programs target)
     endforeach()
 
     # Generated headers are included as "vu/<name>.vusl.hpp".
-    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    if(ARG_PUBLIC)
+        target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
+    else()
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
 endfunction()

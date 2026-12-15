@@ -1,0 +1,316 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: clipper.vusl
+// Brief: The clipper library's own build (clipper.vush): one entry, clip_triangle.
+//
+// A polygon lives in one of two scratch buffers with its first corner repeated at the end, so the
+// edge walk needs no wrap test; a pass reads one buffer and writes the other, and five passes
+// leave the survivors in B. Signs come from the float distances through the MAC flags, rather
+// than from the clip flag register, whose six bits per vertex would need decoding per plane. A
+// distance counts as negative from -1/16 down, one FTOI4 step, so a product of two distances that
+// rounds to less than a step is no cut.
+//
+// Ported from doom3-bfg-ps2: src/ps2/renderer/vu1progs/clipper.vusl (docs/reuse.md). Its pass
+// selector (the lightmap and projected-light passes, and w rebuilt from Q) is gone: a corner is
+// the clip position as phase 1 left it, the colour, and ST times w.
+// ================================================================================================
+
+#include "clipper.vush"
+
+// A clipper corner from a phase 1 vertex: the clip position, the colour as floats, and the
+// perspective-correct S x Q, T x Q and Q times w (S, T and 1), which interpolate linearly in clip
+// space.
+void seed_corner(ref<Projected> vertex, out vec4 pos, out vec4 col, out vec4 uv)
+{
+    pos    = vertex.clip;
+    uv     = vertex.stq;
+    uv.xyz = uv.xyz * pos.w;
+    col    = itof0(vertex.rgba);
+}
+
+// The axis of a pair of planes, in judged units (the position times clip_scale): Z for the near
+// plane, which keeps z <= w, X for PositiveX and NegativeX, which keep x <= w and -w <= x, and Y
+// for PositiveY and NegativeY. The near plane is first, then the sides.
+enum class ClipAxis
+{
+    X,
+    Y,
+    Z,
+};
+
+// A corner's distance inside the plane of axis `axis` that `scale` faces: w shrunk so a cut lands
+// strictly inside, less the judged coordinate, scaled so the sign survives the product of two
+// distances. `scale` is clip_scale for the near plane and PositiveX and PositiveY, and -clip_scale
+// for NegativeX and NegativeY: x * -c is -(x * c) exactly, so d - x * -c is d + x * c. There is
+// no far plane; a triangle past it is rejected whole.
+float plane_distance(in Frame frame, vec4 pos, ClipAxis axis, vec3 scale)
+{
+    layout(lane = w) float factor;
+    float d;
+
+    switch (axis)
+    {
+    case ClipAxis::X:
+        factor = scale.x;
+        d      = pos.w * frame.clip_shrink - pos.x * factor;
+        break;
+    case ClipAxis::Y:
+        factor = scale.y;
+        d      = pos.w * frame.clip_shrink - pos.y * factor;
+        break;
+    default:
+        factor = scale.z;
+        d      = pos.w * frame.clip_shrink - pos.z * factor;
+        break;
+    }
+
+    return d * frame.clip_distance;
+}
+
+// A corner's distances inside each plane, exactly as plane_distance gives them: negated in
+// `high`, for PositiveX, PositiveY and the near plane in x, y and z, and as they are in `low`, for
+// NegativeX and NegativeY in x and y.
+void corner_distances(in Frame frame, vec4 pos, out vec3 high, out vec2 low)
+{
+    vec3 jp = pos.xyz * frame.clip_scale;
+    float d = pos.w * frame.clip_shrink;
+    high    = (jp - d) * frame.clip_distance;
+    low     = (jp.xy + d) * frame.clip_distance;
+}
+
+// The distances of the `qwords` / 3 corners in `from` inside each plane at their extremes: `high`
+// the highest of their corner_distances, `low` the lowest. A plane has a corner outside it when
+// its `high` is above 0 or its `low` below. Fewer than three corners, which no pass keeps, count
+// as inside every plane.
+void distance_extremes(in Frame frame, int16 qwords, ref<Corner> from, out vec3 high, out vec2 low)
+{
+    high = vec3(0.0, 0.0, 0.0);
+    low  = vec2(0.0, 0.0);
+
+    if (qwords >= 9)
+    {
+        ref<Corner> walk = from;
+        int16 left       = qwords;
+        corner_distances(frame, walk.pos, high, low);
+
+        do
+        {
+            walk += 1;
+            left -= 3;
+            vec3 corner_high;
+            vec2 corner_low;
+            corner_distances(frame, walk.pos, corner_high, corner_low);
+            high = max(high, corner_high);
+            low  = min(low, corner_low);
+        } while (left > 3);
+    }
+}
+
+// One Sutherland-Hodgman pass over the `qwords` qwords of corners (three or more) in `from`
+// against the plane of axis `axis` that `scale` faces (plane_distance), the survivors into `to`
+// with the first again after the last; then `from` and `to` swap, so that `from` holds the
+// survivors. It returns their qwords, none for fewer than three. No edge branches: each stores
+// its first corner and its cut, and steps the cursor past those it keeps, so an unkept one is
+// overwritten by the next store or lies past the survivors.
+int16 clip_pass(in Frame frame, inout ClipBuffers clip, int16 qwords, inout ref<Corner> from,
+                inout ref<Corner> to, ClipAxis axis, vec3 scale)
+{
+    ref<Corner> walk = from;
+    int16 at         = int16(to);
+
+    do
+    {
+        vec4 cur_pos = walk.pos;
+        vec4 cur_col = walk.col;
+        vec4 cur_uv  = walk.uv;
+        vec4 nxt_pos = walk[1].pos;
+        vec4 nxt_col = walk[1].col;
+        vec4 nxt_uv  = walk[1].uv;
+        float d_cur  = plane_distance(frame, cur_pos, axis, scale);
+        float d_nxt  = plane_distance(frame, nxt_pos, axis, scale);
+        float t      = d_cur / (d_cur - d_nxt);
+
+        // x: the first corner is kept; y: the edge is not cut. Each is 3 when its sum is above 0,
+        // otherwise 0: a sum above 0 is at least 2^-28, the spacing of floats just below 1/16.
+        vec2 above;
+        above.x     = d_cur + 0.0625;
+        above.y     = d_cur * d_nxt + 0.0625;
+        ivec2 steps = ftoi0(clamp(above * 1073741824.0, 0.0, 3.0));
+
+        ref<Corner> kept = ref<Corner>(clip.corners, at);
+        kept.pos         = cur_pos;
+        kept.col         = cur_col;
+        kept.uv          = cur_uv;
+        at += int16(steps.x);
+
+        ref<Corner> cut = ref<Corner>(clip.corners, at);
+        cut.pos         = cur_pos + (nxt_pos - cur_pos) * t;
+        cut.col         = cur_col + (nxt_col - cur_col) * t;
+        cut.uv          = cur_uv + (nxt_uv - cur_uv) * t;
+        at += 3;
+        at -= int16(steps.y);
+
+        walk += 1;
+        qwords -= 3;
+    } while (qwords > 0);
+
+    int16 survivors = at - int16(to);
+
+    if (survivors >= 9)
+    {
+        ref<Corner> first = ref<Corner>(clip.corners, at);
+        first.pos         = to.pos;
+        first.col         = to.col;
+        first.uv          = to.uv;
+    }
+    else
+    {
+        survivors = 0;
+    }
+
+    ref<Corner> written = to;
+    to                  = from;
+    from                = written;
+
+    return survivors;
+}
+
+// Projects a clipped corner into a window vertex.
+void emit_corner(out ClipVertex to, in Frame frame, vec4 pos, vec4 col, vec4 uv)
+{
+    float q        = 1.0 / pos.w;
+    vec3 projected = frame.gs_offset + pos.xyz * q * frame.gs_scale;
+
+    to.stq  = uv.xyz * q;
+    to.rgba = ftoi0(col);
+    to.xyz  = ftoi4(projected);
+}
+
+// A triangle that left the guard band: clipped against the near plane and the four sides, then
+// sent at `cursor` as a fan of the survivors, each triangle judged again and sent with ADC set
+// when any corner is still outside.
+void clip_and_fan(in Frame frame, inout ClipBuffers clip, inout ref<WindowVertex> cursor,
+                  inout int16 room, ref<Projected> a, ref<Projected> b, ref<Projected> c)
+{
+    vec4 pos0; vec4 col0; vec4 uv0;
+    vec4 pos1; vec4 col1; vec4 uv1;
+    vec4 pos2; vec4 col2; vec4 uv2;
+
+    seed_corner(a, pos0, col0, uv0);
+    seed_corner(b, pos1, col1, uv1);
+    seed_corner(c, pos2, col2, uv2);
+
+    clip.corners[0].pos = pos0;  clip.corners[0].col = col0;  clip.corners[0].uv = uv0;
+    clip.corners[1].pos = pos1;  clip.corners[1].col = col1;  clip.corners[1].uv = uv1;
+    clip.corners[2].pos = pos2;  clip.corners[2].col = col2;  clip.corners[2].uv = uv2;
+    clip.corners[3].pos = pos0;  clip.corners[3].col = col0;  clip.corners[3].uv = uv0;
+
+    ref<Corner> from = ref<Corner>(clip.corners);
+    ref<Corner> to   = from + 8;
+
+    // The near plane first, which removes the most, then the sides; each pass leaves the
+    // survivors in `from`. A pass runs only when a corner is outside its plane: otherwise it
+    // would keep each corner and cut none, copying the polygon as it is. After one runs, the
+    // polygon it left is measured again. The planes of an axis share their pass: the second
+    // faces the other way, with clip_scale negated.
+    vec3 high;
+    vec2 low;
+    vec3 high1;
+    vec2 low1;
+    vec3 high2;
+    vec2 low2;
+    corner_distances(frame, pos0, high, low);
+    corner_distances(frame, pos1, high1, low1);
+    corner_distances(frame, pos2, high2, low2);
+    high = max(high, max(high1, high2));
+    low  = min(low, min(low1, low2));
+
+    int16 qwords = 9;
+
+    if (high.z > 0.0)
+    {
+        qwords = clip_pass(frame, clip, qwords, from, to, ClipAxis::Z, frame.clip_scale);
+        distance_extremes(frame, qwords, from, high, low);
+    }
+
+    // Each side's highest negated distance: PositiveX's, then NegativeX's.
+    vec3 scale    = frame.clip_scale;
+    float outside = high.x;
+    int16 side    = 2;
+
+    do
+    {
+        if (outside > 0.0)
+        {
+            qwords = clip_pass(frame, clip, qwords, from, to, ClipAxis::X, scale);
+            distance_extremes(frame, qwords, from, high, low);
+        }
+
+        outside = -low.x;
+        scale   = -scale;
+        side--;
+    } while (side > 0);
+
+    outside = high.y;
+    side    = 2;
+
+    do
+    {
+        if (outside > 0.0)
+        {
+            qwords = clip_pass(frame, clip, qwords, from, to, ClipAxis::Y, scale);
+            distance_extremes(frame, qwords, from, high, low);
+        }
+
+        outside = -low.y;
+        scale   = -scale;
+        side--;
+    } while (side > 0);
+
+    // Fan the survivors from corner 0: one triangle for each corner past the second.
+    int16 fans = qwords - 6;
+
+    if (fans > 0)
+    {
+        vec4 first_pos  = from.pos;
+        vec4 first_col  = from.col;
+        vec4 first_uv   = from.uv;
+        ref<Corner> fan = from + 1;
+
+        do
+        {
+            vec4 second_pos = fan.pos;
+            vec4 second_col = fan.col;
+            vec4 second_uv  = fan.uv;
+            vec4 third_pos  = fan[1].pos;
+            vec4 third_col  = fan[1].col;
+            vec4 third_uv   = fan[1].uv;
+
+            clipflags j0 = clipw(first_pos.xyz * frame.clip_scale, first_pos.w);
+            clipflags j1 = clipw(second_pos.xyz * frame.clip_scale, second_pos.w);
+            clipflags j2 = clipw(third_pos.xyz * frame.clip_scale, third_pos.w);
+
+            ref<ClipVertex> emit = ref<ClipVertex>(cursor);
+            emit_corner(emit[0], frame, first_pos, first_col, first_uv);
+            emit_corner(emit[1], frame, second_pos, second_col, second_uv);
+            emit_corner(emit[2], frame, third_pos, third_col, third_uv);
+
+            int16 reject = adc(j0, j1, j2);
+            emit[0].adc  = reject;
+            emit[1].adc  = reject;
+            emit[2].adc  = reject;
+
+            cursor += 3;
+            room -= 3;
+            fan += 1;
+            fans -= 3;
+        } while (fans > 0);
+    }
+}
+
+export void clip_triangle(inout ref<WindowVertex> cursor, inout int16 room,
+                          ref<Projected> a, ref<Projected> b, ref<Projected> c)
+{
+    clip_and_fan(frame, clip, cursor, room, a, b, c);
+}

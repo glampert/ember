@@ -1,0 +1,138 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: static_test.vusl
+// Brief: The test Static program (M3): an unlit triangle list in floats, transformed by the frame's
+//        view-projection and sent through the output windows, each triangle sent as it is,
+//        rejected, or clipped by the resident clipper library. The cooked, indexed Static of M4
+//        replaces it.
+//
+// Phase 1 transforms every vertex once, in place (Projected, vu_memory.vush): qword 0 becomes the
+// clip-space position, qword 1 the projected XYZ2 with w the vertex's six clip flags (0 inside the
+// guard band), qword 2 the colour bytes as PACKED RGBAQ, and qword 3 the PACKED ST with Q.
+//
+// Phase 2 walks the vertices three at a time: a triangle with every corner inside goes out as it
+// is, one with every corner outside one plane (behind the eye, past one side of the band) is
+// dropped, and the rest go through clip_triangle as a fan. A window is kicked once it has no room
+// for the clipper's worst case. The null tag kicked last holds the program until the last window
+// has left VU memory.
+//
+// The list path is ported from doom3-bfg-ps2: src/ps2/renderer/vu1progs/batch_passes.vush and
+// world_lm.vusl's phase 1 (docs/reuse.md).
+// ================================================================================================
+
+#pragma program(StaticTest)
+#include "windows.vush"
+#include "clipper.vush"
+
+// A vertex as the EE sends it: four qwords, so phase 1 can rewrite it in place as Projected.
+struct Vertex
+{
+    vec4  pos;   // xyz in model space; w unused (1 is assumed)
+    vec4  st;    // xy: S and T
+    vec4  color; // RGBA, 0 to 255 (alpha 128 is opaque)
+    qword free;
+};
+
+// The batch at XTOP: the vertex count (whole triangles), then the vertices.
+struct Batch
+{
+    layout(lane = w) int16 count;
+    Vertex vertices[count];
+};
+
+// The free qwords between the frame constants and the double buffer, where the program keeps
+// values that do not fit in its registers.
+struct WorkArea
+{
+    qword q[24];
+};
+
+// A corner of a triangle wholly inside: its phase 1 qwords as they are (XYZ2's w, the clip flags,
+// is 0).
+void list_corner(out WindowVertex to, ref<Projected> vertex)
+{
+    ref<Sent> sent = ref<Sent>(vertex);
+    to.st          = sent.stq;
+    to.rgbaq       = sent.rgba;
+    to.xyz         = sent.xyz;
+}
+
+void main(layout(address = 0) inout Frame frame,
+          layout(xtop, vif_base = 40, vif_offset = 306) inout Batch batch,
+          layout(address = 652) inout Windows windows,
+          layout(address = 954, spill) inout Scratch scratch,
+          layout(address = 16, spill) inout WorkArea work)
+{
+    // Phase 1: transform, judge and project every vertex in place.
+    for (inout Vertex v : batch.vertices)
+    {
+        vec3 pos   = v.pos.xyz;
+        vec2 st    = v.st.xy;
+        vec4 color = v.color;
+
+        // 1e-20 in w: a w of any real size absorbs it, but one that cancels to exactly 0 (a
+        // vertex in the eye's plane) keeps Q = 1 / w finite.
+        vec4 clip_pos = vec4(pos, 1.0) * frame.view_projection;
+        clip_pos.w    = clip_pos.w + 1.0e-20;
+
+        clipflags judged = clipw(clip_pos.xyz * frame.clip_scale, clip_pos.w);
+        float q          = 1.0 / clip_pos.w;
+        vec3 projected   = frame.gs_offset + clip_pos.xyz * q * frame.gs_scale;
+
+        ref<Projected> p = ref<Projected>(v);
+        p.clip           = clip_pos;
+        p.xyz            = ftoi4(projected);
+        p.flags          = clipbits(judged);
+        p.rgba           = ftoi0(color);
+        p.stq            = vec4(st * q, q, 0.0);
+    }
+
+    // Phase 2: the vertices as triangles.
+    qword tag                = frame.triangle_tag;
+    ref<WindowVertex> cursor = open_window(frame, windows, tag);
+    int16 room               = kWindowVertices;
+    ref<Projected> a         = ref<Projected>(batch.vertices);
+    int16 left               = batch.count;
+
+    while (left > 0)
+    {
+        // Room for the most a clipped triangle fans out to: five planes leave at most eight
+        // corners, six triangles.
+        if (room < 18)
+        {
+            close_window(frame, windows, room);
+            cursor = open_window(frame, windows, tag);
+            room   = kWindowVertices;
+        }
+
+        ref<Projected> b = a + 1;
+        ref<Projected> c = a + 2;
+        int16 fa         = a.flags;
+        int16 fb         = b.flags;
+        int16 fc         = c.flags;
+
+        if ((fa | fb | fc) == 0)
+        {
+            list_corner(cursor[0], a);
+            list_corner(cursor[1], b);
+            list_corner(cursor[2], c);
+            cursor += 3;
+            room -= 3;
+        }
+        else if ((fa & fb & fc) == 0)
+        {
+            // Corners outside different planes: the clipper decides. Every corner outside one
+            // plane (a flag all three share) is wholly outside it and dropped.
+            clip_triangle(cursor, room, a, b, c);
+        }
+
+        a += 3;
+        left -= 3;
+    }
+
+    close_window(frame, windows, room);
+
+    // A batch may kick no window: the null tag still ends the program only once the last kick is out.
+    xgkick(frame.null_tag);
+}

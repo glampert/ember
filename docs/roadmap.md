@@ -172,7 +172,7 @@ D-31). The renderer slice it needs is pulled forward from M3.
       runs in host tests with a memcpy drain.*
 - [x] `vif` encoders (shared with host tests). *With GIF and DMA tag encoders and an interim
       `dma::ChainBuilder`; `ember-vif` mirrors them in M4.*
-- [ ] `vu::ProgramManager` with passthrough, clipper and a test Static program.
+- [x] `vu::ProgramManager` with passthrough, clipper and a test Static program.
 - [ ] `vram::Allocator`; image upload path.
 - [ ] Minimal 2D (sprites, rects, debug font).
 - [x] PC: Vulkan device, swapchain, frame contexts, pipelines, uploads.

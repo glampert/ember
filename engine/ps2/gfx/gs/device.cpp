@@ -27,7 +27,7 @@
 #include "ember/engine/time/time.hpp"
 
 #include <ee_regs.h>   // R_EE_*: VIF1, GIF and DMAC register addresses
-#include <kernel.h>    // SetGsCrt, GsGetIMR, GsPutIMR, SyncDCache, InvalidDCache, _GetGsDxDyOffset
+#include <kernel.h>    // SetGsCrt, GsGetIMR, GsPutIMR, _GetGsDxDyOffset
 #include <rom0_info.h> // GetRomName
 #include <syscallnr.h> // __NR__GetGsDxDyOffset
 
@@ -399,8 +399,7 @@ void Device::upload_image(std::span<const Qword> pixels, u32 block, u32 width_64
     chain.end();
 
     // The pixels are REF'd: written back here, the chain by send_chain.
-    const u8* const begin = static_cast<const u8*>(static_cast<const void*>(pixels.data()));
-    SyncDCache(const_cast<u8*>(begin), const_cast<u8*>(begin + pixels.size_bytes()));
+    sys::write_back(pixels);
 
     dma::send_chain(dma::Channel::Gif, chain.written());
     dma::wait(dma::Channel::Gif, "GIF DMA (an image upload)");
@@ -648,7 +647,7 @@ EMBER_COLD_FN bool read_band(u32 page, Psm psm, u32 width, u32 y, u32 rows, std:
         return false;
     }
 
-    InvalidDCache(target.data(), target.data() + target.size());
+    sys::invalidate_dcache(target);
 
     *R_EE_VIF1_STAT = 0;
     write_privileged(kBusDirAddress, busdir(false));

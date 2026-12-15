@@ -27,6 +27,7 @@
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/ps2/sys/iop/irx.hpp"
+#include "ember/engine/ps2/sys/sync.hpp"
 #include "ember/engine/time/time.hpp"
 
 #include <iopcontrol.h>
@@ -167,7 +168,7 @@ EMBER_COLD_FN void read_module_name(const smod_mod_info_t& info, char (&name)[kM
         return;
     }
 
-    SyncDCache(s_name_buffer, s_name_buffer + kModuleNameBytes);
+    sys::write_back(std::span{ s_name_buffer });
     SifRpcReceiveData_t receive{};
     if (SifRpcGetOtherData(&receive, info.name, s_name_buffer, kModuleNameBytes, 0) >= 0)
     {

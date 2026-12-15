@@ -10,9 +10,9 @@
 #include "ember/engine/assert.hpp"
 #include "ember/engine/ps2/gfx/dma/tag.hpp"
 #include "ember/engine/ps2/gfx/wait.hpp"
+#include "ember/engine/ps2/sys/sync.hpp"
 
 #include <ee_regs.h> // R_EE_*: register addresses
-#include <kernel.h>  // SyncDCache
 
 namespace ember::gfx::dma
 {
@@ -49,12 +49,6 @@ void clear_status(Channel channel)
     *R_EE_D_STAT = 1u << static_cast<u32>(channel);
 }
 
-void write_back(const void* begin, usize bytes)
-{
-    const u8* const start = static_cast<const u8*>(begin);
-    SyncDCache(const_cast<u8*>(start), const_cast<u8*>(start + bytes));
-}
-
 } // namespace
 
 void send_normal(Channel channel, std::span<const Qword> data)
@@ -62,7 +56,7 @@ void send_normal(Channel channel, std::span<const Qword> data)
     EMBER_ASSERT(!busy(channel));
     EMBER_ASSERT(!data.empty() && data.size() <= kMaxTagQwords);
 
-    write_back(data.data(), data.size_bytes());
+    sys::write_back(data);
     clear_status(channel);
 
     const Registers reg = registers(channel);
@@ -76,7 +70,7 @@ void send_chain(Channel channel, std::span<const Qword> chain)
     EMBER_ASSERT(!busy(channel));
     EMBER_ASSERT(!chain.empty());
 
-    write_back(chain.data(), chain.size_bytes());
+    sys::write_back(chain);
     clear_status(channel);
 
     const Registers reg = registers(channel);
@@ -112,7 +106,7 @@ void receive_vif1(std::span<Qword> data)
     EMBER_ASSERT(!data.empty() && data.size() <= kMaxTagQwords);
 
     // Dirty lines of the target written back now cannot land over the DMA'd bytes later.
-    write_back(data.data(), data.size_bytes());
+    sys::write_back(data);
     clear_status(Channel::Vif1);
 
     const Registers reg = registers(Channel::Vif1);

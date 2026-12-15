@@ -111,6 +111,9 @@ Four witnesses differ: PC, PCSX2, ps2link and real hardware. Hardware is the jud
   the tag buffer**, never the data its REF tags point at: anything the CPU wrote and a chain REFs
   needs its own `SyncDCache`. PCSX2 has no data cache, so only a console shows it (CLUT uploads
   drew nothing but untextured fills). (quake2-ps2 ps2-platform)
+- Ember code calls `sys::write_back(span)` and `sys::invalidate_dcache(span)`
+  (`engine/ps2/sys/sync.hpp`), not `SyncDCache`/`InvalidDCache` directly: any span, any element
+  type, and `<kernel.h>` stays out of the callers.
 - Data the IOP DMA'd into EE RAM is read through the uncached mirror (`addr | 0x20000000`) or after
   an invalidate; the cache may hold old lines. (LESSONS_LEARNED ch. 16)
 - Streaming-heap moves call `SyncDCache` on the destination; see memory.md.

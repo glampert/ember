@@ -199,6 +199,16 @@ proofs are in performance.md.
   image reader. PCSX2's hardware renderer can return stale targets:
   if a capture looks wrong only there, ask for a software-renderer run.
 - **The splash:** `--splash-ms 3000` holds it 3 s (shown before the IOP boots, D-56).
+- **VU1 programs** (D-59): `VuPrograms.*` and `VuFrameConstants.*` test the program manager and
+  the frame constants on both platforms with fake programs (the REF + MPG uploads a bind writes,
+  evictions, init's fit checks). In PCSX2, `VuStaticTest.*`, `VuCanvasTriangles.*` and
+  `VuPassthrough.*` run the real programs and read VU1 data memory (`0x1100C000`) or VRAM back:
+  StaticTest's clipped fans against an EE copy of the clipper's algorithm, canvas batches in both
+  double-buffer halves with no FLUSH. VU1's integer stores write 16 bits zero-extended into the
+  lane: read an `int16` lane as `s16`. **Check the build's exit status before a run**: a VUSL
+  change that no longer fits micro memory fails only the VU step, and the previous ELF still runs
+  (a seeded defect "passed" that way). PCSX2 runs a program to its end at MSCAL, so a missing
+  null-tag kick or a double-buffer overrun shows only on a console.
 - **Pipelined vs serial frames** (D-58): PS2 frames are pipelined by default; `--serial-frames`
   waits for each chain before the next is built. Pair a pipelined frame log with a serial one of
   the same build (performance.md). The display list's unit tests (`DisplayList.*`) run on both
@@ -231,7 +241,8 @@ proofs are in performance.md.
   `VIF1_STAT VEW=1`, `VPU_STAT VBS1=1`, "last MSCAL was 1024"). Each dumps within about a second and
   names `report_stall` <- `gfx::dma::wait` <- `dma::Frames::wait_idle` <- `Frames::kick` <-
   `Backend::submit` <- `Renderer::end_frame` (with pipelined frames, the next frame's kick meets
-  the stall). **`vu-stall` needs PCSX2's
+  the stall; GCC may inline `Frames::kick` into `submit`, which then calls `wait_idle` itself). The
+  VU1 part names the program at the last MSCAL and describes both double-buffer halves. **`vu-stall` needs PCSX2's
   MTVU off** (`[EmuCore/Speedhacks] vuThread = false`, under the ini backup rule): with the VU thread
   on, PCSX2 blocks the EE behind a VU1 that never ends, so no EE code runs and the watchdog never
   fires. A console's EE keeps running.

@@ -19,8 +19,8 @@
 #if EMBER_PLATFORM_PS2
     #include "ember/engine/ps2/gfx/dma/frames.hpp"
 
-    #include <kernel.h> // SyncDCache
-#endif                  // EMBER_PLATFORM_PS2
+    #include "ember/engine/ps2/sys/sync.hpp"
+#endif // EMBER_PLATFORM_PS2
 
 #include <cstring>
 
@@ -393,8 +393,7 @@ EMBER_TEST(DisplayList, ScratchpadDrainMatchesMemcpy)
     Restarts restarts{ &list };
 
     // Dirty lines over the ring would land on the DMA'd chain when written back.
-    u8* const begin = static_cast<u8*>(static_cast<void*>(s_other_ring));
-    SyncDCache(begin, begin + sizeof(s_other_ring));
+    sys::write_back(std::span{ s_other_ring });
 
     list.init(dma::scratchpad(), dma::scratchpad_drain(), { &restart, &restarts });
     dma::ChainRing hardware{ s_other_ring };

@@ -1,0 +1,129 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: vu_memory.vush
+// Brief: The VU1 data memory map every program shares (qword addresses), rendering.md §1.4:
+//
+//          0-15      the frame constants (Frame), unpacked by vu::write_frame_constants
+//          16-39     the running program's work area: spills, kept by no program across another
+//          40-651    the VIF1 double buffer (BASE 40, OFFSET 306): a batch at XTOP
+//          652-953   the two output windows, kept alternating across batches
+//          954-956   the scratch of programs that draw through the windows
+//          957-1007  the clipper's ping-pong buffers
+//          1008-1023 the clipper's saved registers and spills (clipper.vush)
+//
+//        Each program binds these at their addresses as main's parameters. The EE's side is
+//        engine/ps2/gfx/vu/layout.hpp, checked against the headers oxide-vusl generates
+//        (engine/ps2/gfx/vu/programs.cpp).
+//
+// Ported from doom3-bfg-ps2: src/ps2/renderer/vu1progs/vu_memory.vush (docs/reuse.md).
+// ================================================================================================
+#pragma once
+
+// Qwords 0-11 of 0-15: written by the EE once a frame (vu::FrameConstants, which must match it
+// qword for qword). The clipper's parameters ride in spare w lanes.
+struct Frame
+{
+    layout(row_major) mat4 view_projection; // the rows, with the guard band's screen scale applied
+    vec3  gs_scale;                         // clip / w to GS window units (12.4 by ftoi4)
+    float clip_shrink;                      // 1 - vu::kClipShrink
+    vec3  gs_offset;                        // the picture's centre, and the depth range's middle
+    float clip_distance;                    // vu::kClipDistanceScale
+    vec3  clip_scale;                       // the guard band judgement scale (xy), 1 for z
+    float pad0;
+    int16 window;                           // the window the next packet opens, kept across batches
+    int16 window_step;                      // the signed step to the other window
+    qword null_tag;                         // NLOOP 0, EOP 1: the drain guard a program kicks last
+    qword triangle_tag;                     // StaticTest's drawing tag; NLOOP and EOP are the program's
+    vec4  canvas_scale;                     // CanvasTriangles: canvas pixels to window units (xy)
+    vec4  canvas_offset;                    // ...and the window position of the canvas's top-left corner
+};
+
+// A batch vertex after phase 1, in place of the vertex the EE sent: the clip-space position,
+// XYZ2 with w the vertex's six clip flags (clipbits(), 0 inside the guard band), the colour
+// bytes as PACKED RGBAQ, and the PACKED ST with Q.
+struct Projected
+{
+    vec4  clip;
+    ivec3 xyz;
+    int16 flags;
+    ivec4 rgba;
+    vec4  stq;
+};
+
+// The same qwords, as they are sent: raw moves, since the colour words are integers an FMAC
+// operation would flush as denormals.
+struct Sent
+{
+    qword clip;
+    qword xyz;
+    qword rgba;
+    qword stq;
+};
+
+// The two output windows (652-953): a drawing tag, then ST (with Q), RGBAQ and XYZ2 per vertex.
+// A program fills one, kicks it and continues in the other; an XGKICK stalls while the previous
+// transfer runs, so the window being written has always drained. Frame.window keeps them
+// alternating across batches: the window a batch writes first is the one the previous batch's
+// last kick drained.
+const int16 kWindowVertices = 50;
+
+struct WindowVertex
+{
+    qword st;
+    qword rgbaq;
+    qword xyz;
+};
+
+struct Window
+{
+    qword        tag;
+    WindowVertex vertices[50];
+};
+
+struct Windows
+{
+    Window windows[2];
+};
+
+// A window vertex's XYZ2 as its coordinates and ADC flag.
+struct WindowCorner
+{
+    qword st;
+    qword rgbaq;
+    ivec3 xyz;
+    int16 adc;
+};
+
+// A clipped corner, projected into a window vertex.
+struct ClipVertex
+{
+    vec3  stq;
+    float pad;
+    ivec4 rgba;
+    ivec3 xyz;
+    int16 adc;
+};
+
+// Qwords 954-956, after window B: where a program keeps values that do not fit in its registers.
+struct Scratch
+{
+    qword q[3];
+};
+
+// The clipper's ping-pong buffers (957-1007): three qwords a corner, the first again after the
+// last. A (corners 0-7) holds 7 corners plus the wrap, B (8-16) 8: five planes add at most one
+// corner each to a triangle while a corner is kept exactly when its distance is >= 0, which holds
+// with the near plane at least vu::kClipMinNear from the eye. A pass that cuts writes the other
+// buffer, so the passes that cut write B, A, B, A and B.
+struct Corner
+{
+    vec4 pos;
+    vec4 col;
+    vec4 uv;
+};
+
+struct ClipBuffers
+{
+    Corner corners[17];
+};

@@ -118,8 +118,9 @@ many of them (see testing.md): validate GS display, texture-precision and cohere
   emitted packet counts, types and payload sizes. A variable-output VU loop must emit well-formed
   GIF packets, including deliberate empty completion tags (NLOOP 0, EOP 1).
 - Memory the in-flight chain reads must stay untouched until `chain_done`: state blocks are per
-  drawing context, texture copies wait for the fence, a program's MPG chain is rewritten only after
-  idle. Resetting a cursor inside a helper can overwrite an earlier draw; reserve storage first.
+  drawing context, texture copies wait for the fence. Program uploads REF code that never changes
+  (`vu::ProgramManager::bind` writes them into the frame's list, D-59), so nothing of theirs is
+  rewritten. Resetting a cursor inside a helper can overwrite an earlier draw; reserve storage first.
 - Device init resets/claims VIF1 and GIF along with the GS (CSR reset alone stalled PATH2 DIRECT).
 - **Every wait on the graphics path goes through gfx's wait helpers** (`dma::wait`, `dma::Frames`'
   kicks and `wait_idle`, the fromSPR drain,

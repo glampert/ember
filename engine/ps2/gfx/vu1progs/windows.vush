@@ -1,0 +1,38 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: windows.vush
+// Brief: Opening, closing and kicking the output windows (vu_memory.vush), for the programs that
+//        draw through them.
+//
+// Ported from doom3-bfg-ps2: src/ps2/renderer/vu1progs/world.vush (docs/reuse.md).
+// ================================================================================================
+#pragma once
+
+#include "vu_memory.vush"
+
+// Starts a packet in the next window: its drawing tag, then the cursor.
+ref<WindowVertex> open_window(inout Frame frame, inout Windows windows, qword tag)
+{
+    ref<Window> window = ref<Window>(windows, frame.window);
+    window.tag         = tag;
+    return ref<WindowVertex>(window.vertices);
+}
+
+// Patches the window's tag with the vertices written (NLOOP, EOP set), kicks it and moves to the
+// other window; an empty window is not sent.
+void close_window(inout Frame frame, inout Windows windows, int16 room)
+{
+    int16 written = kWindowVertices - room;
+
+    if (written != 0)
+    {
+        ref<Window> window = ref<Window>(windows, frame.window);
+        int16 step         = frame.window_step;
+
+        window.tag.x       = written + 0x8000;
+        frame.window       = int16(window) + step;
+        frame.window_step  = -step;
+        xgkick(window);
+    }
+}
