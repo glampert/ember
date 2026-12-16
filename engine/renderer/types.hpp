@@ -6,8 +6,11 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/containers/pool.hpp"
 #include "ember/engine/math/types.hpp"
 #include "ember/engine/types.hpp"
+
+#include <span>
 
 namespace ember::renderer
 {
@@ -91,6 +94,11 @@ struct Config
     // PS2: build frame N+1 while frame N draws (D-58); false waits for each frame's chain before
     // the next is built (--serial-frames), for profiling and debugging. The PC ignores it.
     bool pipelined_frames = true;
+
+    // How many textures and palettes can exist at once (fixed at init). On the PS2 each palette
+    // keeps a CLUT slot of 4 blocks at the top of texture VRAM.
+    u16 max_textures = 128;
+    u16 max_palettes = 32;
 };
 
 // A 2D vertex: position in pixels (origin at the top-left corner, y down) and a colour with
@@ -103,15 +111,141 @@ struct CanvasVertex
 
 static_assert(sizeof(CanvasVertex) == 12);
 
-// Canvas capacity per frame. Fixed storage: no containers or heap before milestone M1.
+// Canvas capacity per frame: triangle vertices, sprites (rects included), and commands (each run of
+// triangles or of sprites between the other kind).
 constexpr u32 kMaxCanvasVertices = 3 * 256;
+constexpr u32 kMaxCanvasSprites = 256;
+constexpr u32 kMaxCanvasCommands = 256;
 
-// One frame as the backend consumes it. Engine-internal.
+// A rectangle: position and size (canvas pixels, or texels for a sprite's uv).
+struct Rect
+{
+    f32 x = 0.0f;
+    f32 y = 0.0f;
+    f32 width = 0.0f;
+    f32 height = 0.0f;
+};
+
+// ---- Textures and palettes (rendering.md §2.1) -------------------------------------------------
+
+enum class TextureFormat : u8
+{
+    Rgba32,   // 4 bytes a texel: R, G, B, A (A 0x80 = 1.0)
+    Indexed8, // a byte a texel: an index into a Palette; at least 128 texels wide
+    // Later (M4): Indexed4 (16-entry palettes), Rgba5551, mipmaps.
+};
+
+enum class TextureFilter : u8
+{
+    Nearest,
+    Bilinear, // an indexed texture filters after the palette lookup, as the GS does
+};
+
+enum class TextureAddress : u8
+{
+    Repeat,
+    Clamp,
+};
+
+// A texture's pixels are borrowed: they stay alive and unchanged until destroy_texture returns
+// (the PS2 uploads from them again whenever its texture cache brings the texture back). 16-byte
+// aligned; width and height powers of two from 8 to 1024.
+struct TextureDesc
+{
+    TextureFormat format = TextureFormat::Rgba32;
+    u16 width = 0;
+    u16 height = 0;
+    std::span<const u8> pixels;
+};
+
+// A palette entry or texel colour in the cooked format's scale on every platform (D-8, D-61):
+// alpha 0x80 = 1.0, up to 0xFF (about 2.0), what the GS stores. Vertex colours (Color) stay native.
+struct PaletteColor
+{
+    u8 r = 0;
+    u8 g = 0;
+    u8 b = 0;
+    u8 a = 0;
+
+    // From a native Color: the identity on PS2; the PC halves its alpha, rounding.
+    static constexpr PaletteColor from_color(Color color)
+    {
+#if EMBER_PLATFORM_PS2
+        return { color.r, color.g, color.b, color.a };
+#else  // EMBER_PLATFORM_PS2
+        return { color.r, color.g, color.b, static_cast<u8>((color.a * 128u + 127u) / 255u) };
+#endif // EMBER_PLATFORM_PS2
+    }
+
+    // Back to a native Color, alpha above 1.0 clamped.
+    constexpr Color to_color() const
+    {
+#if EMBER_PLATFORM_PS2
+        return { r, g, b, a > 0x80 ? static_cast<u8>(0x80) : a };
+#else  // EMBER_PLATFORM_PS2
+        return { r, g, b, a >= 0x80 ? static_cast<u8>(0xFF) : static_cast<u8>((a * 255u + 64u) / 128u) };
+#endif // EMBER_PLATFORM_PS2
+    }
+};
+
+constexpr u32 kPaletteColors = 256;
+
+struct TextureRecord;
+struct PaletteRecord;
+using TextureId = Handle<TextureRecord>;
+using PaletteId = Handle<PaletteRecord>;
+
+// A sprite on the Canvas: `uv` in texels of its texture (an Indexed8 one needs `palette`); `color`
+// modulates the texels (native scale: Color::opaque is 1.0). An invalid texture draws a rect of
+// `color`.
+struct Sprite
+{
+    TextureId texture = {};
+    PaletteId palette = {};
+    Rect dst = {};
+    Rect uv = {};
+    Color color = Color::opaque(255, 255, 255);
+    TextureFilter filter = TextureFilter::Nearest;
+    TextureAddress address_u = TextureAddress::Clamp;
+    TextureAddress address_v = TextureAddress::Clamp;
+};
+
+// ---- A frame, as the backend consumes it (engine-internal) -------------------------------------
+
+constexpr u32 kNoTexture = 0xFFFFFFFFu;
+
+// A sprite with its handles resolved to backend indices (kNoTexture: untextured).
+struct DrawSprite
+{
+    u32 texture = kNoTexture;
+    u32 palette = kNoTexture;
+    Rect dst = {};
+    Rect uv = {};
+    Color color = {};
+    TextureFilter filter = TextureFilter::Nearest;
+    TextureAddress address_u = TextureAddress::Clamp;
+    TextureAddress address_v = TextureAddress::Clamp;
+};
+
+enum class CanvasCommandType : u8
+{
+    Triangles, // vertices [first, first + count)
+    Sprites,   // sprites [first, first + count)
+};
+
+struct CanvasCommand
+{
+    CanvasCommandType type = CanvasCommandType::Triangles;
+    u32 first = 0;
+    u32 count = 0;
+};
+
 struct FrameData
 {
     Color clear_color;
-    const CanvasVertex* vertices;
-    u32 vertex_count; // A multiple of 3: a triangle list.
+    std::span<const CanvasVertex> vertices; // triangle lists: multiples of 3
+    std::span<const DrawSprite> sprites;
+    std::span<const CanvasCommand> commands; // in drawing order
 };
 
 } // namespace ember::renderer

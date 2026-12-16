@@ -51,6 +51,14 @@ public:
     // could not be read.
     bool capture_displayed(Image& out);
 
+    // Textures and palettes at the renderer's indices (its pools' slots), validated by the
+    // renderer. create_texture: false when the platform cannot hold it (logged).
+    bool create_texture(u32 index, const TextureDesc& desc);
+    void destroy_texture(u32 index); // outside a frame; the pixels are the caller's on return
+    void create_palette(u32 index);
+    void update_palette(u32 index, std::span<const PaletteColor, kPaletteColors> colors);
+    void destroy_palette(u32 index);
+
     // The drawing size in pixels: the canvas's coordinate space (PC: from PcResolution, updated at
     // begin_frame).
     u16 width() const { return m_width; }

@@ -2,13 +2,18 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: renderer.hpp
-// Brief: The platform-independent renderer API, in its first, minimal form: a clear colour and
-//        2D triangles on a Canvas. It is the start of the API in docs/architecture/rendering.md
-//        §2.1 (same names); views, models, lights and textures arrive with milestones M3 to M5.
+// Brief: The platform-independent renderer API, in its first form: a clear colour, and 2D on a
+//        Canvas (triangles, sprites, rects) with textures and palettes. It is the start of the API
+//        in docs/architecture/rendering.md §2.1 (same names); views, models and lights arrive with
+//        R3 and later milestones.
 //
+//   const TextureId tex = renderer.create_texture({ TextureFormat::Indexed8, 128, 128, pixels });
+//   const PaletteId pal = renderer.create_palette(colors);
 //   renderer.begin_frame();
 //   renderer.set_clear_color(Color::opaque(32, 32, 64));
 //   renderer.canvas().triangles(vertices);
+//   renderer.canvas().sprite({ .texture = tex, .palette = pal, .dst = { 10, 10, 128, 128 },
+//                              .uv = { 0, 0, 128, 128 } });
 //   renderer.end_frame(); // draws and presents
 //
 // The display mode is the Config's, changed between frames with set_display(); request_capture()
@@ -26,7 +31,19 @@
 namespace ember::renderer
 {
 
-// 2D drawing in pixels. Records into fixed storage until the frame ends.
+// The renderer's records behind TextureId and PaletteId: what a handle names.
+struct TextureRecord
+{
+    TextureDesc desc;
+};
+
+struct PaletteRecord
+{
+};
+
+// 2D drawing in pixels, in the order it is recorded. Records into fixed storage until the frame
+// ends; past a capacity (kMaxCanvasVertices, kMaxCanvasSprites, kMaxCanvasCommands) drawing is
+// dropped with one warning per frame.
 class Canvas final
 {
 public:
@@ -34,18 +51,29 @@ public:
     Canvas(const Canvas&) = delete;
     Canvas& operator=(const Canvas&) = delete;
 
-    // Adds a triangle list (vertices.size() must be a multiple of 3). Triangles past the frame's
-    // capacity (kMaxCanvasVertices) are dropped with one warning per frame.
+    // Adds a triangle list (vertices.size() must be a multiple of 3).
     void triangles(std::span<const CanvasVertex> vertices);
 
+    // A textured rectangle (renderer/types.hpp's Sprite), or an untextured one: rect().
+    void sprite(const Sprite& sprite);
+    void rect(const Rect& dst, Color color);
+
     std::span<const CanvasVertex> vertices() const { return m_vertices; }
+    std::span<const Sprite> sprites() const { return m_sprites; }
+    std::span<const CanvasCommand> commands() const { return m_commands; }
     bool overflowed() const { return m_overflowed; }
 
     // Called by the renderer at the start of each frame.
     void reset();
 
 private:
+    // Extends the last command when it is of `type`, else starts one; false when full.
+    bool add_command(CanvasCommandType type, u32 first, u32 count);
+    void overflow(const char* what);
+
     FixedArray<CanvasVertex, kMaxCanvasVertices> m_vertices;
+    FixedArray<Sprite, kMaxCanvasSprites> m_sprites;
+    FixedArray<CanvasCommand, kMaxCanvasCommands> m_commands;
     bool m_overflowed = false;
 };
 
@@ -85,13 +113,36 @@ public:
     void set_clear_color(Color color) { m_clear_color = color; }
     Canvas& canvas() { return m_canvas; }
 
+    // ---- Textures and palettes ----
+
+    // An invalid handle when the description is not drawable or the textures are all taken
+    // (logged). Outside begin_frame/end_frame: the next frame can draw it.
+    TextureId create_texture(const TextureDesc& desc);
+    // Outside a frame. On return the texture's pixels are the caller's again (the PS2 waits for a
+    // chain still uploading from them).
+    void destroy_texture(TextureId texture);
+    bool texture_valid(TextureId texture) const { return m_textures.contains(texture); }
+
+    // A palette's 256 colours, in the GS scale (PaletteColor). Updates may come at any time, in or
+    // out of a frame: the next frame drawn uses them.
+    PaletteId create_palette();
+    PaletteId create_palette(std::span<const PaletteColor, kPaletteColors> colors);
+    void update_palette(PaletteId palette, std::span<const PaletteColor, kPaletteColors> colors);
+    void destroy_palette(PaletteId palette);
+
     // The drawing size: the canvas's coordinate space (PS2: 640 by the mode's lines).
     u16 width() const { return m_backend.width(); }
     u16 height() const { return m_backend.height(); }
 
 private:
+    // The canvas's sprites with their handles resolved, for the backend.
+    void resolve_sprites();
+
     Backend m_backend;
     Canvas m_canvas;
+    Pool<TextureRecord> m_textures;
+    Pool<PaletteRecord> m_palettes;
+    FixedArray<DrawSprite, kMaxCanvasSprites> m_draw_sprites;
     Config m_config;
     DisplayConfig m_display;
     Image* m_capture = nullptr;

@@ -214,17 +214,16 @@ bool write_png(const Image& image, const char* path)
 
 bool write_capture(const Image& image, const char* name)
 {
-    sys::fs::ResolvedPath folder;
-    if (!sys::fs::resolve(kCaptureDirectory, folder) ||
-        (!sys::fs::directory_exists(folder) && !sys::fs::make_directory(folder)))
-    {
-        log::error(log::Channel::Renderer, "Could not make %s for capture %s", kCaptureDirectory, name);
-        return false;
-    }
-
+    // The file's write makes user/captures, and on PC the game's per-user folder itself, when
+    // they do not exist yet (sys::fs makes parent folders on a file's first write).
     char path[96];
     std::snprintf(path, sizeof(path), "%s/%s.png", kCaptureDirectory, name);
-    return write_png(image, path);
+    if (!write_png(image, path))
+    {
+        log::error(log::Channel::Renderer, "Could not write capture %s", path);
+        return false;
+    }
+    return true;
 }
 
 } // namespace ember::renderer

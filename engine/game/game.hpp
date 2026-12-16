@@ -16,6 +16,7 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/assert.hpp"
 #include "ember/engine/game/input_hook.hpp"
 #include "ember/engine/renderer/renderer.hpp"
 #include "ember/engine/types.hpp"
@@ -112,7 +113,18 @@ public:
     bool quit_requested() const { return m_quit_requested; }
     int exit_code() const { return m_exit_code; }
 
+    // The renderer, from init() through shutdown(): textures and palettes are created and destroyed
+    // there, outside frames.
+    renderer::Renderer& renderer() const
+    {
+        EMBER_ASSERT_MSG(m_renderer != nullptr, "the renderer is reachable from Game::init() on");
+        return *m_renderer;
+    }
+
 private:
+    friend int run(Game& game, int argc, char** argv);
+
+    renderer::Renderer* m_renderer = nullptr;
     bool m_quit_requested = false;
     int m_exit_code = 0;
 };

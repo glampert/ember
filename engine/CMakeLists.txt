@@ -19,6 +19,9 @@ add_library(ember_engine STATIC
     ps2/gfx/dma/display_list.cpp
     ps2/gfx/vu/frame_constants.cpp
     ps2/gfx/vu/program_manager.cpp
+    ps2/gfx/vram/allocator.cpp
+    ps2/gfx/vram/texture_cache.cpp
+    ps2/gfx/vram/use_plan.cpp
     mem/allocator.cpp
     mem/allocator_large.cpp
     mem/allocator_small.cpp
@@ -146,8 +149,8 @@ else()
             SOURCES
                 pc/renderer/vk/shaders/canvas.vert
                 pc/renderer/vk/shaders/canvas.frag
-                pc/renderer/vk/shaders/splash.vert
-                pc/renderer/vk/shaders/splash.frag
+                pc/renderer/vk/shaders/sprite.vert
+                pc/renderer/vk/shaders/sprite.frag
                 pc/renderer/vk/shaders/present.vert
                 pc/renderer/vk/shaders/present.frag)
         target_link_libraries(ember_engine PRIVATE ember_volk ember_vma)

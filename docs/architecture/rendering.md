@@ -354,40 +354,67 @@ qw 957..1023 the clipper's ping-pong buffers, saved registers and spills
 ### 1.5 VRAM and the texture cache
 
 ```cpp
-namespace ember::gfx::vram {
+namespace ember::gfx::vram {                    // engine/ps2/gfx/vram/, host-safe
 enum class Granularity : u8 { Block, Page };     // 256 B / 8 KiB
-struct Allocation { u32 block; u32 blocks; u16 slot; u16 generation; };
-class Allocator {
+class Allocator {                                // free ranges of blocks
 public:
-    void init(u32 begin_block, u32 end_block);
-    Allocation allocate(u32 blocks, Granularity granularity);
-    void free(Allocation allocation);
+    bool take(u32 blocks, Granularity granularity, bool from_top, u32& out_block);
+    void give(u32 block, u32 blocks);
 };
-
-class TextureCache {                    // EE RAM is the home; VRAM is a per-pass staging area
+class UsePlan {                                  // a frame's uses in draw order, next uses
 public:
-    void begin_plan();
-    void plan_use(TextureId texture, u32 draw_index);
-    void commit(dma::DisplayList& list);              // upload in draw order; evict furthest-next-use
-    StateBlockRef bind(TextureId texture, u32 draw_index);
-    const CacheStats& stats() const;                  // uploads, repacks, mid-pass evictions
+    bool add(u32 texture);
+    void advance();
+    u32 next_use(u32 texture);                   // linked lazily, the first time a frame asks
+};
+struct TextureImage { std::span<const Qword> pixels; gs::Psm psm; u32 width, height, buffer_width, footprint; };
+class TextureCache {                             // EE RAM is the home; VRAM is a per-frame staging area
+public:
+    void reset(u32 begin_block, u32 end_block);  // init and every mode restart: nothing resident
+    void add(u32 texture, const TextureImage& image);
+    void begin_frame();
+    void plan_use(u32 texture);                  // the frame's textures, in draw order
+    void commit(dma::DisplayList& list);         // before any draw: uploads, evictions, a repack
+    Placement bind(dma::DisplayList& list, u32 texture); // each draw, in the planned order
+    const CacheStats& stats() const;
 };
 }
+// gs/texture_layout.hpp: texture_footprint_blocks (from the far corner), texture_buffer_width (TBW)
 ```
 
-Textures stay resident in EE RAM. VRAM holds only what the current pass needs.
+Textures stay resident in EE RAM (the game's pixels, borrowed: D-61). VRAM holds what the frame
+draws with, between the frame buffers and the CLUT slots.
 
-**Per-pass plan.** Each pass first plans its textures in draw order, then makes them resident:
+**Per-frame plan.** Each frame first plans its textures in draw order, then `commit` makes them
+resident:
 1. Textures that are already resident stay where they are.
-2. If the new set will not fit around them, the arena empties and takes the planned set in
+2. If the missing ones will not fit as things stand, every texture the frame does not plan leaves.
+3. If they still cannot be placed around the ones staying, the arena empties and takes the plan in
    order. This is counted as a repack.
-3. If the set does not fit even in an empty arena, textures are evicted mid-pass. The victim is
-   the texture whose next use in the plan is furthest away (Belady's choice).
+4. If the plan does not fit even in an empty arena (an overflow), the missing textures come in as
+   their draws do: `bind` evicts the texture whose next use is furthest away (Belady's choice, from
+   `UsePlan`), never the current draw's.
 
-This is safe because the GS runs the chain in order and every upload is preceded by `FLUSHA`.
+This is safe because the GS runs the chain in order and every upload is preceded by `FLUSHA`. A
+texture larger than the arena draws untextured, counted as a fallback.
 
-**State blocks.** A state block that the chain already REFs is never rewritten. A texture that
-moves gets a fresh state block from a pool.
+**Uploads** are written into the frame's list: `FLUSHA`, a CNT with DIRECT carrying the transfer's
+A+D setup (BITBLTBUF, TRXPOS, TRXREG, TRXDIR) and the first IMAGE tag, then the pixels REF'd from
+EE memory by DIRECT in chunks of up to 32767 qwords (an IMAGE tag's NLOOP), the last tag ending the
+packet; a TEXFLUSH after each burst. A texture of a page or more is placed on a page, a smaller one
+on any block; its size is the far-corner block (`texture_footprint_blocks`).
+
+**Palettes** (CLUT slots) sit above the arena: `Config::max_palettes` slots of 4 blocks (a 16 x 16
+PSMCT32 CLUT in CSM1 order), always resident. A palette changed since the last frame is uploaded at
+the start of the next frame's chain (chain N has finished by then), and every indexed TEX0 loads
+its CLUT (CLD=1, D-60).
+
+**Counters** (the frame log): `tex uploads`, `tex upload kib`, `tex evictions`, `tex pass
+evictions`, `tex repacks`, `tex overflows`, `tex fallbacks`, `tex resident kib`.
+
+**Not yet:** state blocks for 3D materials (R3) take a fresh block when their texture moves; a state
+block the chain already REFs is never rewritten. Streaming from packages (M4) replaces borrowed
+pixels with the asset system's copies.
 
 **Rules carried over from the earlier ports:**
 - TBW must be even for PSMT8/PSMT4.
@@ -538,7 +565,8 @@ public:
 
 class Canvas {  // 2D: sprites, bitmap text, rects (HUD, menus, ImGui backend)
 public:
-    void sprite(TextureId texture, const Rect& dst, const Rect& uv, Color color);
+    void triangles(std::span<const CanvasVertex> vertices);
+    void sprite(const Sprite& sprite);   // texture, palette, dst, uv (texels), color, filter, address
     void rect(const Rect& dst, Color color);
     void text(FontId font, Vec2 position, Color color, const char* fmt, ...) EMBER_PRINTF_FMT(5, 6);
     void set_scissor(const Rect& rect);
@@ -554,6 +582,13 @@ public:
     void end_frame();                                        // cull → sort → plan textures → build → kick
     void set_display_mode(const DisplaySettings& settings);  // applied at the next frame boundary
     const FrameStats& stats() const;
+
+    // Textures and palettes (R1, D-61): outside frames, the pixels borrowed until destroy.
+    TextureId create_texture(const TextureDesc& desc);       // Rgba32 or Indexed8, powers of two
+    void destroy_texture(TextureId texture);
+    PaletteId create_palette(std::span<const PaletteColor, 256> colors);
+    void update_palette(PaletteId palette, std::span<const PaletteColor, 256> colors); // next frame
+    void destroy_palette(PaletteId palette);
 };
 }
 ```
@@ -636,13 +671,20 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
   (§1.2): each frame is one chain of a DIRECT block (the environment and the clear), the VU1 frame
   constants (§1.4), then the canvas triangles in batches of up to 75 vertices through
   `ps2/gfx/vu1progs/canvas_triangles.vusl` (bound once a frame; each batch unpacked inline at TOPS,
-  then MSCAL, with no FLUSH between them), and the FLUSH/FINISH terminator. Frames are pipelined (D-58): the next frame's kick shows this one
+  then MSCAL, with no FLUSH between them), and the FLUSH/FINISH terminator. Canvas commands draw in
+  their order: sprites and rects as A+D packets through Passthrough (so they stay ordered with the
+  triangle batches on PATH1), their textures planned and committed by the texture cache (§1.5) and
+  changed palettes uploaded at the chain's start. Frames are pipelined (D-58): the next frame's kick shows this one
   (double-buffered, or the 32/16 copy). Alpha-blended with `(Cs - Cd) * As + Cd`.
 - **PC** (`engine/pc/renderer/vk/backend.cpp`, on §1.8's types): the canvas triangles into the
   render target from the frame's upload buffer (`shaders/canvas.{vert,frag}`, the same blend
-  equation), then the present pass (`shaders/present.{vert,frag}`). The splash is the same
-  512×192 index image and CSM1 CLUT as on PS2, drawn by `shaders/splash.{vert,frag}` (an
-  `R8_UINT` index texture read through a 256×1 palette) at a whole multiple of 1:1. Shaders compile with `glslc` (`ember_add_shaders`). A
+  equation), then the present pass (`shaders/present.{vert,frag}`). Sprites, rects and the splash
+  draw through `shaders/sprite.{vert,frag}`, which maps pixels to texels as the GS does, fetches and
+  addresses texels itself (Repeat, Clamp) and filters an indexed texture after its palette lookup;
+  texels and palettes stay in the GS scale and the shader rescales alpha (D-61). Textures are
+  resident images (`R8_UINT` or RGBA8), palettes 256×1 images rewritten in the frame after an
+  update. The splash is the same 512×192 index image and CSM1 CLUT as on PS2, drawn at a whole
+  multiple of 1:1. Shaders compile with `glslc` (`ember_add_shaders`). A
   `sys::Window` that was never initialized runs the backend headless, as the unit tests do.
 - `Color` alpha is stored in the platform's native scale (`kColorAlphaOpaque`: 0x80 on the GS,
   0xFF on PC), built with `Color::opaque`/`Color::translucent`, so no backend converts it (D-27).
@@ -657,7 +699,7 @@ The rest of M3 builds two samples (roadmap R1-R6); each phase's plan fills in it
 - **Palette textures.** `Indexed8` textures with `Palette`s the game rewrites every frame. On PS2 each
   palette has a CLUT slot uploaded at frame start, and every indexed TEX0 uses CLD=1; on PC an
   `R8_UINT` index image and a 256×1 palette, filtered after the lookup as the GS filters (the
-  splash's pipeline becomes this one).
+  sprite pipeline, which the splash's became). Built in R1 (§1.5, §2.5).
 - **Per-texel lighting by palette** (`samples/bump-cube`). A normal map is 256 palette normals
   (k-means) and an index per texel. Each frame the EE lights the palette normals in a face's
   tangent space into that face's palette: alpha the relief's share of the diffuse light (0x40 = 1),

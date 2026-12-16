@@ -12,7 +12,8 @@ class HelloTriangle final : public ember::game::Game
 {
 public:
     ember::game::Config config() const override;                 // title, size (defaults: "Ember", 640x448)
-    bool init() override;                                        // optional; false exits with code 1
+    bool init() override;                                        // optional; false exits with code 1;
+                                                                 // renderer() is reachable from here (textures)
     void update(const ember::game::FrameInfo& frame) override;   // frame.index, frame.dt
     void render(ember::renderer::Renderer& renderer) override;   // clear colour, canvas triangles
     void shutdown() override;                                    // optional

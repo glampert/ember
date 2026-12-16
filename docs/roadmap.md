@@ -181,16 +181,18 @@ The rest of M3 builds towards two samples modelled on maxsdk's `examples/bump` a
 per-frame palettes, and a displacement-mapped cube. Every feature they use is an engine feature on
 both platforms. Each phase gets its own plan.
 
-- [ ] **R1. Textures, VRAM and per-frame palettes** (`vram::Allocator`; image upload path).
-  - `gfx::vram::Allocator` (host-safe) over the device's texture range.
-  - `renderer::Texture`: `Rgba32` and `Indexed8`, uploaded through the frame's list (PATH2 IMAGE
-    after FLUSHA, TEXFLUSH), the source reusable at its fence.
-  - `renderer::Palette`: 256 colours written every frame; on PS2 a CLUT slot each, the changed
-    ones uploaded at frame start; one CLD policy (CLD=1 on every indexed TEX0).
-  - PC: `R8_UINT` index images and 256×1 palettes, filtered after the lookup as the GS does; the
-    splash pipeline merges into this path.
-- [ ] **R2. Minimal 2D and the debug overlay** (sprites, rects, debug font).
-  - Canvas sprites, rects and `text()`, the font from the debug screen's 8×8 glyphs.
+- [x] **R1. Textures, VRAM, the texture cache, per-frame palettes and sprites** (`vram::Allocator`;
+      image upload path).
+  - `gfx::vram::Allocator`, `UsePlan` and `TextureCache` (host-safe; rendering.md §1.5): textures
+    live in EE RAM, each frame plans them in draw order and commits (uploads, evictions, repacks),
+    mid-frame evictions by the furthest next use; uploads REF the pixels through the frame's list.
+  - `Renderer::create_texture` (`Rgba32`, `Indexed8`), palettes (`create_palette`,
+    `update_palette`; CLUT slots above the arena, CLD=1), `Canvas::sprite` and `rect` with
+    `TextureFilter` and `TextureAddress` (moved in from R2).
+  - PC: one sprite pipeline that maps texels as the GS does and filters after the palette lookup;
+    the splash pipeline merged into it. `samples/texture-test --verify` on both platforms (D-61).
+- [ ] **R2. Minimal 2D and the debug overlay** (debug font).
+  - Canvas `text()`, the font from the debug screen's 8×8 glyphs.
   - `Renderer::stats()`: fps and frame time on both platforms.
   - An overlay helper for samples (title, mode, fps, frame time, counters).
 - [ ] **R3. Lit, textured, multi-pass 3D.**
@@ -247,6 +249,8 @@ both platforms. Each phase gets its own plan.
 - [ ] More texture formats: `Indexed4` (PSMT4, 16-entry palettes) and `Rgba5551` (PSMCT16; the GS
       has no 565, so RGB565 sources become 5551 at cook time); mipmaps (each level's TBP/TBW in
       MIPTBP1/2). `renderer::Texture`'s format enum is laid out for them in R1.
+- [ ] `Renderer::update_texture`: rewriting a texture's pixels (the PS2 cache re-uploads it, after
+      the chains that REF the old ones).
 - [ ] `ember-mesh` (static and skinned meshes, VU batch partitioning, `.eanm` animations).
 - [ ] `ember-world` (graybox `.ewld`/`.ecol`, spawns from glTF `extras`).
 - [ ] `ember-pack` (with optional miniz); `ember-cook` (incremental cache).

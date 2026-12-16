@@ -36,7 +36,9 @@
 #include "ember/engine/ps2/gfx/dma/frames.hpp"
 #include "ember/engine/ps2/gfx/gs/device.hpp"
 #include "ember/engine/ps2/gfx/gs/gif.hpp"
+#include "ember/engine/ps2/gfx/gs/texture_layout.hpp"
 #include "ember/engine/ps2/gfx/vif/vif.hpp"
+#include "ember/engine/ps2/gfx/vram/texture_cache.hpp"
 #include "ember/engine/ps2/gfx/vu/layout.hpp"
 #include "ember/engine/ps2/gfx/vu/program_code.hpp"
 #include "ember/engine/ps2/gfx/vu/programs.hpp"
@@ -60,6 +62,7 @@ namespace
 namespace gs = gfx::gs;
 namespace dma = gfx::dma;
 namespace vif = gfx::vif;
+namespace vram = gfx::vram;
 namespace vu = gfx::vu;
 namespace canvas = vusl::CanvasTriangles;
 
@@ -81,6 +84,20 @@ constexpr u32 kChainRingBytes = 256 * 1024;
 // The DIRECT block that opens a frame: the environment and the clear.
 constexpr u32 kFrameStateQwords = 48;
 
+// A texture as the backend keeps it: what the cache uploads.
+struct Texture
+{
+    vram::TextureImage image;
+    u32 width_log2 = 0;
+    u32 height_log2 = 0;
+    bool indexed = false;
+    bool live = false;
+};
+
+// A palette: its CLUT (16 x 16 PSMCT32 in CSM1 order) as the frame uploads it.
+constexpr u32 kClutQwords = 64;
+constexpr u32 kClutBlocks = 4;
+
 struct State
 {
     gs::Device device;
@@ -88,6 +105,20 @@ struct State
     vu::ProgramManager programs;
     vu::FrameConstants frame_constants;
     vu::ProgramStats reported; // the program stats at the last frame's counters
+
+    // Textures (the texture cache, rendering.md §1.5) and palettes (CLUT slots at the top of the
+    // texture range, always resident; D-61).
+    Array<Texture> textures;
+    vram::TextureCache cache;
+    mem::UniquePtr<Qword[]> cluts; // max_palettes x kClutQwords
+    Array<u8> palette_live;
+    Array<u8> palette_dirty;
+    u32 clut_base = 0; // the first palette's CLUT block
+
+    // Canvas pixels to window coordinates (the frame constants' canvas mapping, for sprites).
+    f32 canvas_scale_y = 1.0f;
+    f32 origin_x = 0.0f;
+    f32 origin_y = 0.0f;
     gs::DisplayMode pending_mode;
     bool mode_pending = false;
     bool pipelined = true;
@@ -157,6 +188,9 @@ void init_frame_mapping(const gs::Device& device, u32 canvas_height)
     const f32 y_scale = static_cast<f32>(device.height()) / static_cast<f32>(canvas_height);
     vu::set_canvas_mapping(frame, { 1.0f, y_scale },
                            { static_cast<f32>(device.origin_x()), static_cast<f32>(device.origin_y()) });
+    s_state.canvas_scale_y = y_scale;
+    s_state.origin_x = static_cast<f32>(device.origin_x());
+    s_state.origin_y = static_cast<f32>(device.origin_y());
     vu::set_view_projection(frame, Mat4::identity(), vu::viewport(device));
 
     // Gouraud-shaded, alpha-blended triangles: one GIF tag per batch, RGBAQ + XYZ2 per vertex. The
@@ -226,6 +260,227 @@ void draw_batch(dma::DisplayList& list, u32 entry, const CanvasVertex* vertices,
     }
 
     list.mscal(entry);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Textures and palettes
+
+// VRAM for the device's mode: the CLUT slots at the top of the texture range, the cache's arena
+// below them. Nothing is resident afterwards, and every palette uploads again.
+void reset_texture_vram(const gs::Device& device)
+{
+    const gs::VramLayout& layout = device.layout();
+    const u32 clut_blocks = s_state.palette_live.size() * kClutBlocks;
+    s_state.clut_base = layout.texture_end_block - clut_blocks;
+    s_state.cache.reset(layout.texture_begin_block, s_state.clut_base);
+
+    for (u8& dirty : s_state.palette_dirty)
+    {
+        dirty = 1;
+    }
+}
+
+u32 clut_block(u32 palette)
+{
+    return s_state.clut_base + palette * kClutBlocks;
+}
+
+// The changed palettes' CLUTs into VRAM, at the chain's start: chain N has finished before chain
+// N + 1's uploads run, so no draw in flight reads them.
+void upload_palettes(dma::DisplayList& list)
+{
+    for (u32 palette = 0; palette < s_state.palette_live.size(); ++palette)
+    {
+        if (s_state.palette_live[palette] == 0 || s_state.palette_dirty[palette] == 0)
+        {
+            continue;
+        }
+        s_state.palette_dirty[palette] = 0;
+
+        constexpr u32 kQwords = 6 + kClutQwords;
+        gs::GifWriter writer{ list.cnt(kQwords, vif::kNop, vif::direct(kQwords)) };
+        writer.begin_ad();
+        writer.set(gs::Reg::BitBltBuf, gs::bitbltbuf(0, 0, gs::Psm::Ct32, clut_block(palette), 1, gs::Psm::Ct32));
+        writer.set(gs::Reg::TrxPos, gs::trxpos(0, 0, 0, 0));
+        writer.set(gs::Reg::TrxReg, gs::trxreg(16, 16));
+        writer.set(gs::Reg::TrxDir, gs::trxdir(gs::TransferDir::HostToLocal));
+        writer.end_ad();
+        writer.tag(gs::image_tag(kClutQwords, false));
+        const std::span<Qword> data = writer.reserve(kClutQwords);
+        std::memcpy(data.data(), &s_state.cluts[palette * kClutQwords], kClutQwords * 16);
+        writer.finish();
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Sprites: A+D packets through Passthrough, so they stay ordered with the triangle batches on PATH1
+
+// Consecutive sprites gather into one packet: an A+D tag, then 9 registers a textured sprite.
+constexpr u32 kSpritePacketQwords = vu::kInputHalfQwords;
+constexpr u32 kSpriteRegisters = 9;
+
+alignas(16) static Qword s_sprite_packet[kSpritePacketQwords];
+
+struct SpriteBatch
+{
+    u32 registers = 0; // A+D qwords after the tag
+    u32 entry = 0;     // Passthrough's MSCAL address, once bound this frame
+    bool bound = false;
+};
+
+void flush_sprites(dma::DisplayList& list, SpriteBatch& batch)
+{
+    if (batch.registers == 0)
+    {
+        return;
+    }
+    if (!batch.bound)
+    {
+        batch.entry = s_state.programs.bind(list, vu::Program::Passthrough);
+        batch.bound = true;
+    }
+
+    const gs::GifTag tag = gs::ad_tag(batch.registers, true);
+    s_sprite_packet[0].dw[0] = tag.lo;
+    s_sprite_packet[0].dw[1] = tag.hi;
+
+    const u32 qwords = 1 + batch.registers;
+    const std::span<Qword> out =
+        list.unpack(vif::UnpackFormat::V4_32, qwords, 0, vif::kNop, vif::UnpackAddress::AddTops);
+    std::memcpy(out.data(), s_sprite_packet, qwords * 16);
+    list.mscal(batch.entry);
+    batch.registers = 0;
+}
+
+void put(SpriteBatch& batch, gs::Reg reg, u64 value)
+{
+    Qword& q = s_sprite_packet[1 + batch.registers++];
+    q.dw[0] = value;
+    q.dw[1] = static_cast<u64>(reg);
+}
+
+// Canvas pixels to 12.4 window coordinates, rounded.
+u32 window_x(f32 x)
+{
+    const f32 window = (s_state.origin_x + x) * 16.0f + 0.5f;
+    return window <= 0.0f ? 0 : static_cast<u32>(window);
+}
+
+u32 window_y(f32 y)
+{
+    const f32 window = (s_state.origin_y + y * s_state.canvas_scale_y) * 16.0f + 0.5f;
+    return window <= 0.0f ? 0 : static_cast<u32>(window);
+}
+
+// Texels to 12.4 UV at the texel's centre (texel centres sit at +0.5, pixel centres at integers).
+u32 texel_uv(f32 texels)
+{
+    const f32 uv = texels * 16.0f + 8.0f;
+    return uv <= 0.0f ? 0 : static_cast<u32>(uv);
+}
+
+gs::Wrap to_wrap(TextureAddress address)
+{
+    return address == TextureAddress::Repeat ? gs::Wrap::Repeat : gs::Wrap::Clamp;
+}
+
+void draw_sprite(dma::DisplayList& list, SpriteBatch& batch, const DrawSprite& sprite)
+{
+    // A texture the cache must upload first goes after the sprites gathered so far.
+    const bool textured = sprite.texture != kNoTexture;
+    if (textured && !s_state.cache.resident(sprite.texture))
+    {
+        flush_sprites(list, batch);
+    }
+
+    vram::Placement at;
+    if (textured)
+    {
+        at = s_state.cache.bind(list, sprite.texture);
+    }
+
+    if (batch.registers + kSpriteRegisters > kSpritePacketQwords - 1)
+    {
+        flush_sprites(list, batch);
+    }
+
+    // A rect's colour is drawn as it is; a textured sprite's modulates, where the GS takes RGB 0x80
+    // as 1.0: 255 becomes 0x80, so Color::opaque(255, 255, 255) leaves the texels as they are.
+    // Alpha is native already (0x80 = 1.0).
+    const auto modulating = [](u8 value)
+    {
+        return static_cast<u8>((value * 128u + 127u) / 255u);
+    };
+    const Color color = sprite.color;
+    const u64 rgbaq = at.resident ? gs::rgbaq(modulating(color.r), modulating(color.g), modulating(color.b), color.a)
+                                  : gs::rgbaq(color.r, color.g, color.b, color.a);
+    const u32 x0 = window_x(sprite.dst.x);
+    const u32 y0 = window_y(sprite.dst.y);
+    const u32 x1 = window_x(sprite.dst.x + sprite.dst.width);
+    const u32 y1 = window_y(sprite.dst.y + sprite.dst.height);
+
+    if (!at.resident)
+    {
+        put(batch, gs::Reg::Prim, gs::prim({ .type = gs::PrimType::Sprite, .blend = true }));
+        put(batch, gs::Reg::Rgbaq, rgbaq);
+        put(batch, gs::Reg::Xyz2, gs::xyz(x0, y0, 0));
+        put(batch, gs::Reg::Xyz2, gs::xyz(x1, y1, 0));
+        return;
+    }
+
+    const Texture& texture = s_state.textures[sprite.texture];
+    gs::Tex0 tex0;
+    tex0.block = at.block;
+    tex0.width_64 = texture.image.buffer_width;
+    tex0.psm = texture.image.psm;
+    tex0.width_log2 = texture.width_log2;
+    tex0.height_log2 = texture.height_log2;
+    tex0.rgba = true;
+    tex0.function = gs::TexFunction::Modulate;
+    if (texture.indexed)
+    {
+        tex0.clut_block = clut_block(sprite.palette);
+        tex0.clut_psm = gs::Psm::Ct32;
+        tex0.clut_load = gs::ClutLoad::Load; // CLD=1 on every indexed TEX0 (D-60)
+    }
+
+    const bool bilinear = sprite.filter == TextureFilter::Bilinear;
+    gs::Tex1 tex1;
+    tex1.mag = bilinear ? gs::MagFilter::Linear : gs::MagFilter::Nearest;
+    tex1.min = bilinear ? gs::MinFilter::Linear : gs::MinFilter::Nearest;
+
+    put(batch, gs::Reg::Tex0, gs::tex0(tex0));
+    put(batch, gs::Reg::Tex1, gs::tex1(tex1));
+    put(batch, gs::Reg::Clamp, gs::clamp(to_wrap(sprite.address_u), to_wrap(sprite.address_v)));
+    put(batch, gs::Reg::Prim,
+        gs::prim({ .type = gs::PrimType::Sprite, .textured = true, .blend = true, .coords = gs::TexCoords::Uv }));
+    put(batch, gs::Reg::Rgbaq, rgbaq);
+    put(batch, gs::Reg::Uv, gs::uv(texel_uv(sprite.uv.x), texel_uv(sprite.uv.y)));
+    put(batch, gs::Reg::Xyz2, gs::xyz(x0, y0, 0));
+    put(batch, gs::Reg::Uv, gs::uv(texel_uv(sprite.uv.x + sprite.uv.width), texel_uv(sprite.uv.y + sprite.uv.height)));
+    put(batch, gs::Reg::Xyz2, gs::xyz(x1, y1, 0));
+}
+
+// The frame's textures, planned in the order its sprites draw them, then committed.
+void plan_textures(dma::DisplayList& list, const FrameData& frame)
+{
+    vram::TextureCache& cache = s_state.cache;
+    cache.begin_frame();
+    for (const CanvasCommand& command : frame.commands)
+    {
+        if (command.type != CanvasCommandType::Sprites)
+        {
+            continue;
+        }
+        for (u32 i = command.first; i < command.first + command.count; ++i)
+        {
+            if (frame.sprites[i].texture != kNoTexture)
+            {
+                cache.plan_use(frame.sprites[i].texture);
+            }
+        }
+    }
+    cache.commit(list);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -397,11 +652,39 @@ void set_dump_context()
     debug::gpu::set_context(dump_context);
 }
 
+bool init_textures(const Config& config)
+{
+    const u32 max_textures = config.max_textures;
+    const u32 max_palettes = config.max_palettes;
+    if (!s_state.textures.init(max_textures, mem::Tag::Textures) ||
+        !s_state.cache.init(max_textures, kMaxCanvasSprites, mem::Tag::Textures) ||
+        !s_state.palette_live.init(max_palettes, mem::Tag::Textures) ||
+        !s_state.palette_dirty.init(max_palettes, mem::Tag::Textures))
+    {
+        return false;
+    }
+    s_state.textures.resize(max_textures);
+    s_state.palette_live.resize(max_palettes);
+    s_state.palette_dirty.resize(max_palettes);
+    s_state.cluts = mem::make_unique<Qword[]>(mem::Tag::Textures, max_palettes * kClutQwords, mem::Alignment::Align16);
+    return true;
+}
+
+void shutdown_textures()
+{
+    s_state.cluts.reset();
+    s_state.palette_dirty.shutdown();
+    s_state.palette_live.shutdown();
+    s_state.cache.shutdown();
+    s_state.textures.shutdown();
+}
+
 // After the device came up (init, or a restart that reset VU1 and the paths): micro memory is
 // unknown, so the first frame's binds upload what it draws with.
 void start_drawing(u32 canvas_lines)
 {
     s_state.programs.invalidate();
+    reset_texture_vram(s_state.device);
     init_frame_mapping(s_state.device, canvas_lines);
 }
 
@@ -433,8 +716,11 @@ bool Backend::init(const Config& config, sys::Window& /*window*/)
     s_state.pipelined = config.pipelined_frames;
     s_state.show_pending = false;
 
-    if (!vu::init_programs(s_state.programs))
+    if (!vu::init_programs(s_state.programs) || !init_textures(config))
     {
+        shutdown_textures();
+        shutdown_textures();
+        s_state.programs.shutdown();
         s_state.frames.shutdown();
         s_state.device.shutdown();
         return false;
@@ -530,28 +816,52 @@ void Backend::submit(const FrameData& frame, Image* capture)
     send_fault(list, debug::gpu::take_fault());
 #endif // EMBER_ENABLE_GPU_DUMP
 
-    if (frame.vertex_count >= 3)
+    upload_palettes(list);
+    plan_textures(list, frame);
+
+    // The canvas, in its order: triangle batches through CanvasTriangles, sprites through
+    // Passthrough.
+    u32 triangles_entry = 0;
+    bool triangles_bound = false;
+    SpriteBatch sprites;
+    for (const CanvasCommand& command : frame.commands)
     {
-        const u32 entry = s_state.programs.bind(list, vu::Program::CanvasTriangles);
+        if (command.type == CanvasCommandType::Sprites)
+        {
+            for (u32 i = command.first; i < command.first + command.count; ++i)
+            {
+                draw_sprite(list, sprites, frame.sprites[i]);
+            }
+            continue;
+        }
+
+        flush_sprites(list, sprites);
+        if (!triangles_bound)
+        {
+            triangles_entry = s_state.programs.bind(list, vu::Program::CanvasTriangles);
+            triangles_bound = true;
 
 #if EMBER_ENABLE_GPU_DUMP
-        // An injected endless loop stays the program the dumps name.
-        s_last_program = s_last_program == kLoopAddress ? s_last_program : entry;
+            // An injected endless loop stays the program the dumps name.
+            s_last_program = s_last_program == kLoopAddress ? s_last_program : triangles_entry;
 #endif // EMBER_ENABLE_GPU_DUMP
+        }
 
+        const CanvasVertex* const vertices = frame.vertices.data() + command.first;
         u32 done = 0;
-        while (done < frame.vertex_count)
+        while (done < command.count)
         {
-            const u32 count = next_triangle_batch(frame.vertex_count - done, kMaxBatchVertices);
+            const u32 count = next_triangle_batch(command.count - done, kMaxBatchVertices);
             if (count == 0)
             {
                 break;
             }
 
-            draw_batch(list, entry, frame.vertices + done, count);
+            draw_batch(list, triangles_entry, vertices + done, count);
             done += count;
         }
     }
+    flush_sprites(list, sprites);
 
     // The next frame draws into the other buffer; this one is shown once its chain has drawn.
     const u32 drawn = s_state.device.finish_drawing();
@@ -588,6 +898,16 @@ void Backend::submit(const FrameData& frame, Image* capture)
     EMBER_PROFILE_COUNTER("vu evictions", programs.evictions - s_state.reported.evictions);
     EMBER_PROFILE_COUNTER("vu upload qwords", programs.upload_qwords - s_state.reported.upload_qwords);
     s_state.reported = programs;
+
+    const vram::CacheStats& textures = s_state.cache.stats();
+    EMBER_PROFILE_COUNTER("tex uploads", textures.uploads);
+    EMBER_PROFILE_COUNTER("tex upload kib", textures.upload_qwords / 64);
+    EMBER_PROFILE_COUNTER("tex evictions", textures.evictions);
+    EMBER_PROFILE_COUNTER("tex pass evictions", textures.pass_evictions);
+    EMBER_PROFILE_COUNTER("tex repacks", textures.repacks);
+    EMBER_PROFILE_COUNTER("tex overflows", textures.overflows);
+    EMBER_PROFILE_COUNTER("tex fallbacks", textures.fallbacks);
+    EMBER_PROFILE_COUNTER("tex resident kib", textures.resident_blocks / 4);
 #endif // EMBER_ENABLE_PROFILER
 
     if (capture != nullptr)
@@ -613,6 +933,76 @@ bool Backend::capture_displayed(Image& out)
         return false;
     }
     return true;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Textures and palettes
+
+bool Backend::create_texture(u32 index, const TextureDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.textures.size() && !s_state.textures[index].live);
+
+    const gs::Psm psm = desc.format == TextureFormat::Indexed8 ? gs::Psm::T8 : gs::Psm::Ct32;
+    Texture& texture = s_state.textures[index];
+    texture.image.pixels = { static_cast<const Qword*>(static_cast<const void*>(desc.pixels.data())),
+                             desc.pixels.size() / 16 };
+    texture.image.psm = psm;
+    texture.image.width = desc.width;
+    texture.image.height = desc.height;
+    texture.image.buffer_width = gs::texture_buffer_width(psm, desc.width);
+    texture.image.footprint = gs::texture_footprint_blocks(psm, desc.width, desc.height);
+    texture.width_log2 = gs::log2_of(desc.width);
+    texture.height_log2 = gs::log2_of(desc.height);
+    texture.indexed = desc.format == TextureFormat::Indexed8;
+    texture.live = true;
+
+    // The cache REFs the pixels from here on: what the D-cache holds of them goes to memory now.
+    sys::write_back(desc.pixels);
+    s_state.cache.add(index, texture.image);
+    return true;
+}
+
+void Backend::destroy_texture(u32 index)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.textures.size() && s_state.textures[index].live);
+
+    // A chain in flight may still upload from the pixels: they are the caller's once it is done.
+    if (s_state.frames.in_flight())
+    {
+        drain_frames();
+    }
+    s_state.cache.remove(index);
+    s_state.textures[index] = {};
+}
+
+void Backend::create_palette(u32 index)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.palette_live.size());
+    std::memset(static_cast<void*>(&s_state.cluts[index * kClutQwords]), 0, kClutQwords * 16);
+    s_state.palette_live[index] = 1;
+    s_state.palette_dirty[index] = 1;
+}
+
+void Backend::update_palette(u32 index, std::span<const PaletteColor, kPaletteColors> colors)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.palette_live.size() && s_state.palette_live[index] != 0);
+
+    // CSM1: in every 32 entries the two middle groups of 8 swap places (gs-renderer.md).
+    u32* const clut = static_cast<u32*>(static_cast<void*>(&s_state.cluts[index * kClutQwords]));
+    for (u32 i = 0; i < kPaletteColors; ++i)
+    {
+        const PaletteColor& c = colors[i];
+        clut[gs::csm1_index(i)] = static_cast<u32>(c.r) | static_cast<u32>(c.g) << 8 | static_cast<u32>(c.b) << 16 |
+                                  static_cast<u32>(c.a) << 24;
+    }
+    s_state.palette_dirty[index] = 1;
+}
+
+void Backend::destroy_palette(u32 index)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.palette_live.size());
+    s_state.palette_live[index] = 0;
+    s_state.palette_dirty[index] = 0;
 }
 
 } // namespace ember::renderer

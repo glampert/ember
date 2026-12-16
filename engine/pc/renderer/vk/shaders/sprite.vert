@@ -1,20 +1,22 @@
 // ================================================================================================
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
-// File: splash.vert
-// Brief: The boot splash's rectangle, centred in the target: six vertices made from
-//        gl_VertexIndex, no vertex buffer. Passes texel coordinates for splash.frag.
+// File: sprite.vert
+// Brief: A canvas sprite's rectangle (renderer::Canvas::sprite and rect, and the boot splash): six
+//        vertices made from gl_VertexIndex, no vertex buffer. sprite.frag maps each pixel to its
+//        texel from the same constants.
 // ================================================================================================
 #version 450
 
 layout(push_constant) uniform Constants
 {
-    vec4 rect;         // x, y, width, height in canvas pixels
-    vec2 pixel_to_ndc; // 2 / canvas size
-    vec2 image_size;   // in texels
+    vec4 rect;         // x, y, width, height in target pixels
+    vec4 uv;           // x, y, width, height in texels
+    vec4 color;        // the modulating colour, 0 to 1
+    vec2 pixel_to_ndc; // 2 / target size
+    vec2 texture_size; // in texels
+    ivec4 mode;        // x: 0 untextured, 1 RGBA, 2 indexed; y: bilinear; z, w: clamp in u, v
 } constants;
-
-layout(location = 0) out vec2 out_texel;
 
 const vec2 kCorners[6] = vec2[](vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
                                 vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0));
@@ -25,5 +27,4 @@ void main()
     const vec2 position = constants.rect.xy + corner * constants.rect.zw;
 
     gl_Position = vec4(position * constants.pixel_to_ndc - 1.0, 0.0, 1.0);
-    out_texel = corner * constants.image_size;
 }

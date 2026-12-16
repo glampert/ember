@@ -1,0 +1,411 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: texture_tests.cpp
+// Brief: Textures, palettes and sprites through renderer::Renderer on both platforms (D-61), each
+//        frame captured and probed: RGBA sprites with nearest filtering, Repeat and Clamp; an
+//        indexed sprite and its palette changed between frames; bilinear filtering after the
+//        palette lookup; six 512 x 512 textures, more than 32/32's texture VRAM holds, drawn twice
+//        each (the PS2's texture cache evicts and uploads mid-frame); a texture destroyed and its
+//        slot used again; descriptions refused. The PC runs headless and skips without a Vulkan
+//        device, as the PcBackend tests do.
+// ================================================================================================
+
+#include "ember/engine/log.hpp"
+#include "ember/engine/renderer/renderer.hpp"
+#include "ember/engine/sys/window.hpp"
+#include "ember/engine/test/test.hpp"
+
+#if EMBER_PLATFORM_PC
+    #include "ember/engine/pc/gfx/vk/device.hpp"
+#endif // EMBER_PLATFORM_PC
+
+using namespace ember;
+using namespace ember::renderer;
+
+namespace
+{
+
+static Renderer s_renderer;
+static sys::Window s_window;
+
+// ---- Test pixels (16-byte aligned, alive for the whole run: textures borrow them) ---------------
+
+// 8 x 8 RGBA: red in columns 0-3, blue in 4-7, alpha 0x80 (1.0).
+alignas(16) static u8 s_checker[8 * 8 * 4];
+
+// 128 x 8 indexed: each texel's index is its column.
+alignas(16) static u8 s_ramp[128 * 8];
+
+// 128 x 8 indexed: 0 in columns 0-63, 1 in 64-127.
+alignas(16) static u8 s_halves[128 * 8];
+
+// 512 x 512 indexed, all 0: six textures share it (each its own palette's colour).
+alignas(16) static u8 s_shared[512 * 512];
+
+void make_pixels()
+{
+    for (u32 y = 0; y < 8; ++y)
+    {
+        for (u32 x = 0; x < 8; ++x)
+        {
+            u8* texel = &s_checker[(y * 8 + x) * 4];
+            texel[0] = x < 4 ? 255 : 0;
+            texel[1] = 0;
+            texel[2] = x < 4 ? 0 : 255;
+            texel[3] = 0x80;
+        }
+        for (u32 x = 0; x < 128; ++x)
+        {
+            s_ramp[y * 128 + x] = static_cast<u8>(x);
+            s_halves[y * 128 + x] = x < 64 ? 0 : 1;
+        }
+    }
+}
+
+bool available(const char* test)
+{
+#if EMBER_PLATFORM_PC
+    static int s_gpu = -1;
+    if (s_gpu < 0)
+    {
+        gfx::vk::Device device;
+        s_gpu = device.init(gfx::vk::DeviceConfig{}) ? 1 : 0;
+        device.shutdown();
+    }
+    if (s_gpu == 0)
+    {
+        log::info(log::Channel::Renderer, "%s: skip: no Vulkan device", test);
+        return false;
+    }
+#else
+    (void)test;
+#endif // EMBER_PLATFORM_PC
+    return true;
+}
+
+// A renderer for one test: NTSC 32/32 with 16-bit depth (on PS2, 162 pages of texture VRAM).
+struct Session
+{
+    bool ok = false;
+
+    Session()
+    {
+        make_pixels();
+        Config config;
+        config.display.standard = VideoStandard::Ntsc;
+#if EMBER_PLATFORM_PC
+        config.gpu_validation = true;
+#endif // EMBER_PLATFORM_PC
+        ok = s_renderer.init(config, s_window);
+    }
+
+    ~Session() { s_renderer.shutdown(); }
+};
+
+struct Rgb
+{
+    u8 r;
+    u8 g;
+    u8 b;
+};
+
+Rgb pixel(const Image& image, u32 x, u32 y)
+{
+    const u8* p = image.pixels().data() + (static_cast<usize>(y) * image.width + x) * 3;
+    return { p[0], p[1], p[2] };
+}
+
+bool near(const Image& image, u32 x, u32 y, Rgb want, u32 tolerance = 3)
+{
+    const Rgb got = pixel(image, x, y);
+    const auto close = [tolerance](u8 a, u8 b)
+    {
+        return (a > b ? a - b : b - a) <= static_cast<int>(tolerance);
+    };
+    const bool match = close(got.r, want.r) && close(got.g, want.g) && close(got.b, want.b);
+    if (!match)
+    {
+        log::warning(log::Channel::Renderer, "pixel %u,%u is %u,%u,%u, not %u,%u,%u", x, y, got.r, got.g, got.b, want.r,
+                     want.g, want.b);
+    }
+    return match;
+}
+
+template<typename Draw>
+void frame(Image& capture, Draw draw)
+{
+    s_renderer.begin_frame();
+    s_renderer.set_clear_color(Color::opaque(0, 0, 0));
+    draw(s_renderer.canvas());
+    s_renderer.request_capture(capture);
+    s_renderer.end_frame();
+}
+
+void solid_palette(PaletteColor (&palette)[kPaletteColors], u8 r, u8 g, u8 b)
+{
+    for (PaletteColor& color : palette)
+    {
+        color = { r, g, b, 0x80 };
+    }
+}
+
+} // namespace
+
+EMBER_TEST(Textures, PaletteColorScales)
+{
+    const PaletteColor opaque = PaletteColor::from_color(Color::opaque(10, 20, 30));
+    EMBER_CHECK_EQ(opaque.a, 0x80);
+    EMBER_CHECK_EQ(opaque.r, 10);
+    EMBER_CHECK(opaque.to_color().a == kColorAlphaOpaque);
+
+    // Above 1.0 (a lit palette's alpha) clamps back to opaque.
+    const PaletteColor bright{ 1, 2, 3, 0xF0 };
+    EMBER_CHECK(bright.to_color().a == kColorAlphaOpaque);
+}
+
+EMBER_TEST(Textures, RefusedDescriptions)
+{
+    if (!available("Textures.RefusedDescriptions"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    // Not a power of two; an Indexed8 narrower than 128; the wrong size of pixels.
+    EMBER_CHECK(!s_renderer.create_texture({ TextureFormat::Rgba32, 12, 8, { s_checker, 12 * 8 * 4 } }).is_valid());
+    EMBER_CHECK(!s_renderer.create_texture({ TextureFormat::Indexed8, 64, 8, { s_ramp, 64 * 8 } }).is_valid());
+    EMBER_CHECK(!s_renderer.create_texture({ TextureFormat::Rgba32, 8, 8, { s_checker, 10 } }).is_valid());
+}
+
+EMBER_TEST(Textures, RgbaSpritesNearestRepeatAndClamp)
+{
+    if (!available("Textures.RgbaSpritesNearestRepeatAndClamp"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+    const TextureId checker =
+        s_renderer.create_texture({ TextureFormat::Rgba32, 8, 8, { s_checker, sizeof(s_checker) } });
+    EMBER_REQUIRE(checker.is_valid());
+
+    Image capture;
+    frame(capture,
+          [&](Canvas& canvas)
+          {
+              // Four pixels a texel.
+              canvas.sprite({ .texture = checker, .dst = { 0, 0, 32, 8 }, .uv = { 0, 0, 8, 8 } });
+              // A texel a pixel over 32 texels: repeating, then clamped.
+              canvas.sprite({ .texture = checker,
+                              .dst = { 0, 16, 32, 8 },
+                              .uv = { 0, 0, 32, 8 },
+                              .address_u = TextureAddress::Repeat });
+              canvas.sprite({ .texture = checker, .dst = { 0, 32, 32, 8 }, .uv = { 0, 0, 32, 8 } });
+              canvas.rect({ 40, 0, 8, 8 }, Color::opaque(0, 255, 0));
+          });
+    EMBER_REQUIRE(capture.valid());
+
+    const Rgb red{ 255, 0, 0 };
+    const Rgb blue{ 0, 0, 255 };
+    EMBER_CHECK(near(capture, 2, 4, red));
+    EMBER_CHECK(near(capture, 30, 4, blue));
+    EMBER_CHECK(near(capture, 9, 20, red)); // texel 9 repeats as 1
+    EMBER_CHECK(near(capture, 13, 20, blue));
+    EMBER_CHECK(near(capture, 17, 20, red));
+    EMBER_CHECK(near(capture, 2, 36, red));
+    EMBER_CHECK(near(capture, 17, 36, blue)); // texel 17 clamps to 7
+    EMBER_CHECK(near(capture, 44, 4, Rgb{ 0, 255, 0 }));
+    EMBER_CHECK(near(capture, 60, 4, Rgb{ 0, 0, 0 }));
+
+    s_renderer.destroy_texture(checker);
+}
+
+EMBER_TEST(Textures, IndexedSpriteFollowsItsPalette)
+{
+    if (!available("Textures.IndexedSpriteFollowsItsPalette"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    PaletteColor colors[kPaletteColors];
+    for (u32 i = 0; i < kPaletteColors; ++i)
+    {
+        colors[i] = { static_cast<u8>(i), static_cast<u8>(255 - i), 7, 0x80 };
+    }
+    const PaletteId palette = s_renderer.create_palette(colors);
+    const TextureId ramp = s_renderer.create_texture({ TextureFormat::Indexed8, 128, 8, { s_ramp, sizeof(s_ramp) } });
+    EMBER_REQUIRE(palette.is_valid() && ramp.is_valid());
+
+    const auto draw = [&](Canvas& canvas)
+    {
+        canvas.sprite({ .texture = ramp, .palette = palette, .dst = { 0, 0, 128, 8 }, .uv = { 0, 0, 128, 8 } });
+    };
+
+    Image first;
+    frame(first, draw);
+    EMBER_REQUIRE(first.valid());
+    EMBER_CHECK(near(first, 0, 4, Rgb{ 0, 255, 7 }));
+    EMBER_CHECK(near(first, 37, 4, Rgb{ 37, 218, 7 }));
+    EMBER_CHECK(near(first, 127, 4, Rgb{ 127, 128, 7 }));
+
+    // The next frame draws with the palette as updated.
+    for (u32 i = 0; i < kPaletteColors; ++i)
+    {
+        colors[i] = { static_cast<u8>(255 - i), static_cast<u8>(i), 99, 0x80 };
+    }
+    s_renderer.update_palette(palette, colors);
+
+    Image second;
+    frame(second, draw);
+    EMBER_REQUIRE(second.valid());
+    EMBER_CHECK(near(second, 0, 4, Rgb{ 255, 0, 99 }));
+    EMBER_CHECK(near(second, 37, 4, Rgb{ 218, 37, 99 }));
+
+    s_renderer.destroy_texture(ramp);
+    s_renderer.destroy_palette(palette);
+}
+
+EMBER_TEST(Textures, BilinearFiltersAfterTheLookup)
+{
+    if (!available("Textures.BilinearFiltersAfterTheLookup"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    // Index 0 black, 1 white, every other red: filtering the indices would bring red in, or jump
+    // from black to white.
+    PaletteColor colors[kPaletteColors];
+    solid_palette(colors, 255, 0, 0);
+    colors[0] = { 0, 0, 0, 0x80 };
+    colors[1] = { 255, 255, 255, 0x80 };
+    const PaletteId palette = s_renderer.create_palette(colors);
+    const TextureId halves =
+        s_renderer.create_texture({ TextureFormat::Indexed8, 128, 8, { s_halves, sizeof(s_halves) } });
+    EMBER_REQUIRE(palette.is_valid() && halves.is_valid());
+
+    // Texels 60-67 over 64 pixels: the black-white edge in the middle, eight pixels a texel.
+    Image capture;
+    frame(capture,
+          [&](Canvas& canvas)
+          {
+              canvas.sprite({ .texture = halves,
+                              .palette = palette,
+                              .dst = { 0, 0, 64, 8 },
+                              .uv = { 60, 0, 8, 1 },
+                              .filter = TextureFilter::Bilinear });
+          });
+    EMBER_REQUIRE(capture.valid());
+
+    EMBER_CHECK(near(capture, 4, 4, Rgb{ 0, 0, 0 }, 16));
+    EMBER_CHECK(near(capture, 60, 4, Rgb{ 255, 255, 255 }, 16));
+
+    // Half way between texels 63 and 64: grey, as much red as green.
+    const Rgb middle = pixel(capture, 28, 4);
+    EMBER_CHECK(middle.r > 90 && middle.r < 165);
+    EMBER_CHECK(middle.r >= middle.g ? middle.r - middle.g <= 8 : middle.g - middle.r <= 8);
+
+    s_renderer.destroy_texture(halves);
+    s_renderer.destroy_palette(palette);
+}
+
+EMBER_TEST(Textures, MoreTexturesThanVram)
+{
+    if (!available("Textures.MoreTexturesThanVram"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    // Six 512 x 512 PSMT8 textures: 192 pages against 32/32's 162 (less the CLUT slots).
+    constexpr u32 kCount = 6;
+    TextureId textures[kCount];
+    PaletteId palettes[kCount];
+    for (u32 i = 0; i < kCount; ++i)
+    {
+        PaletteColor colors[kPaletteColors];
+        solid_palette(colors, static_cast<u8>(40 * i), static_cast<u8>(255 - 40 * i), 100);
+        palettes[i] = s_renderer.create_palette(colors);
+        textures[i] = s_renderer.create_texture({ TextureFormat::Indexed8, 512, 512, { s_shared, sizeof(s_shared) } });
+        EMBER_REQUIRE(textures[i].is_valid() && palettes[i].is_valid());
+    }
+
+    // Each drawn twice, in two rounds: every round needs the whole set.
+    Image capture;
+    frame(capture,
+          [&](Canvas& canvas)
+          {
+              for (u32 round = 0; round < 2; ++round)
+              {
+                  for (u32 i = 0; i < kCount; ++i)
+                  {
+                      canvas.sprite({ .texture = textures[i],
+                                      .palette = palettes[i],
+                                      .dst = { static_cast<f32>(40 * i), static_cast<f32>(40 * round), 32, 32 },
+                                      .uv = { 0, 0, 32, 32 } });
+                  }
+              }
+          });
+    EMBER_REQUIRE(capture.valid());
+
+    for (u32 round = 0; round < 2; ++round)
+    {
+        for (u32 i = 0; i < kCount; ++i)
+        {
+            const Rgb want{ static_cast<u8>(40 * i), static_cast<u8>(255 - 40 * i), 100 };
+            EMBER_CHECK(near(capture, 40 * i + 16, 40 * round + 16, want));
+        }
+    }
+
+    for (u32 i = 0; i < kCount; ++i)
+    {
+        s_renderer.destroy_texture(textures[i]);
+        s_renderer.destroy_palette(palettes[i]);
+    }
+}
+
+EMBER_TEST(Textures, DestroyedSlotsAreUsedAgain)
+{
+    if (!available("Textures.DestroyedSlotsAreUsedAgain"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    const TextureId first =
+        s_renderer.create_texture({ TextureFormat::Rgba32, 8, 8, { s_checker, sizeof(s_checker) } });
+    EMBER_REQUIRE(first.is_valid());
+    Image capture;
+    frame(capture,
+          [&](Canvas& canvas) { canvas.sprite({ .texture = first, .dst = { 0, 0, 8, 8 }, .uv = { 0, 0, 8, 8 } }); });
+    s_renderer.destroy_texture(first);
+    EMBER_CHECK(!s_renderer.texture_valid(first));
+
+    // The slot comes back with a new generation; the old handle draws a rect of the sprite's colour.
+    const TextureId second =
+        s_renderer.create_texture({ TextureFormat::Rgba32, 8, 8, { s_checker, sizeof(s_checker) } });
+    EMBER_REQUIRE(second.is_valid());
+    EMBER_CHECK_EQ(second.index(), first.index());
+
+    frame(
+        capture,
+        [&](Canvas& canvas)
+        {
+            canvas.sprite({ .texture = second, .dst = { 0, 0, 8, 8 }, .uv = { 0, 0, 8, 8 } });
+            canvas.sprite(
+                { .texture = first, .dst = { 16, 0, 8, 8 }, .uv = { 0, 0, 8, 8 }, .color = Color::opaque(0, 255, 0) });
+        });
+    EMBER_REQUIRE(capture.valid());
+    EMBER_CHECK(near(capture, 1, 4, Rgb{ 255, 0, 0 }));
+    EMBER_CHECK(near(capture, 6, 4, Rgb{ 0, 0, 255 }));
+    EMBER_CHECK(near(capture, 20, 4, Rgb{ 0, 255, 0 }));
+
+    s_renderer.destroy_texture(second);
+}

@@ -24,8 +24,11 @@ Gate rule: after unloading a level, every `mem::Tag` ledger returns to its basel
 
 See the profile table in [rendering.md §1.6](rendering.md#16-display-modes-and-vram-profiles).
 The engine's default is NTSC 640×448 **32/32** with Z16S (`renderer::DisplayConfig`), leaving
-1,327,104 B for textures, CLUTs and font atlases. A game that needs more picks 32/16 (1,900,544 B)
-in its `game::Config::display`.
+1,327,104 B (162 pages) for textures, CLUTs and font atlases. A game that needs more picks 32/16
+(1,900,544 B) in its `game::Config::display`.
+- The top `max_palettes` × 4 blocks are CLUT slots (32 × 1 KiB, 4 pages, by default); the rest is
+  the texture cache's arena (158 pages at 32/32), which holds what a frame draws with and repacks
+  or evicts mid-frame when a frame needs more (rendering.md §1.5).
 
 ## 3. VU1 memory
 

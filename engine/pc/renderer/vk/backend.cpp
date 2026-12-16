@@ -9,8 +9,14 @@
 // scales it into the window: nearest filter, aspect kept, black bars around it. Captures copy
 // the target, so they are the drawing size whatever the window's.
 //
-//   frame start ── canvas (or the splash) into the target ── [capture copy]
+//   frame start ── changed palettes ── canvas (or the splash) into the target ── [capture copy]
 //               ── acquire ── present pass: target into the fitted rectangle ── submit, present
+//
+// The canvas draws in its order: triangle runs through the canvas pipeline, sprites (and the
+// splash) through the sprite pipeline, which draws as the GS does: texels fetched and addressed
+// in the shader, an indexed texture looked up in its palette before it is filtered, texels and
+// palettes in the GS scale (D-61). Textures are resident for their whole life; palettes are 256 x 1
+// images rewritten at the start of a frame that follows their update.
 //
 // Without a window (a sys::Window never initialized) the backend is headless: it draws and
 // captures, and presents nothing. The unit tests run it that way.
@@ -19,6 +25,7 @@
 #include "ember/engine/renderer/backend.hpp"
 
 #include "ember/engine/assert.hpp"
+#include "ember/engine/containers/array.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/pc/gfx/vk/buffer.hpp"
 #include "ember/engine/pc/gfx/vk/device.hpp"
@@ -57,11 +64,11 @@ constexpr u32 kCanvasVertexShader[] = {
 constexpr u32 kCanvasFragmentShader[] = {
 #include "shaders/canvas.frag.spv.inc"
 };
-constexpr u32 kSplashVertexShader[] = {
-#include "shaders/splash.vert.spv.inc"
+constexpr u32 kSpriteVertexShader[] = {
+#include "shaders/sprite.vert.spv.inc"
 };
-constexpr u32 kSplashFragmentShader[] = {
-#include "shaders/splash.frag.spv.inc"
+constexpr u32 kSpriteFragmentShader[] = {
+#include "shaders/sprite.frag.spv.inc"
 };
 constexpr u32 kPresentVertexShader[] = {
 #include "shaders/present.vert.spv.inc"
@@ -87,11 +94,38 @@ struct CanvasConstants
     f32 pixel_to_ndc[2];
 };
 
-struct SplashConstants
+// sprite.vert and sprite.frag's constants.
+struct SpriteConstants
 {
-    f32 rect[4]; // x, y, width, height in target pixels
+    f32 rect[4];  // x, y, width, height in target pixels
+    f32 uv[4];    // x, y, width, height in texels
+    f32 color[4]; // the modulating colour, 0 to 1
     f32 pixel_to_ndc[2];
-    f32 image_size[2];
+    f32 texture_size[2];
+    s32 mode[4]; // 0 untextured, 1 RGBA, 2 indexed; bilinear; clamp u; clamp v
+};
+
+static_assert(sizeof(SpriteConstants) == 80, "sprite.vert's push constants");
+
+constexpr s32 kSpriteUntextured = 0;
+constexpr s32 kSpriteRgba = 1;
+constexpr s32 kSpriteIndexed = 2;
+
+// A texture: its image (RGBA8 or R8_UINT), resident for its whole life.
+struct Texture
+{
+    vk::Image image;
+    bool indexed = false;
+    bool live = false;
+};
+
+// A palette: a 256 x 1 RGBA8 image in the GS scale, and its colours until the next frame uploads them.
+struct Palette
+{
+    vk::Image image;
+    u32 colors[kPaletteColors] = {};
+    bool live = false;
+    bool dirty = false;
 };
 
 // ---- Backend State ----------------------------------------------------------------------------
@@ -110,8 +144,15 @@ struct State
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
 
     vk::Pipeline canvas;  // into the target
-    vk::Pipeline splash;  // into the target
+    vk::Pipeline sprite;  // into the target
     vk::Pipeline present; // into the swapchain
+
+    Array<Texture> textures;
+    Array<Palette> palettes;
+
+    // Bound where a sprite has no texture, or no texture of a kind: the descriptors are always full.
+    vk::Image unused_rgba;
+    vk::Image unused_indices;
     VkFormat present_format = VK_FORMAT_UNDEFINED;
 
     vk::Buffer readback; // captures
@@ -194,21 +235,24 @@ bool create_scene_pipelines(VkFormat depth_format)
     canvas.depth_format = depth_format;
     canvas.push_constant_bytes = sizeof(CanvasConstants);
 
-    const vk::DescriptorBinding splash_bindings[] = {
-        { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // indices
-        { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // palette
+    const vk::DescriptorBinding sprite_bindings[] = {
+        { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // an RGBA texture
+        { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // an indexed one
+        { 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // its palette
     };
 
-    vk::PipelineDesc splash;
-    splash.name = "splash";
-    splash.vertex_shader = kSplashVertexShader;
-    splash.fragment_shader = kSplashFragmentShader;
-    splash.color_format = kTargetFormat;
-    splash.depth_format = depth_format;
-    splash.push_constant_bytes = sizeof(SplashConstants);
-    splash.bindings = splash_bindings;
+    vk::PipelineDesc sprite;
+    sprite.name = "sprite";
+    sprite.vertex_shader = kSpriteVertexShader;
+    sprite.fragment_shader = kSpriteFragmentShader;
+    sprite.blend = vk::Blend::GsAlpha;
+    sprite.color_format = kTargetFormat;
+    sprite.depth_format = depth_format;
+    sprite.push_constant_bytes = sizeof(SpriteConstants);
+    sprite.push_constant_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    sprite.bindings = sprite_bindings;
 
-    return s_state.canvas.create(s_state.device, canvas) && s_state.splash.create(s_state.device, splash);
+    return s_state.canvas.create(s_state.device, canvas) && s_state.sprite.create(s_state.device, sprite);
 }
 
 bool create_present_pipeline(VkFormat format)
@@ -258,12 +302,12 @@ bool ensure_target(CanvasSize size, vk::DeletionQueue* retired)
         if (retired != nullptr)
         {
             s_state.canvas.retire(*retired);
-            s_state.splash.retire(*retired);
+            s_state.sprite.retire(*retired);
         }
         else
         {
             s_state.canvas.destroy(s_state.device);
-            s_state.splash.destroy(s_state.device);
+            s_state.sprite.destroy(s_state.device);
         }
 
         s_state.depth_format = depth_format;
@@ -388,22 +432,9 @@ void begin_scene(VkCommandBuffer command_buffer, Color clear)
     set_viewport(command_buffer, 0, 0, s_state.color.width(), s_state.color.height());
 }
 
-void record_canvas(vk::FrameContext& frame, const FrameData& data)
+// The frame's triangles, uploaded once; each run drawn from its first vertex.
+void record_triangles(vk::FrameContext& frame, const vk::UploadSpan& vertices, u32 first, u32 count)
 {
-    if (data.vertex_count == 0)
-    {
-        return;
-    }
-
-    const VkDeviceSize bytes = static_cast<VkDeviceSize>(data.vertex_count) * sizeof(CanvasVertex);
-    const vk::UploadSpan vertices = frame.allocate(bytes, 16);
-    if (!vertices.valid())
-    {
-        log::warning(log::Channel::Renderer, "Frame upload buffer full: canvas dropped");
-        return;
-    }
-    std::memcpy(vertices.bytes.data(), data.vertices, static_cast<usize>(bytes));
-
     CanvasConstants constants;
     constants.pixel_to_ndc[0] = 2.0f / static_cast<f32>(s_state.color.width());
     constants.pixel_to_ndc[1] = 2.0f / static_cast<f32>(s_state.color.height());
@@ -413,7 +444,7 @@ void record_canvas(vk::FrameContext& frame, const FrameData& data)
     vkCmdPushConstants(command_buffer, s_state.canvas.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants),
                        &constants);
     vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertices.buffer, &vertices.offset);
-    vkCmdDraw(command_buffer, data.vertex_count, 1, 0, 0);
+    vkCmdDraw(command_buffer, count, 1, first, 0);
 }
 
 void write_image_descriptor(VkDescriptorSet set, u32 binding, const vk::Image& image, VkSampler sampler)
@@ -433,11 +464,137 @@ void write_image_descriptor(VkDescriptorSet set, u32 binding, const vk::Image& i
     vkUpdateDescriptorSets(s_state.device.handle(), 1, &write, 0, nullptr);
 }
 
+// One sprite: `rgba` or `indices` and `palette` (unused ones get the placeholders), its constants.
+void record_sprite(vk::FrameContext& frame, const SpriteConstants& constants, const vk::Image* rgba,
+                   const vk::Image* indices, const vk::Image* palette)
+{
+    const VkDescriptorSet set = frame.allocate_set(s_state.device, s_state.sprite.set_layout());
+    const VkSampler sampler = s_state.device.nearest_sampler(); // texels are fetched, never filtered
+    write_image_descriptor(set, 0, rgba != nullptr ? *rgba : s_state.unused_rgba, sampler);
+    write_image_descriptor(set, 1, indices != nullptr ? *indices : s_state.unused_indices, sampler);
+    write_image_descriptor(set, 2, palette != nullptr ? *palette : s_state.unused_rgba, sampler);
+
+    const VkCommandBuffer command_buffer = frame.command_buffer();
+    vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.sprite.handle());
+    vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.sprite.layout(), 0, 1, &set, 0,
+                            nullptr);
+    vkCmdPushConstants(command_buffer, s_state.sprite.layout(),
+                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), &constants);
+    vkCmdDraw(command_buffer, 6, 1, 0, 0);
+}
+
+SpriteConstants sprite_constants(const Rect& dst, const Rect& uv, f32 texture_width, f32 texture_height)
+{
+    SpriteConstants constants = {};
+    constants.rect[0] = dst.x;
+    constants.rect[1] = dst.y;
+    constants.rect[2] = dst.width;
+    constants.rect[3] = dst.height;
+    constants.uv[0] = uv.x;
+    constants.uv[1] = uv.y;
+    constants.uv[2] = uv.width;
+    constants.uv[3] = uv.height;
+    constants.color[0] = 1.0f;
+    constants.color[1] = 1.0f;
+    constants.color[2] = 1.0f;
+    constants.color[3] = 1.0f;
+    constants.pixel_to_ndc[0] = 2.0f / static_cast<f32>(s_state.color.width());
+    constants.pixel_to_ndc[1] = 2.0f / static_cast<f32>(s_state.color.height());
+    constants.texture_size[0] = texture_width;
+    constants.texture_size[1] = texture_height;
+    constants.mode[2] = 1; // clamp
+    constants.mode[3] = 1;
+    return constants;
+}
+
+void record_canvas_sprite(vk::FrameContext& frame, const DrawSprite& sprite)
+{
+    const Texture* texture = sprite.texture != kNoTexture ? &s_state.textures[sprite.texture] : nullptr;
+    const f32 width = texture != nullptr ? static_cast<f32>(texture->image.width()) : 1.0f;
+    const f32 height = texture != nullptr ? static_cast<f32>(texture->image.height()) : 1.0f;
+
+    SpriteConstants constants = sprite_constants(sprite.dst, sprite.uv, width, height);
+    constants.color[0] = to_unorm(sprite.color.r);
+    constants.color[1] = to_unorm(sprite.color.g);
+    constants.color[2] = to_unorm(sprite.color.b);
+    constants.color[3] = to_unorm(sprite.color.a);
+    constants.mode[0] = texture == nullptr ? kSpriteUntextured : texture->indexed ? kSpriteIndexed : kSpriteRgba;
+    constants.mode[1] = sprite.filter == TextureFilter::Bilinear ? 1 : 0;
+    constants.mode[2] = sprite.address_u == TextureAddress::Clamp ? 1 : 0;
+    constants.mode[3] = sprite.address_v == TextureAddress::Clamp ? 1 : 0;
+
+    if (texture == nullptr)
+    {
+        record_sprite(frame, constants, nullptr, nullptr, nullptr);
+    }
+    else if (texture->indexed)
+    {
+        record_sprite(frame, constants, nullptr, &texture->image, &s_state.palettes[sprite.palette].image);
+    }
+    else
+    {
+        record_sprite(frame, constants, &texture->image, nullptr, nullptr);
+    }
+}
+
+// The canvas in its order.
+void record_canvas(vk::FrameContext& frame, const FrameData& data)
+{
+    vk::UploadSpan vertices;
+    if (!data.vertices.empty())
+    {
+        const VkDeviceSize bytes = static_cast<VkDeviceSize>(data.vertices.size_bytes());
+        vertices = frame.allocate(bytes, 16);
+        if (!vertices.valid())
+        {
+            log::warning(log::Channel::Renderer, "Frame upload buffer full: canvas triangles dropped");
+        }
+        else
+        {
+            std::memcpy(vertices.bytes.data(), data.vertices.data(), static_cast<usize>(bytes));
+        }
+    }
+
+    for (const CanvasCommand& command : data.commands)
+    {
+        if (command.type == CanvasCommandType::Triangles)
+        {
+            if (vertices.valid())
+            {
+                record_triangles(frame, vertices, command.first, command.count);
+            }
+            continue;
+        }
+        for (u32 i = command.first; i < command.first + command.count; ++i)
+        {
+            record_canvas_sprite(frame, data.sprites[i]);
+        }
+    }
+}
+
+// The palettes updated since the last frame, into their images (before the frame renders).
+void upload_palettes()
+{
+    for (Palette& palette : s_state.palettes)
+    {
+        if (!palette.live || !palette.dirty)
+        {
+            continue;
+        }
+        const std::span<const u8> bytes{ static_cast<const u8*>(static_cast<const void*>(palette.colors)),
+                                         sizeof(palette.colors) };
+        if (s_state.uploads.upload_image(palette.image, bytes))
+        {
+            palette.dirty = false;
+        }
+    }
+}
+
 // The splash's images, uploaded at init and released once it has been drawn.
 struct SplashTextures
 {
     vk::Image indices; // R8_UINT, kSplashWidth x kSplashHeight
-    vk::Image palette; // RGBA8, 256 x 1, linear order
+    vk::Image palette; // RGBA8, 256 x 1, linear order, GS-scale alpha
 };
 
 bool upload_splash(const SplashImage& splash, SplashTextures& textures)
@@ -449,7 +606,7 @@ bool upload_splash(const SplashImage& splash, SplashTextures& textures)
     indices.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
     vk::ImageDesc palette;
-    palette.width = 256;
+    palette.width = kPaletteColors;
     palette.height = 1;
     palette.format = VK_FORMAT_R8G8B8A8_UNORM;
     palette.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -459,9 +616,12 @@ bool upload_splash(const SplashImage& splash, SplashTextures& textures)
         return false;
     }
 
-    // The GS CLUT is in CSM1 order with alpha 0x80: linear order and UNORM alpha for the shader.
-    u32 colours[256];
-    vk::gs_palette_to_rgba8({ splash.palette, 256 }, colours);
+    // The GS CLUT is in CSM1 order: linear order for the shader, alpha left in the GS scale.
+    u32 colours[kPaletteColors];
+    for (u32 i = 0; i < kPaletteColors; ++i)
+    {
+        colours[i] = splash.palette[vk::csm1_index(i)];
+    }
 
     const std::span<const u8> index_bytes{ splash.indices, kSplashWidth * kSplashHeight };
     const std::span<const u8> palette_bytes{ static_cast<const u8*>(static_cast<const void*>(colours)),
@@ -483,27 +643,17 @@ void record_splash(vk::FrameContext& frame, const SplashTextures& textures)
     const s32 splash_width = static_cast<s32>(kSplashWidth * scale);
     const s32 splash_height = static_cast<s32>(kSplashHeight * scale);
 
-    SplashConstants constants;
-    constants.rect[0] = static_cast<f32>((static_cast<s32>(width) - splash_width) / 2);
-    constants.rect[1] = static_cast<f32>((static_cast<s32>(height) - splash_height) / 2);
-    constants.rect[2] = static_cast<f32>(splash_width);
-    constants.rect[3] = static_cast<f32>(splash_height);
-    constants.pixel_to_ndc[0] = 2.0f / static_cast<f32>(width);
-    constants.pixel_to_ndc[1] = 2.0f / static_cast<f32>(height);
-    constants.image_size[0] = static_cast<f32>(kSplashWidth);
-    constants.image_size[1] = static_cast<f32>(kSplashHeight);
+    Rect dst;
+    dst.x = static_cast<f32>((static_cast<s32>(width) - splash_width) / 2);
+    dst.y = static_cast<f32>((static_cast<s32>(height) - splash_height) / 2);
+    dst.width = static_cast<f32>(splash_width);
+    dst.height = static_cast<f32>(splash_height);
+    const Rect uv{ 0.0f, 0.0f, static_cast<f32>(kSplashWidth), static_cast<f32>(kSplashHeight) };
 
-    const VkDescriptorSet set = frame.allocate_set(s_state.device, s_state.splash.set_layout());
-    write_image_descriptor(set, 0, textures.indices, s_state.device.nearest_sampler());
-    write_image_descriptor(set, 1, textures.palette, s_state.device.nearest_sampler());
-
-    const VkCommandBuffer command_buffer = frame.command_buffer();
-    vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.splash.handle());
-    vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.splash.layout(), 0, 1, &set, 0,
-                            nullptr);
-    vkCmdPushConstants(command_buffer, s_state.splash.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants),
-                       &constants);
-    vkCmdDraw(command_buffer, 6, 1, 0, 0);
+    SpriteConstants constants =
+        sprite_constants(dst, uv, static_cast<f32>(kSplashWidth), static_cast<f32>(kSplashHeight));
+    constants.mode[0] = kSpriteIndexed;
+    record_sprite(frame, constants, nullptr, &textures.indices, &textures.palette);
 }
 
 // The target into the swapchain image, fitted and letterboxed.
@@ -558,6 +708,7 @@ void render_frame(const FrameData* data, const SplashTextures* splash, Color cle
     s_state.uploads.begin_frame(frame);
     const VkCommandBuffer command_buffer = frame.command_buffer();
 
+    upload_palettes();
     const bool target_ready = ensure_target(size, &frame.deletions());
     if (target_ready)
     {
@@ -629,6 +780,32 @@ void render_frame(const FrameData* data, const SplashTextures* splash, Color cle
     }
 }
 
+// The textures' and palettes' slots, and the placeholders bound for what a sprite does not use.
+bool create_texture_storage(const Config& config)
+{
+    if (!s_state.textures.init(config.max_textures, mem::Tag::Textures) ||
+        !s_state.palettes.init(config.max_palettes, mem::Tag::Textures))
+    {
+        return false;
+    }
+    s_state.textures.resize(config.max_textures);
+    s_state.palettes.resize(config.max_palettes);
+
+    vk::ImageDesc rgba;
+    rgba.width = 1;
+    rgba.height = 1;
+    rgba.format = VK_FORMAT_R8G8B8A8_UNORM;
+    rgba.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    vk::ImageDesc indices = rgba;
+    indices.format = VK_FORMAT_R8_UINT;
+
+    const u32 zero = 0;
+    const std::span<const u8> bytes{ static_cast<const u8*>(static_cast<const void*>(&zero)), sizeof(zero) };
+    return s_state.unused_rgba.create(s_state.device, rgba) && s_state.unused_indices.create(s_state.device, indices) &&
+           s_state.uploads.upload_image(s_state.unused_rgba, bytes) &&
+           s_state.uploads.upload_image(s_state.unused_indices, bytes.first(1));
+}
+
 } // namespace
 
 // ---- Backend ----------------------------------------------------------------------------------
@@ -662,6 +839,7 @@ bool Backend::init(const Config& config, sys::Window& window)
 
     ok = ok && ensure_target(size, nullptr);
     ok = ok && (!s_state.windowed || create_present_pipeline(s_state.swapchain.format()));
+    ok = ok && create_texture_storage(config);
     if (!ok)
     {
         shutdown();
@@ -698,8 +876,20 @@ void Backend::shutdown()
 
     s_state.readback.destroy(device);
     s_state.present.destroy(device);
-    s_state.splash.destroy(device);
+    s_state.sprite.destroy(device);
     s_state.canvas.destroy(device);
+    for (Texture& texture : s_state.textures)
+    {
+        texture.image.destroy(device);
+    }
+    for (Palette& palette : s_state.palettes)
+    {
+        palette.image.destroy(device);
+    }
+    s_state.textures.shutdown();
+    s_state.palettes.shutdown();
+    s_state.unused_rgba.destroy(device);
+    s_state.unused_indices.destroy(device);
     s_state.depth.destroy(device);
     s_state.color.destroy(device);
     s_state.frames.shutdown(device);
@@ -768,9 +958,88 @@ bool Backend::capture_displayed(Image& out)
 void Backend::submit(const FrameData& frame, Image* capture)
 {
     EMBER_ASSERT(m_initialized);
-    EMBER_ASSERT(frame.vertex_count <= kMaxCanvasVertices && frame.vertex_count % 3 == 0);
+    EMBER_ASSERT(frame.vertices.size() <= kMaxCanvasVertices && frame.vertices.size() % 3 == 0);
 
     render_frame(&frame, nullptr, frame.clear_color, capture, { m_width, m_height });
+}
+
+// ---- Textures and palettes --------------------------------------------------------------------
+
+bool Backend::create_texture(u32 index, const TextureDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.textures.size() && !s_state.textures[index].live);
+
+    Texture& texture = s_state.textures[index];
+    texture.indexed = desc.format == TextureFormat::Indexed8;
+
+    vk::ImageDesc image;
+    image.width = desc.width;
+    image.height = desc.height;
+    image.format = texture.indexed ? VK_FORMAT_R8_UINT : VK_FORMAT_R8G8B8A8_UNORM;
+    image.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+    // Outside a frame: the upload runs now, through its own staging buffer.
+    if (!texture.image.create(s_state.device, image) || !s_state.uploads.upload_image(texture.image, desc.pixels))
+    {
+        log::error(log::Channel::Renderer, "Texture %ux%u could not be created", static_cast<u32>(desc.width),
+                   static_cast<u32>(desc.height));
+        texture.image.destroy(s_state.device);
+        return false;
+    }
+    texture.live = true;
+    return true;
+}
+
+void Backend::destroy_texture(u32 index)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.textures.size() && s_state.textures[index].live);
+
+    // Frames in flight may still draw it: rare enough to wait for them.
+    s_state.device.wait_idle();
+    s_state.textures[index].image.destroy(s_state.device);
+    s_state.textures[index].live = false;
+}
+
+void Backend::create_palette(u32 index)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.palettes.size() && !s_state.palettes[index].live);
+
+    Palette& palette = s_state.palettes[index];
+    vk::ImageDesc image;
+    image.width = kPaletteColors;
+    image.height = 1;
+    image.format = VK_FORMAT_R8G8B8A8_UNORM;
+    image.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    const bool created = palette.image.create(s_state.device, image);
+    EMBER_VERIFY_MSG(created, "palette image %u", index);
+
+    std::memset(palette.colors, 0, sizeof(palette.colors));
+    palette.live = true;
+    palette.dirty = true;
+}
+
+void Backend::update_palette(u32 index, std::span<const PaletteColor, kPaletteColors> colors)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.palettes.size() && s_state.palettes[index].live);
+
+    Palette& palette = s_state.palettes[index];
+    for (u32 i = 0; i < kPaletteColors; ++i)
+    {
+        const PaletteColor& c = colors[i];
+        palette.colors[i] = static_cast<u32>(c.r) | static_cast<u32>(c.g) << 8 | static_cast<u32>(c.b) << 16 |
+                            static_cast<u32>(c.a) << 24;
+    }
+    palette.dirty = true;
+}
+
+void Backend::destroy_palette(u32 index)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.palettes.size() && s_state.palettes[index].live);
+
+    s_state.device.wait_idle();
+    s_state.palettes[index].image.destroy(s_state.device);
+    s_state.palettes[index].live = false;
+    s_state.palettes[index].dirty = false;
 }
 
 } // namespace ember::renderer

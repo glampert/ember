@@ -323,6 +323,7 @@ int run(Game& game, int argc, char** argv)
     profile::FrameLog& frame_log = profile::frame_log();
 
     InputHook& input = game.input_hook();
+    game.m_renderer = &s_renderer;
     const bool game_started = game.init();
     const bool input_started = game_started && input.start();
 

@@ -199,6 +199,15 @@ proofs are in performance.md.
   image reader. PCSX2's hardware renderer can return stale targets:
   if a capture looks wrong only there, ask for a software-renderer run.
 - **The splash:** `--splash-ms 3000` holds it 3 s (shown before the IOP boots, D-56).
+- **Textures** (D-61): `Vram.*` tests the footprints, the allocator, `UsePlan` and the texture
+  cache's commits, binds, repacks, overflows, mid-frame Belady evictions and upload chains on both
+  platforms (a memcpy drain). `Textures.*` draws through `renderer::Renderer` on both (the PC
+  headless, skipping without a device) and probes captures: nearest/bilinear, Repeat/Clamp, a
+  palette updated between frames, bilinear after the lookup, more textures than 32/32's VRAM.
+  `samples/texture-test --verify` compares a whole frame with a CPU model of the GS's texel mapping
+  on both platforms; its frame log carries the cache's counters (`tex uploads`, `tex evictions`,
+  `tex pass evictions`, `tex repacks`, `tex overflows`, `tex fallbacks`). PCSX2 has no D-cache, so
+  the REF'd pixels' write-back at creation is a console check.
 - **VU1 programs** (D-59): `VuPrograms.*` and `VuFrameConstants.*` test the program manager and
   the frame constants on both platforms with fake programs (the REF + MPG uploads a bind writes,
   evictions, init's fit checks). In PCSX2, `VuStaticTest.*`, `VuCanvasTriangles.*` and
