@@ -250,6 +250,9 @@ EMBER_TEST(Textures, IndexedSpriteFollowsItsPalette)
     EMBER_REQUIRE(first.valid());
     EMBER_CHECK(near(first, 0, 4, Rgb{ 0, 255, 7 }));
     EMBER_CHECK(near(first, 37, 4, Rgb{ 37, 218, 7 }));
+    // Indices whose bits 3 and 4 differ: the ones the GS's CSM1 order moves.
+    EMBER_CHECK(near(first, 8, 4, Rgb{ 8, 247, 7 }));
+    EMBER_CHECK(near(first, 20, 4, Rgb{ 20, 235, 7 }));
     EMBER_CHECK(near(first, 127, 4, Rgb{ 127, 128, 7 }));
 
     // The next frame draws with the palette as updated.

@@ -719,7 +719,6 @@ bool Backend::init(const Config& config, sys::Window& /*window*/)
     if (!vu::init_programs(s_state.programs) || !init_textures(config))
     {
         shutdown_textures();
-        shutdown_textures();
         s_state.programs.shutdown();
         s_state.frames.shutdown();
         s_state.device.shutdown();
@@ -749,6 +748,7 @@ void Backend::shutdown()
     log::info(log::Channel::Renderer, "Display list: peak chain %u bytes of %u, %u ring restarts",
               s_state.frames.peak_ring_bytes(), kChainRingBytes, s_state.frames.total_ring_restarts());
     s_state.frames.shutdown();
+    shutdown_textures();
     s_state.programs.shutdown();
     debug::gpu::set_context({});
     s_state.device.shutdown();
