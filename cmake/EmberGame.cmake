@@ -14,6 +14,14 @@
 #       STACK_SIZE   <PS2 main thread stack bytes, default EMBER_MAIN_STACK_SIZE>)
 #
 # Output: <build>/bin/<target>.elf on PS2, <build>/bin/<target>[.exe] on PC.
+#
+#   ember_add_game_references(<target> DIR <dir>)
+#
+# A game's smoketest references (game::Smoketest, D-65): <dir>/ps2/*.png or <dir>/pc/*.png, for
+# the platform being built, copied to <build>/bin/references/<target>/, which the game reads as
+# data/references/<target>/ (data/ is the executable's folder; ember-run brings the folder into a
+# PCSX2 run's). Blessing new ones (`ember-run --bless <dir>/<platform>`) is picked up by the next
+# build.
 # ================================================================================================
 
 include_guard(GLOBAL)
@@ -45,4 +53,38 @@ function(ember_add_game_executable target)
         target_sources(${target} PRIVATE ${ARG_PC_SOURCES})
         target_link_libraries(${target} PRIVATE ${ARG_PC_LIBS})
     endif()
+endfunction()
+
+function(ember_add_game_references target)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "DIR" "")
+    if(NOT ARG_DIR)
+        message(FATAL_ERROR "ember_add_game_references(${target}): DIR is required")
+    endif()
+
+    if(EMBER_PLATFORM_PS2)
+        set(platform ps2)
+    else()
+        set(platform pc)
+    endif()
+
+    # CONFIGURE_DEPENDS: a reference blessed or removed later reconfigures, so the copy follows.
+    file(GLOB references CONFIGURE_DEPENDS "${ARG_DIR}/${platform}/*.png")
+    set(destination "${CMAKE_BINARY_DIR}/bin/references/${target}")
+    set(stamp "${CMAKE_CURRENT_BINARY_DIR}/${target}-references.stamp")
+
+    set(copy_command "")
+    if(references)
+        set(copy_command COMMAND "${CMAKE_COMMAND}" -E copy ${references} "${destination}")
+    endif()
+
+    add_custom_command(OUTPUT "${stamp}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${destination}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${destination}"
+        ${copy_command}
+        COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
+        DEPENDS ${references}
+        COMMENT "Copying ${target}'s ${platform} smoketest references"
+        VERBATIM)
+    add_custom_target(${target}_references DEPENDS "${stamp}")
+    add_dependencies(${target} ${target}_references)
 endfunction()

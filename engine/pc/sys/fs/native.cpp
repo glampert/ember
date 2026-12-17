@@ -228,6 +228,18 @@ EMBER_COLD_FN bool native_find_roots(const Config& config, Roots& out)
                     have_working ? working.c_str() : "(no working folder)");
     }
 
+    if (config.user_root != nullptr && config.user_root[0] != '\0')
+    {
+        if (out.user_root.assign(config.user_root) &&
+            (out.user_root.view().back() == '/' || out.user_root.append('/')) && !out.user_root.truncated())
+        {
+            out.user = UserRoot::Own;
+            return true;
+        }
+        log::warning(log::Channel::Fs, "--user-root is too long; using the per-user folder");
+        out.user_root.clear();
+    }
+
     if (config.user_folder != nullptr)
     {
         if (user_data_folder(config.user_folder, out.user_root))

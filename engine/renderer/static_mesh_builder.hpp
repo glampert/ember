@@ -8,6 +8,9 @@
 //   Array<u16> indices;
 //   make_cube_grid(4, 1.0f, mem::Tag::Game, vertices, indices);
 //   const StaticMeshId cube = renderer.create_static_mesh({ vertices, indices });
+//
+//   make_cube_face(CubeFace::PosZ, 8, 1.0f, mem::Tag::Game, vertices, indices); // one face
+//   const TangentFrame frame = cube_face_frame(CubeFace::PosZ);              // its tangent space
 // ================================================================================================
 #pragma once
 
@@ -26,6 +29,29 @@ namespace ember::renderer
 // the indices would not fit u16, or memory ran out.
 bool make_cube_grid(u32 cells, f32 half_extent, mem::Tag tag, Array<StaticMeshVertex>& vertices, Array<u16>& indices);
 
+// A cube's faces, in make_cube_grid's order.
+enum class CubeFace : u8
+{
+    PosX,
+    NegX,
+    PosY,
+    NegY,
+    PosZ,
+    NegZ,
+    Count,
+};
+
+constexpr u32 kCubeFaces = static_cast<u32>(CubeFace::Count);
+
+// One face of make_cube_grid's cube, the same vertices and triangles, so each face can be drawn
+// with its own material (a palette lit for that face's tangent space). Same failures.
+bool make_cube_face(CubeFace face, u32 cells, f32 half_extent, mem::Tag tag, Array<StaticMeshVertex>& vertices,
+                    Array<u16>& indices);
+
+// The face's tangent space: tangent along +u (the face's right), bitangent up the image (towards
+// -v), normal out of the cube.
+TangentFrame cube_face_frame(CubeFace face);
+
 // What make_cube_grid makes.
 constexpr u32 cube_grid_vertex_count(u32 cells)
 {
@@ -35,6 +61,17 @@ constexpr u32 cube_grid_vertex_count(u32 cells)
 constexpr u32 cube_grid_index_count(u32 cells)
 {
     return 6 * cells * cells * 6;
+}
+
+// What make_cube_face makes.
+constexpr u32 cube_face_vertex_count(u32 cells)
+{
+    return (cells + 1) * (cells + 1);
+}
+
+constexpr u32 cube_face_index_count(u32 cells)
+{
+    return cells * cells * 6;
 }
 
 } // namespace ember::renderer

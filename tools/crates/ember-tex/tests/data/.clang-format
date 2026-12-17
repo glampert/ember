@@ -1,0 +1,4 @@
+# Golden files: ember-tex's output byte for byte (tests/golden.rs), so clang-format must leave them
+# as generated. The pre-commit format step (AGENTS.md) reaches them through their .cpp/.hpp names.
+DisableFormat: true
+SortIncludes: Never

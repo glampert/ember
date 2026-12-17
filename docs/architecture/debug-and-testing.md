@@ -127,6 +127,20 @@ Each smoketest:
 Reference images are stored per platform. PS2 references come from the software renderer in
 PCSX2 or from hardware captures.
 
+**What exists now (R5, D-65).** The comparison is built and used by games before scenes exist:
+`renderer::decode_png` reads a reference (8-bit RGB, any row filter, CRCs and Adler-32 checked),
+`renderer::compare_images` measures a capture against it channel by channel, and
+`renderer::make_diff_image` draws the pixels over tolerance in red. `game::Smoketest`
+(`engine/game/smoketest.hpp`) captures a game's listed frames under `--smoketest` and compares
+each whole with `data/references/<game>/frame-NNNN.png` (within 4 a channel, at most 0.1% of
+pixels over, none over 64), logging `<game>: smoketest PASS|FAIL`; a missing reference fails.
+`--bless` writes the captures to `user/references/<game>/` instead. References live in the
+source tree per platform (`samples/bump-cube/references/{pc,ps2}/`), are copied beside the
+executable by `ember_add_game_references`, and reach a PCSX2 run through ember-run, which also
+blesses (`ember-run run x --bless <dir>`). bump-cube's PS2 references are PCSX2's hardware
+renderer's (the user's configuration) until console captures replace them. `EMBER_SMOKETEST` and
+`SmokeScene` come with M4's scenes and use the same comparison.
+
 ## 5. Where tests run
 
 | Environment | What | Notes |

@@ -232,6 +232,20 @@ proofs are in performance.md.
   and compares every pixel with the baked data on both platforms: it proves the GPU draws the data,
   the golden proves the data. Pass `--verify` alone: the loop's own `--capture` at the same frame
   replaces the sample's request.
+- **Per-texel lighting and smoketests** (R5, D-65): `PaletteLighting.*` tests the relief ratio
+  (the face's own normal exactly 0x80, the clamp, the ambient ratio), the highlight and the
+  lights moved into a face's tangent space; `StaticMeshBuilder.CubeFace*` the per-face meshes and
+  frames; `Image.Decodes*`, `RefusesCorruptPngs` and `ComparesWithATolerance` the reference reader
+  and the comparison. `samples/bump-cube --smoketest` pins NTSC FIELD 32/32 + Z16, hides the frame
+  times and compares frames 60 (Bump), 120 (Flat) and 180 (Light only) whole with
+  `samples/bump-cube/references/{pc,ps2}/` (within 4 a channel, 0.1% of pixels, none over 64),
+  logging `bump-cube: smoketest PASS|FAIL`; a failure writes the capture and a diff picture to
+  `user/captures/`, and a missing reference fails. Reruns match exactly on both platforms. The PS2
+  references are the user's PCSX2 (hardware renderer, 1x): a renderer change there can move them.
+  **Blessing** replaces references: `ember-run run <exe> --bless samples/bump-cube/references/<pc|ps2>`
+  (it adds `--smoketest --bless`; a PC run gets a run folder through `--user-root`), then look at
+  every new picture and say why it changed in the commit. ember-run stages `<bin>/references/<stem>/`
+  into every PCSX2 run.
 - **VU1 programs** (D-59): `VuPrograms.*` and `VuFrameConstants.*` test the program manager and
   the frame constants on both platforms with fake programs (the REF + MPG uploads a bind writes,
   evictions, init's fit checks). In PCSX2, `VuStaticLit.*`, `VuCanvasTriangles.*` and

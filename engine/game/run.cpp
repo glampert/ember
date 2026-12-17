@@ -302,6 +302,8 @@ int run(Game& game, int argc, char** argv)
         const char* probe_override = sys::cmdline::flag_value("--data-probe");
         fs_config.data_probe = probe_override != nullptr ? probe_override : config.data_probe;
         fs_config.user_folder = config.user_folder != nullptr ? config.user_folder : config.title;
+        // --user-root: user/ in a folder of the caller's choosing (PC; ember-run's run folder).
+        fs_config.user_root = sys::cmdline::flag_value("--user-root");
         sys::fs::init(fs_config);
         if (config.memory_cards)
         {

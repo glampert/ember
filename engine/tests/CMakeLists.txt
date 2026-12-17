@@ -56,6 +56,7 @@ ember_add_test_executable(ember-unit-tests
         unit/renderer/frame_stats_tests.cpp
         unit/renderer/image_tests.cpp
         unit/renderer/lighting_tests.cpp
+        unit/renderer/palette_lighting_tests.cpp
         unit/renderer/material_tests.cpp
         unit/renderer/scene_tests.cpp
         unit/renderer/static_mesh_builder_tests.cpp

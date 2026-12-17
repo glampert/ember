@@ -220,11 +220,15 @@ both platforms. Each phase gets its own plan.
   - C++ output through `ember_add_material()` (`renderer::MaterialImage`) until M4's `.etex`.
   - ambientCG (CC0) colour and normal maps under `samples/bump-cube/assets/`;
     `samples/material-test --verify` draws and checks them on both platforms.
-- [ ] **R5. `samples/bump-cube`** (the gate scene).
-  - Six faces of 8×8 grids, three materials, a moving point light with fill and sky.
-  - Each visible face's 256 palette normals lit on the EE every frame; three passes a face; a
-    glow sprite at the light; the overlay; pad modes (bump, flat, light only).
-  - `EMBER_SMOKETEST` capture references on both platforms.
+- [x] **R5. `samples/bump-cube`** (the gate scene, D-65).
+  - Six faces of 8×8 grids (`make_cube_face`, `cube_face_frame`), three materials, a moving point
+    light with fill and sky.
+  - Each visible face's 256 palette normals lit on the EE every frame
+    (`renderer::light_relief_palette`: alpha the relief ratio, RGB the highlight); three passes a
+    face; a glow sprite at the light; the overlay; pad and key modes (bump, flat, light only).
+  - Capture references on both platforms: `renderer::decode_png` and `compare_images`,
+    `game::Smoketest` (`--smoketest`, `--bless`), `ember_add_game_references`, ember-run's
+    reference staging and `--bless`. `EMBER_SMOKETEST` and `SmokeScene` follow with M4's scenes.
 - [ ] **R6. `samples/displace-cube`.**
   - `ember-tex`'s height-map side (moved from R4, D-64): displacement points with gradients per
     LOD level and the relief palette they leave out, in the format the Displace program reads.
@@ -241,14 +245,19 @@ both platforms. Each phase gets its own plan.
 **Gate**
 - A spinning lit cube with a 2D overlay runs at 60 fps NTSC / 50 PAL on hardware.
   *The cube is `samples/bump-cube` (R5): textured, lit per texel, with the debug overlay. The
-  displaced cube (R6) is the last M3 item, outside the gate.*
+  displaced cube (R6) is the last M3 item, outside the gate. In PCSX2 (ps2-profile, 600 frames)
+  it holds 60 fps with the EE's render at 0.8 ms a frame (palettes lit and the chain built), but
+  the cache uploads 304 KiB of textures a frame on average (1 MiB at most): three faces in view
+  need 192 pages of 32/32's 162. PCSX2 times neither the EE (1.56× slower on a console) nor the
+  GS, so the console run decides; if uploads miss, the materials go to `SIZE 256` or 32/16.*
 - A mode-switch matrix test cycles every mode and format live without corruption.
   *`samples/display-test --verify`: 25 of 25 modes in PCSX2 (ps2-debug), each read back and
   compared whole with the pattern it drew. A console run, and eyes on the picture (no garbage
   between modes, DISPLAY position, 480p), are still to do.*
 - A capture-compare smoketest passes on both platforms.
-  *display-test's comparison passes on PC and in PCSX2; the reference-image smoketest
-  (`EMBER_SMOKETEST`) is bump-cube's (R5).*
+  *`bump-cube --smoketest` compares frames 60, 120 and 180 with references per platform: it passes
+  on PC and in PCSX2 (ps2-debug), reruns matching exactly. The PS2 references are PCSX2's
+  hardware renderer's until console captures replace them (D-65).*
 
 ## M4: Assets v1
 

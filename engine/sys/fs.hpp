@@ -67,6 +67,11 @@ struct Config
     // PC only: user/ is <per-user data folder>/Ember/<user_folder>/ (characters other than
     // letters, digits, ' ', '-', '_' and '.' become '_'). Null: user/ is data/.
     const char* user_folder = nullptr;
+
+    // PC only: a folder (a native path) to be user/ instead, made on the first write
+    // (`--user-root`, which ember-run passes to keep a run's output in its run folder). The PS2
+    // ignores it: there user/ is the data root's writable device.
+    const char* user_root = nullptr;
 };
 
 // After sys::boot, before Game::init (it may start embedded IOP modules). Mounts data/ and user/.

@@ -49,6 +49,7 @@ add_library(ember_engine STATIC
     sys/save/slot_archive.cpp
     sys/save/storage.cpp
     game/run.cpp
+    game/smoketest.cpp
     json/document.cpp
     json/reader.cpp
     json/writer.cpp
@@ -56,6 +57,7 @@ add_library(ember_engine STATIC
     renderer/image.cpp
     renderer/frame_stats.cpp
     renderer/lighting.cpp
+    renderer/palette_lighting.cpp
     renderer/renderer.cpp
     renderer/static_mesh_builder.cpp
     test/test.cpp)

@@ -82,6 +82,11 @@ pub fn run(executable: &Path, options: &Options, interrupted: Arc<AtomicBool>) -
             .with_context(|| format!("cannot stage {}", source.display()))?;
         println!("ember-run: staged {}", source.display());
     }
+    // A smoketest's references (data/references/<stem>/ is the run folder's in PCSX2).
+    let references = crate::references::stage(executable, &run_dir)?;
+    if references > 0 {
+        println!("ember-run: staged {references} smoketest reference(s)");
+    }
     let staged = run_dir.join(executable.file_name().context("path has no file name")?);
     let log_path = run_dir.join("emulog.txt");
     let stdout_log = File::create(run_dir.join("stdout.txt"))?;
@@ -286,6 +291,15 @@ fn staged_names(files: &[PathBuf]) -> Result<Vec<std::ffi::OsString>> {
 /// Copies the ELF or ISO into a fresh run directory: `host:` maps to its directory, and the
 /// emulator log for this run lives next to it. (On APFS the copy of an image is a clone.)
 fn stage(elf: &Path, runs_dir: Option<&Path>) -> Result<PathBuf> {
+    let run_dir = new_run_dir(elf, runs_dir)?;
+    let elf = elf.canonicalize()?;
+    fs::copy(&elf, run_dir.join(elf.file_name().context("no file name")?))?;
+    Ok(run_dir)
+}
+
+/// A fresh, empty run directory for an executable: `<runs>/<stem>-<milliseconds>/`, where `<runs>`
+/// is `--runs-dir`, else `build/<preset>/runs/` beside `bin/` (`build/runs/` for a disc image).
+pub fn new_run_dir(elf: &Path, runs_dir: Option<&Path>) -> Result<PathBuf> {
     let elf = elf
         .canonicalize()
         .with_context(|| format!("not found: {}", elf.display()))?;
@@ -307,7 +321,6 @@ fn stage(elf: &Path, runs_dir: Option<&Path>) -> Result<PathBuf> {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let run_dir = runs_dir.join(format!("{stem}-{stamp}"));
     fs::create_dir_all(&run_dir)?;
-    fs::copy(&elf, run_dir.join(elf.file_name().context("no file name")?))?;
     Ok(run_dir)
 }
 

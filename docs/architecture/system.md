@@ -393,7 +393,9 @@ public:
 `game::Config::data_probe`) opens; without a probe it is the executable's folder on the boot
 device. `user/` is writable: the data root on the PS2's writable devices; on PC
 `<per-user data>/Ember/<user_folder>/` (macOS Application Support, `%APPDATA%`, `$XDG_DATA_HOME`),
-made on the first write, or the data root when `user_folder` is null (the test runner). On the
+made on the first write, or the data root when `user_folder` is null (the test runner). On PC,
+`--user-root <folder>` (`fs::Config::user_root`) makes user/ that folder instead: ember-run
+passes it to keep a blessing run's output in its run folder, as PCSX2 runs always are. On the
 disc `user/` is not mounted: writes under it fail, and the log file turns itself off with one
 warning, leaving stdout as the only log (D-48).
 

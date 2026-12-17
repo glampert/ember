@@ -244,6 +244,16 @@ struct StaticMeshVertex
     Color color = Color::opaque(255, 255, 255);
 };
 
+// A surface's tangent space in model space, as a NormalGL normal map reads it: `tangent` along +u,
+// `bitangent` up the image (towards -v), `normal` out of the surface. Unit and right-handed
+// (tangent x bitangent = normal).
+struct TangentFrame
+{
+    Vec3 tangent;
+    Vec3 bitangent;
+    Vec3 normal;
+};
+
 // A triangle list (counter-clockwise front faces, though nothing is culled yet). The data is copied
 // into the backend's form by create_static_mesh, so it may go once that returns.
 struct StaticMeshDesc

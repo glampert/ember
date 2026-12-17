@@ -43,6 +43,7 @@
       "type": "pickString",
       "description": "Sample to run",
       "options": [
+        "bump-cube",
         "crash-test",
         "display-test",
         "font-test",

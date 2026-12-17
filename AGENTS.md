@@ -55,6 +55,8 @@ tools/target/debug/ember-run run  build/ps2-debug/bin/texture-test.elf -- --veri
 tools/target/debug/ember-run run  build/ps2-debug/bin/font-test.elf -- --interlace frame  # the debug font in a mode, for eyes
 tools/target/debug/ember-run run  build/ps2-debug/bin/lit-cube.elf -- --verify      # 3D: a lit, textured, two-pass cube, probed
 tools/target/debug/ember-run run  build/ps2-debug/bin/material-test.elf -- --verify # ember-tex's baked materials, checked pixel for pixel
+tools/target/debug/ember-run run  build/ps2-debug/bin/bump-cube.elf -- --smoketest  # the gate scene against its PS2 references
+tools/target/debug/ember-run run  build/pc-debug/bin/bump-cube --bless samples/bump-cube/references/pc  # new references (explain why)
 tools/target/debug/ember-run run  build/pc-debug/bin/hello-triangle -- --stats  # any game: fps and frame times at the top left
 tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --serial-frames --frame-log user/serial.eflg --frames 600  # PS2 frames serial, not pipelined
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 130 --capture 120 --capture-splash  # user/captures/capture-*.png

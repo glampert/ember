@@ -745,15 +745,30 @@ The rest of M3 builds two samples (roadmap R1-R6); each phase's plan fills in it
   palette has a CLUT slot uploaded at frame start, and every indexed TEX0 uses CLD=1; on PC an
   `R8_UINT` index image and a 256×1 palette, filtered after the lookup as the GS filters (the
   sprite pipeline, which the splash's became). Built in R1 (§1.5, §2.5).
-- **Per-texel lighting by palette** (`samples/bump-cube`). A normal map is 256 palette normals
-  (k-means) and an index per texel. Each frame the EE lights the palette normals in a face's
-  tangent space into that face's palette: alpha the relief's share of the diffuse light (0x40 = 1),
-  RGB the highlight. A face draws in three passes:
-  1. colour (Decal);
-  2. the normal map, Modulate by the vertex alpha (the flat surface's light), blend `MultiplyDest`
-     (Cd·As);
-  3. the normal map, Modulate by the vertex RGB (the highlight's window), blend `Add` (Cs + Cd).
-  Bilinear filtering of the looked-up colours makes the light move smoothly over the relief.
+- **Per-texel lighting by palette** (`samples/bump-cube`, built in R5, D-65). A normal map is 256
+  palette normals (k-means, tangent space, NormalGL) and an index per texel. Each frame the EE
+  lights a visible face's normals into that face's own palette
+  (`renderer::light_relief_palette`, `renderer/palette_lighting.hpp`), and the face draws three
+  passes, all over the one lit vertex colour VU1 computes once (D-60):
+
+  | Pass | Texture | Function | Blend | Result |
+  |---|---|---|---|---|
+  | 1 | colour map, its baked palette | Modulate by the vertex light | Opaque, writes depth | Cd = colour × flat light (sky, fill, point lights with falloff, per vertex) |
+  | 2 | normal map, the face's palette | Modulate (vertex alpha 0x80: As = the palette's alpha) | `MultiplyDest` | Cd × relief |
+  | 3 | normal map, the same palette | Modulate by the vertex light | `Add`, FIX 128 | + highlight × vertex light (its window) |
+
+  The palette's **alpha is the relief**: the light a normal gets over the light the face's own
+  normal gets, both counting the hemisphere ambient, the directional light and the point lights by
+  luminance, `(A(n) + Σ lum(Iᵢ)·max(n·Lᵢ, 0)) / (A(N) + Σ lum(Iᵢ)·max(N·Lᵢ, 0))`, with 0x80 = 1 and
+  clamped at 0xFF. A texel facing the way the face does is exactly 0x80, so pass 2 leaves pass 1's
+  per-vertex falloff and the lights' colours alone and adds only the texel's shape; the GS's
+  `MultiplyDest` takes one alpha, so the relief cannot carry colour. Its **RGB is the highlight**,
+  Blinn-Phong `Σ Iᵢ · max(n·Hᵢ, 0)^p · max(n·Lᵢ, 0) · strength` in 0..255, with p a power of two
+  (repeated squaring, no `pow` on the EE). Every light is taken at the face's centre (direction,
+  falloff, half vector), which suits a surface small next to its distance from the light. The
+  lights are moved into the face's tangent space once (`cube_face_frame`, `TangentFrame`), so a
+  palette normal costs a few dot products. Bilinear filtering of the looked-up colours makes the
+  light move smoothly over the relief.
 - **Displacement** (`samples/displace-cube`). VU1's `Displace` program takes patches of height-map
   points (height and its two gradients, V4_16), moves each out along the normal by this frame's
   scale, rebuilds the normal from the gradient, lights and projects it, and kicks the strips once a

@@ -12,6 +12,8 @@
 //!   ember-run run  build/pc-debug/bin/hello-triangle -- --frames 120
 //!   ember-run test build/ps2-debug/bin/ember-unit-tests.elf # stops at EMBER_TESTS_DONE
 //!   ember-run test build/pc-asan/bin/ember-unit-tests
+//!   ember-run run  build/ps2-debug/bin/bump-cube.elf -- --smoketest           # against its references
+//!   ember-run run  build/ps2-debug/bin/bump-cube.elf --bless samples/bump-cube/references/ps2
 //!
 //! `.elf` files run in PCSX2, anything else natively. Arguments after `--` go to the program (in
 //! PCSX2 through `-gameargs`, which allows no whitespace inside an argument). A PCSX2 run stops when
@@ -22,6 +24,7 @@
 mod markers;
 mod native;
 mod pcsx2;
+mod references;
 mod symbolize;
 
 use anyhow::Result;
@@ -74,6 +77,11 @@ struct Common {
     /// under `user/` and `host:` (a recording from an earlier run). Repeatable.
     #[arg(long = "stage", value_name = "FILE")]
     stage: Vec<PathBuf>,
+    /// Run the program's smoketest blessing new references (adds `--smoketest --bless`), then copy
+    /// the ones it wrote under `user/references/<stem>/` into DIR. PC runs get a run directory
+    /// (`--user-root`) for it, as PCSX2 runs always do.
+    #[arg(long, value_name = "DIR")]
+    bless: Option<PathBuf>,
     /// Arguments for the program (after `--`). PCSX2 gets them through `-gameargs`.
     #[arg(last = true)]
     args: Vec<String>,
@@ -141,10 +149,16 @@ fn execute(cli: Cli) -> Result<bool> {
         ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))?;
     }
 
-    let (common, test, timeout) = match cli.command {
+    let (mut common, test, timeout) = match cli.command {
         Mode::Run(args) => (args.common, false, args.timeout),
         Mode::Test(args) => (args.common, true, Some(args.timeout)),
     };
+    if common.bless.is_some() {
+        if test {
+            anyhow::bail!("--bless is for `run`, not `test`");
+        }
+        common.args = references::bless_args(&common.args);
+    }
 
     match common.platform.resolve(&common.executable) {
         Platform::Pcsx2 => {
@@ -161,6 +175,10 @@ fn execute(cli: Cli) -> Result<bool> {
             let outcome = pcsx2::run(&common.executable, &options, interrupted)?;
             report_call_stack(&common.executable, &outcome);
             println!("ember-run: artefacts in {}", outcome.run_dir.display());
+            if let Some(destination) = &common.bless {
+                let passed = !outcome.fatal && outcome.exit_code == Some(0);
+                return finish_bless(&common.executable, &outcome.run_dir, destination, passed);
+            }
             if test {
                 Ok(report_verdict(
                     outcome.summary,
@@ -186,8 +204,41 @@ fn execute(cli: Cli) -> Result<bool> {
             )
         }
         _ if test => native::test(&common.executable, &common.args),
+        _ if common.bless.is_some() => {
+            let run_dir = pcsx2::new_run_dir(&common.executable, common.runs_dir.as_deref())?;
+            let mut args = common.args.clone();
+            args.push("--user-root".to_string());
+            args.push(run_dir.to_string_lossy().into_owned());
+            println!(
+                "ember-run: {} (run directory: {})",
+                common.executable.display(),
+                run_dir.display()
+            );
+            let passed = native::run(&common.executable, &args)? == 0;
+            let destination = common.bless.as_deref().unwrap_or(Path::new("."));
+            finish_bless(&common.executable, &run_dir, destination, passed)
+        }
         _ => Ok(native::run(&common.executable, &common.args)? == 0),
     }
+}
+
+/// After a blessing run: copies the references the program wrote into `destination`, if it passed.
+fn finish_bless(
+    executable: &Path,
+    user_root: &Path,
+    destination: &Path,
+    passed: bool,
+) -> Result<bool> {
+    if !passed {
+        println!("ember-run: the blessing run failed; references left as they were");
+        return Ok(false);
+    }
+    let count = references::bless(executable, user_root, destination)?;
+    println!(
+        "ember-run: blessed {count} reference(s) into {}",
+        destination.display()
+    );
+    Ok(true)
 }
 
 /// Resolves a crash report's frames against the ELF that ran, prints them and keeps them in the

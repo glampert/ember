@@ -4,11 +4,13 @@
 // File: image_tests.cpp
 // Brief: Captures' PNG encoding (engine/renderer/image.hpp) on both platforms: the chunk layout,
 //        every chunk's CRC, the IDAT's zlib stream inflated back to the filtered rows, and
-//        write_capture's file in user/captures; on PS2, the boot splash the engine bakes
+//        write_capture's file in user/captures; decode_png on every row filter, split image data
+//        and corrupt files; compare_images and its diff picture; on PS2, the boot splash the engine bakes
 //        (renderer/splash.hpp).
 // ================================================================================================
 
 #include "ember/engine/compression/compression.hpp"
+#include "ember/engine/containers/array.hpp"
 #include "ember/engine/renderer/image.hpp"
 #include "ember/engine/renderer/splash.hpp"
 #include "ember/engine/sys/fs.hpp"
@@ -21,6 +23,7 @@
 #include <cstring>
 
 using namespace ember;
+using namespace ember::renderer;
 
 namespace
 {
@@ -28,6 +31,155 @@ namespace
 u32 read_be(const u8* p)
 {
     return (static_cast<u32>(p[0]) << 24) | (static_cast<u32>(p[1]) << 16) | (static_cast<u32>(p[2]) << 8) | p[3];
+}
+
+// A picture of varied pixels: every filter predicts something different from them.
+void fill_test_picture(Image& image)
+{
+    for (u32 i = 0; i < image.bytes(); ++i)
+    {
+        image.rgb[i] = static_cast<u8>((i * 37u) ^ (i >> 3) ^ (i * i >> 5));
+    }
+}
+
+// A diagonal ramp of values 0 to 3, as gentle gradients are: Paeth's predictor ties there between
+// above and upper-left (above = 3 * upper-left - 2 * left), which varied values almost never do,
+// and a decoder that breaks the tie the wrong way still passes them. At 29 x 15 its Paeth rows
+// hold 84 such ties.
+void fill_low_range_picture(Image& image)
+{
+    const u32 row_bytes = image.width * 3;
+    for (u32 i = 0; i < image.bytes(); ++i)
+    {
+        const u32 x = i % row_bytes;
+        const u32 y = i / row_bytes;
+        image.rgb[i] = static_cast<u8>((x * 2u + y * 3u) % 4u);
+    }
+}
+
+u8 paeth(u8 a, u8 b, u8 c)
+{
+    const s32 p = static_cast<s32>(a) + b - c;
+    const s32 pa = p > a ? p - a : a - p;
+    const s32 pb = p > b ? p - b : b - p;
+    const s32 pc = p > c ? p - c : c - p;
+    return pa <= pb && pa <= pc ? a : (pb <= pc ? b : c);
+}
+
+void put_be(Array<u8>& out, u32 value)
+{
+    out.push_back(static_cast<u8>(value >> 24));
+    out.push_back(static_cast<u8>(value >> 16));
+    out.push_back(static_cast<u8>(value >> 8));
+    out.push_back(static_cast<u8>(value));
+}
+
+void put_chunk(Array<u8>& out, const char* type, const u8* data, u32 length)
+{
+    put_be(out, length);
+    const u32 start = out.size();
+    for (u32 i = 0; i < 4; ++i)
+    {
+        out.push_back(static_cast<u8>(type[i]));
+    }
+    for (u32 i = 0; i < length; ++i)
+    {
+        out.push_back(data[i]);
+    }
+    put_be(out, compression::crc32(0, { out.data() + start, out.size() - start }));
+}
+
+struct PngOptions
+{
+    u32 idat_chunks = 1; // the zlib stream split over this many IDATs
+    bool bad_adler = false;
+};
+
+// A PNG of `image` written as other tools write them: row y with filter y % 5, so every filter
+// appears, rather than encode_png's filter 0 alone.
+bool build_filtered_png(const Image& image, const PngOptions& options, Array<u8>& out)
+{
+    const u32 row_bytes = image.width * 3;
+    const u32 raw_size = image.height * (row_bytes + 1);
+    Array<u8> raw;
+    Array<u8> packed;
+    compression::Deflater deflater;
+    if (!raw.init(raw_size, mem::Tag::Tests) ||
+        !packed.init(compression::deflate_bound(raw_size) + 6, mem::Tag::Tests) || !deflater.init(mem::Tag::Tests) ||
+        !out.init(packed.capacity() + 256, mem::Tag::Tests))
+    {
+        return false;
+    }
+
+    for (u32 y = 0; y < image.height; ++y)
+    {
+        const u8* const row = image.rgb.get() + y * row_bytes;
+        const u8* const prior = y > 0 ? row - row_bytes : nullptr;
+        const u8 filter = static_cast<u8>(y % 5);
+        raw.push_back(filter);
+        for (u32 x = 0; x < row_bytes; ++x)
+        {
+            const u8 left = x >= 3 ? row[x - 3] : 0;
+            const u8 above = prior != nullptr ? prior[x] : 0;
+            const u8 upper_left = prior != nullptr && x >= 3 ? prior[x - 3] : 0;
+            const u8 predicted = filter == 0   ? 0
+                                 : filter == 1 ? left
+                                 : filter == 2 ? above
+                                 : filter == 3 ? static_cast<u8>((left + above) >> 1)
+                                               : paeth(left, above, upper_left);
+            raw.push_back(static_cast<u8>(row[x] - predicted));
+        }
+    }
+
+    // The zlib stream: header, raw deflate, Adler-32.
+    packed.push_back(0x78);
+    packed.push_back(0x01);
+    u8* const body = packed.data() + packed.size();
+    const s64 size = deflater.deflate({ raw.data(), raw.size() }, { body, packed.capacity() - packed.size() - 4 });
+    if (size < 0)
+    {
+        return false;
+    }
+    for (s64 i = 0; i < size; ++i)
+    {
+        packed.push_back(body[i]);
+    }
+    const u32 adler = compression::adler32(compression::kAdler32Init, { raw.data(), raw.size() });
+    put_be(packed, options.bad_adler ? adler ^ 1u : adler);
+
+    constexpr u8 kSignature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+    for (const u8 byte : kSignature)
+    {
+        out.push_back(byte);
+    }
+    u8 header[13] = { 0, 0, 0, 0, 0, 0, 0, 0, 8, 2, 0, 0, 0 };
+    header[0] = static_cast<u8>(image.width >> 24);
+    header[1] = static_cast<u8>(image.width >> 16);
+    header[2] = static_cast<u8>(image.width >> 8);
+    header[3] = static_cast<u8>(image.width);
+    header[4] = static_cast<u8>(image.height >> 24);
+    header[5] = static_cast<u8>(image.height >> 16);
+    header[6] = static_cast<u8>(image.height >> 8);
+    header[7] = static_cast<u8>(image.height);
+    put_chunk(out, "IHDR", header, sizeof(header));
+
+    // An ancillary chunk a reader must skip.
+    const u8 text[] = { 'h', 'i' };
+    put_chunk(out, "tEXt", text, sizeof(text));
+
+    const u32 piece = (packed.size() + options.idat_chunks - 1) / options.idat_chunks;
+    for (u32 at = 0; at < packed.size(); at += piece)
+    {
+        const u32 length = packed.size() - at < piece ? packed.size() - at : piece;
+        put_chunk(out, "IDAT", packed.data() + at, length);
+    }
+    put_chunk(out, "IEND", nullptr, 0);
+    return true;
+}
+
+bool same_pixels(const Image& a, const Image& b)
+{
+    return a.width == b.width && a.height == b.height && std::memcmp(a.rgb.get(), b.rgb.get(), a.bytes()) == 0;
 }
 
 } // namespace
@@ -175,3 +327,132 @@ EMBER_TEST(Splash, EngineLogoIsBaked)
 }
 
 #endif // EMBER_PLATFORM_PS2
+
+EMBER_TEST(Image, DecodesWhatItEncodes)
+{
+    Image image;
+    image.allocate(37, 23);
+    EMBER_REQUIRE(image.valid());
+    fill_test_picture(image);
+
+    const usize bound = png_bound(image.width, image.height);
+    mem::UniquePtr<u8[]> png{ static_cast<u8*>(mem::alloc(bound, mem::Tag::Tests)) };
+    const usize size = encode_png(image, { png.get(), bound });
+    EMBER_REQUIRE(size > 0);
+
+    Image decoded;
+    EMBER_REQUIRE(decode_png({ png.get(), size }, decoded));
+    EMBER_CHECK(same_pixels(decoded, image));
+}
+
+EMBER_TEST(Image, DecodesEveryRowFilterAndSplitData)
+{
+    for (u32 picture = 0; picture < 2; ++picture)
+    {
+        Image image;
+        image.allocate(29, 15); // 15 rows: each of the five filters three times
+        EMBER_REQUIRE(image.valid());
+        if (picture == 0)
+        {
+            fill_test_picture(image);
+        }
+        else
+        {
+            fill_low_range_picture(image);
+        }
+
+        for (u32 chunks : { 1u, 3u })
+        {
+            Array<u8> png;
+            PngOptions options;
+            options.idat_chunks = chunks;
+            EMBER_REQUIRE(build_filtered_png(image, options, png));
+
+            Image decoded;
+            EMBER_REQUIRE(decode_png({ png.data(), png.size() }, decoded));
+            EMBER_CHECK(same_pixels(decoded, image));
+        }
+    }
+}
+
+EMBER_TEST(Image, RefusesCorruptPngs)
+{
+    Image image;
+    image.allocate(8, 5);
+    EMBER_REQUIRE(image.valid());
+    fill_test_picture(image);
+
+    Image decoded;
+
+    // A wrong Adler-32 (every chunk's CRC right).
+    {
+        Array<u8> png;
+        PngOptions options;
+        options.bad_adler = true;
+        EMBER_REQUIRE(build_filtered_png(image, options, png));
+        EMBER_CHECK(!decode_png({ png.data(), png.size() }, decoded));
+        EMBER_CHECK(!decoded.valid());
+    }
+
+    Array<u8> png;
+    EMBER_REQUIRE(build_filtered_png(image, {}, png));
+
+    // A byte of IHDR's data changed: its CRC no longer matches.
+    png[8 + 8 + 3] ^= 0x01;
+    EMBER_CHECK(!decode_png({ png.data(), png.size() }, decoded));
+    png[8 + 8 + 3] ^= 0x01;
+    EMBER_CHECK(decode_png({ png.data(), png.size() }, decoded));
+
+    // Cut short, or not a PNG.
+    EMBER_CHECK(!decode_png({ png.data(), png.size() - 12 }, decoded));
+    png[1] = 'Q';
+    EMBER_CHECK(!decode_png({ png.data(), png.size() }, decoded));
+}
+
+EMBER_TEST(Image, ComparesWithATolerance)
+{
+    Image a;
+    Image b;
+    a.allocate(4, 3);
+    b.allocate(4, 3);
+    EMBER_REQUIRE(a.valid() && b.valid());
+    fill_test_picture(a);
+    std::memcpy(b.rgb.get(), a.rgb.get(), a.bytes());
+
+    ImageDiff diff = compare_images(a, b, 0);
+    EMBER_CHECK(diff.same_size);
+    EMBER_CHECK_EQ(diff.max_error, 0);
+    EMBER_CHECK_EQ(diff.over, 0u);
+
+    // Pixel (1, 2) off by exactly the tolerance in green, pixel (3, 2) by one more in blue.
+    auto shift = [](Image& image, u32 x, u32 y, u32 channel, u8 by)
+    {
+        u8& value = image.rgb[(y * image.width + x) * 3 + channel];
+        value = value >= 128 ? static_cast<u8>(value - by) : static_cast<u8>(value + by);
+    };
+    shift(b, 1, 2, 1, 4);
+    shift(b, 3, 2, 2, 5);
+
+    diff = compare_images(a, b, 4);
+    EMBER_CHECK_EQ(diff.max_error, 5);
+    EMBER_CHECK_EQ(diff.over, 1u);
+    EMBER_CHECK_EQ(diff.first_x, 3u);
+    EMBER_CHECK_EQ(diff.first_y, 2u);
+
+    diff = compare_images(a, b, 3);
+    EMBER_CHECK_EQ(diff.over, 2u);
+    EMBER_CHECK_EQ(diff.first_x, 1u);
+
+    // The diff picture: over in red, the rest the reference dimmed.
+    Image picture;
+    EMBER_REQUIRE(make_diff_image(a, b, 4, picture));
+    const u8* const red = picture.rgb.get() + (2 * 4 + 3) * 3;
+    EMBER_CHECK(red[0] == 255 && red[1] == 0 && red[2] == 0);
+    EMBER_CHECK_EQ(picture.rgb[0], static_cast<u8>(b.rgb[0] / 3));
+
+    Image other;
+    other.allocate(4, 4);
+    EMBER_REQUIRE(other.valid());
+    EMBER_CHECK(!compare_images(a, other, 255).same_size);
+    EMBER_CHECK(!make_diff_image(a, other, 0, picture));
+}
