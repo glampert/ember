@@ -22,8 +22,11 @@ class Device;
 enum class Blend : u8
 {
     Opaque,
-    GsAlpha,  // the GS's (Cs - Cd) * As + Cd: classic alpha blending
-    Additive, // Cs * As + Cd
+    GsAlpha,      // the GS's (Cs - Cd) * As + Cd: classic alpha blending
+    Additive,     // Cs * As + Cd
+    MultiplyDest, // Cs * Cd + Cd * As: the GS's Cd * As with As up to 2.0, the shader writing
+                  // Cs = As = As_gs / 256 (D-63)
+    Add,          // Cs + Cd: the GS's Cs * FIX + Cd, the shader scaling Cs by FIX
 };
 
 struct VertexAttribute

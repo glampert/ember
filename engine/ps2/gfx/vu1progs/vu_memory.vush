@@ -34,7 +34,7 @@ struct Frame
     int16 window;                           // the window the next packet opens, kept across batches
     int16 window_step;                      // the signed step to the other window
     qword null_tag;                         // NLOOP 0, EOP 1: the drain guard a program kicks last
-    qword triangle_tag;                     // StaticTest's drawing tag; NLOOP and EOP are the program's
+    qword window_tag;                       // StaticLit's window tag: PACKED ST, RGBAQ, XYZ2, no PRIM
     vec4  canvas_scale;                     // CanvasTriangles: canvas pixels to window units (xy)
     vec4  canvas_offset;                    // ...and the window position of the canvas's top-left corner
 };

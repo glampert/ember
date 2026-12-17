@@ -59,6 +59,11 @@ public:
     void update_palette(u32 index, std::span<const PaletteColor, kPaletteColors> colors);
     void destroy_palette(u32 index);
 
+    // Static meshes at the renderer's indices, validated by the renderer (a triangle list, indices
+    // in range). create_static_mesh: false when the platform cannot hold it (logged).
+    bool create_static_mesh(u32 index, const StaticMeshDesc& desc);
+    void destroy_static_mesh(u32 index); // outside a frame
+
     // The drawing size in pixels: the canvas's coordinate space (PC: from PcResolution, updated at
     // begin_frame).
     u16 width() const { return m_width; }

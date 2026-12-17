@@ -19,6 +19,7 @@ add_library(ember_engine STATIC
     ps2/gfx/dma/display_list.cpp
     ps2/gfx/vu/frame_constants.cpp
     ps2/gfx/vu/program_manager.cpp
+    ps2/gfx/vu/static_lit.cpp
     ps2/gfx/vram/allocator.cpp
     ps2/gfx/vram/texture_cache.cpp
     ps2/gfx/vram/use_plan.cpp
@@ -54,7 +55,9 @@ add_library(ember_engine STATIC
     renderer/display.cpp
     renderer/image.cpp
     renderer/frame_stats.cpp
+    renderer/lighting.cpp
     renderer/renderer.cpp
+    renderer/static_mesh_builder.cpp
     test/test.cpp)
 add_library(ember::engine ALIAS ember_engine)
 
@@ -98,7 +101,7 @@ if(EMBER_PLATFORM_PS2)
             ps2/gfx/vu1progs/canvas_triangles.vusl
             ps2/gfx/vu1progs/clipper.vusl
             ps2/gfx/vu1progs/passthrough.vusl
-            ps2/gfx/vu1progs/static_test.vusl
+            ps2/gfx/vu1progs/static_lit.vusl
         DEPENDS
             ps2/gfx/vu1progs/clipper.vush
             ps2/gfx/vu1progs/vu_memory.vush
@@ -156,7 +159,11 @@ else()
                 pc/renderer/vk/shaders/sprite.vert
                 pc/renderer/vk/shaders/sprite.frag
                 pc/renderer/vk/shaders/present.vert
-                pc/renderer/vk/shaders/present.frag)
+                pc/renderer/vk/shaders/present.frag
+                pc/renderer/vk/shaders/static_mesh.vert
+                pc/renderer/vk/shaders/static_mesh.frag
+            INCLUDES
+                pc/renderer/vk/shaders/texel.glsl)
         target_link_libraries(ember_engine PRIVATE ember_volk ember_vma)
     else()
         message(FATAL_ERROR "No PC rendering API selected (EMBER_PC_RENDERER_*)")

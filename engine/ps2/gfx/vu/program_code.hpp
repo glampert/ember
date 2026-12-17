@@ -9,8 +9,8 @@
 //        qwords, so nothing else names <name>_CodeStart or <name>_CodeEnd:
 //
 //   #include "ember/engine/ps2/gfx/vu/program_code.hpp"
-//   #include "vu/static_test.vusl.hpp"
-//   const std::span<const Qword> code = vusl::StaticTest::code();
+//   #include "vu/static_lit.vusl.hpp"
+//   const std::span<const Qword> code = vusl::StaticLit::code();
 //
 // The symbols are declared at global scope: an extern "C" inside an anonymous namespace gets
 // internal linkage and does not resolve against the VU object (vu-microprograms.md).

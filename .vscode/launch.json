@@ -42,7 +42,18 @@
       "id": "sample",
       "type": "pickString",
       "description": "Sample to run",
-      "options": ["hello-triangle", "texture-test", "display-test", "font-test", "input-test", "save-test"],
+      "options": [
+        "crash-test",
+        "display-test",
+        "font-test",
+        "fs-soak",
+        "hello-triangle",
+        "input-test",
+        "lit-cube",
+        "replay-test",        
+        "save-test",
+        "texture-test"
+      ],
       "default": "hello-triangle"
     }
   ]

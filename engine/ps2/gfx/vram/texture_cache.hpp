@@ -87,7 +87,9 @@ public:
     void begin_frame();
     void plan_use(u32 texture);
     void commit(dma::DisplayList& list);
-    Placement bind(dma::DisplayList& list, u32 texture);
+    // `also_pinned`: textures bound earlier for the same draw (a material's colour map while its
+    // normal map binds), which an upload for `texture` may not evict either.
+    Placement bind(dma::DisplayList& list, u32 texture, std::span<const u32> also_pinned = {});
 
     const CacheStats& stats() const { return m_stats; }
     const Allocator& arena() const { return m_arena; }
@@ -111,8 +113,8 @@ private:
     };
 
     bool plan_fits(PlanStart start);
-    bool make_resident(dma::DisplayList& list, u32 texture, bool mid_frame);
-    u32 victim(u32 pinned, bool mid_frame);
+    bool make_resident(dma::DisplayList& list, u32 texture, bool mid_frame, std::span<const u32> also_pinned = {});
+    u32 victim(u32 pinned, std::span<const u32> also_pinned, bool mid_frame);
     void evict(u32 texture);
     void upload(dma::DisplayList& list, const Slot& slot);
 

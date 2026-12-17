@@ -24,7 +24,7 @@ const char* program_name(Program program)
     {
     case Program::Passthrough: return "Passthrough";
     case Program::CanvasTriangles: return "CanvasTriangles";
-    case Program::StaticTest: return "StaticTest";
+    case Program::StaticLit: return "StaticLit";
     case Program::Count: break;
     }
     return "?";

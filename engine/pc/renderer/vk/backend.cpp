@@ -27,7 +27,9 @@
 #include "ember/engine/assert.hpp"
 #include "ember/engine/containers/array.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/math/matrix.hpp"
 #include "ember/engine/pc/gfx/vk/buffer.hpp"
+#include "ember/engine/pc/gfx/vk/deletion_queue.hpp"
 #include "ember/engine/pc/gfx/vk/device.hpp"
 #include "ember/engine/pc/gfx/vk/fit.hpp"
 #include "ember/engine/pc/gfx/vk/frame.hpp"
@@ -37,6 +39,7 @@
 #include "ember/engine/pc/gfx/vk/swapchain.hpp"
 #include "ember/engine/pc/gfx/vk/upload.hpp"
 #include "ember/engine/renderer/display.hpp"
+#include "ember/engine/renderer/lighting.hpp"
 #include "ember/engine/renderer/splash.hpp"
 #include "ember/engine/sys/thread.hpp"
 #include "ember/engine/sys/window.hpp"
@@ -76,6 +79,12 @@ constexpr u32 kPresentVertexShader[] = {
 constexpr u32 kPresentFragmentShader[] = {
 #include "shaders/present.frag.spv.inc"
 };
+constexpr u32 kStaticMeshVertexShader[] = {
+#include "shaders/static_mesh.vert.spv.inc"
+};
+constexpr u32 kStaticMeshFragmentShader[] = {
+#include "shaders/static_mesh.frag.spv.inc"
+};
 
 // ---- Constants / Uniform buffers --------------------------------------------------------------
 
@@ -111,11 +120,48 @@ constexpr s32 kSpriteUntextured = 0;
 constexpr s32 kSpriteRgba = 1;
 constexpr s32 kSpriteIndexed = 2;
 
+// static_mesh.vert's Draw block (std140): the draw's renderer::ModelLights and material scale.
+struct StaticMeshUniforms
+{
+    Mat4 model_view_projection;
+    Vec4 up;
+    Vec4 ground;
+    Vec4 sky_delta;
+    Vec4 to_light;
+    Vec4 directional;
+    Vec4 point_position[kMaxPointLights]; // w: 1 / r²
+    Vec4 point_color[kMaxPointLights];
+    Vec4 material;
+};
+
+static_assert(sizeof(StaticMeshUniforms) == 288, "static_mesh.vert's Draw block");
+
+// static_mesh.frag's push constants: one pass.
+struct StaticMeshPassConstants
+{
+    s32 texture_mode[4]; // 0 untextured, 1 RGBA, 2 indexed; bilinear; clamp u; clamp v
+    s32 pass_mode[4];    // 0 Modulate, 1 Decal; the PassBlend
+    f32 texture_size_fix[4];
+};
+
+static_assert(sizeof(StaticMeshPassConstants) == 48, "static_mesh.frag's push constants");
+
+constexpr u32 kPassBlends = 4; // PassBlend's values
+
 // A texture: its image (RGBA8 or R8_UINT), resident for its whole life.
 struct Texture
 {
     vk::Image image;
     bool indexed = false;
+    bool live = false;
+};
+
+// A static mesh: its vertices (StaticMeshVertex as they are) and u16 indices, on the GPU.
+struct StaticMesh
+{
+    vk::Buffer vertices;
+    vk::Buffer indices;
+    u32 index_count = 0;
     bool live = false;
 };
 
@@ -147,8 +193,12 @@ struct State
     vk::Pipeline sprite;  // into the target
     vk::Pipeline present; // into the swapchain
 
+    // Static mesh passes into the target: by PassBlend, then depth written (a first pass) or not.
+    vk::Pipeline static_mesh[kPassBlends][2];
+
     Array<Texture> textures;
     Array<Palette> palettes;
+    Array<StaticMesh> meshes;
 
     // Bound where a sprite has no texture, or no texture of a kind: the descriptors are always full.
     vk::Image unused_rgba;
@@ -252,7 +302,84 @@ bool create_scene_pipelines(VkFormat depth_format)
     sprite.push_constant_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     sprite.bindings = sprite_bindings;
 
-    return s_state.canvas.create(s_state.device, canvas) && s_state.sprite.create(s_state.device, sprite);
+    if (!s_state.canvas.create(s_state.device, canvas) || !s_state.sprite.create(s_state.device, sprite))
+    {
+        return false;
+    }
+
+    // StaticMeshVertex as it is; colour RGBA8 UNORM (native, the shader takes it times 255).
+    const vk::VertexAttribute mesh_attributes[] = {
+        { 0, VK_FORMAT_R32G32B32_SFLOAT, static_cast<u32>(offsetof(StaticMeshVertex, position)) },
+        { 1, VK_FORMAT_R32G32B32_SFLOAT, static_cast<u32>(offsetof(StaticMeshVertex, normal)) },
+        { 2, VK_FORMAT_R32G32_SFLOAT, static_cast<u32>(offsetof(StaticMeshVertex, uv)) },
+        { 3, VK_FORMAT_R8G8B8A8_UNORM, static_cast<u32>(offsetof(StaticMeshVertex, color)) },
+    };
+    const vk::DescriptorBinding mesh_bindings[] = {
+        { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // an RGBA texture
+        { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // an indexed one
+        { 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT }, // its palette
+        { 3, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_VERTEX_BIT },           // the draw's uniforms
+    };
+    constexpr vk::Blend kBlends[kPassBlends] = { vk::Blend::Opaque, vk::Blend::GsAlpha, vk::Blend::MultiplyDest,
+                                                 vk::Blend::Add };
+    static_assert(static_cast<u32>(PassBlend::Opaque) == 0 && static_cast<u32>(PassBlend::Alpha) == 1 &&
+                      static_cast<u32>(PassBlend::MultiplyDest) == 2 && static_cast<u32>(PassBlend::Add) == 3,
+                  "kBlends follows PassBlend");
+
+    for (u32 blend = 0; blend < kPassBlends; ++blend)
+    {
+        for (u32 write = 0; write < 2; ++write)
+        {
+            vk::PipelineDesc mesh;
+            mesh.name = "static mesh";
+            mesh.vertex_shader = kStaticMeshVertexShader;
+            mesh.fragment_shader = kStaticMeshFragmentShader;
+            mesh.vertex_stride = sizeof(StaticMeshVertex);
+            mesh.attributes = mesh_attributes;
+            mesh.blend = kBlends[blend];
+            mesh.depth_test = true;
+            mesh.depth_write = write != 0;
+            mesh.color_format = kTargetFormat;
+            mesh.depth_format = depth_format;
+            mesh.push_constant_bytes = sizeof(StaticMeshPassConstants);
+            mesh.push_constant_stages = VK_SHADER_STAGE_FRAGMENT_BIT;
+            mesh.bindings = mesh_bindings;
+            if (!s_state.static_mesh[blend][write].create(s_state.device, mesh))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// The scene pipelines, retired into `retired` (frames in flight may use them) or destroyed now.
+void release_scene_pipelines(vk::DeletionQueue* retired)
+{
+    if (retired != nullptr)
+    {
+        s_state.canvas.retire(*retired);
+        s_state.sprite.retire(*retired);
+    }
+    else
+    {
+        s_state.canvas.destroy(s_state.device);
+        s_state.sprite.destroy(s_state.device);
+    }
+    for (auto& blends : s_state.static_mesh)
+    {
+        for (vk::Pipeline& pipeline : blends)
+        {
+            if (retired != nullptr)
+            {
+                pipeline.retire(*retired);
+            }
+            else
+            {
+                pipeline.destroy(s_state.device);
+            }
+        }
+    }
 }
 
 bool create_present_pipeline(VkFormat format)
@@ -299,16 +426,7 @@ bool ensure_target(CanvasSize size, vk::DeletionQueue* retired)
 
     if (depth_format != s_state.depth_format)
     {
-        if (retired != nullptr)
-        {
-            s_state.canvas.retire(*retired);
-            s_state.sprite.retire(*retired);
-        }
-        else
-        {
-            s_state.canvas.destroy(s_state.device);
-            s_state.sprite.destroy(s_state.device);
-        }
+        release_scene_pipelines(retired);
 
         s_state.depth_format = depth_format;
         if (!create_scene_pipelines(depth_format))
@@ -610,6 +728,125 @@ void record_canvas(vk::FrameContext& frame, const FrameData& data)
     }
 }
 
+// ---- Static meshes ----------------------------------------------------------------------------
+
+void write_buffer_descriptor(VkDescriptorSet set, u32 binding, const vk::UploadSpan& span, VkDeviceSize bytes)
+{
+    VkDescriptorBufferInfo info = {};
+    info.buffer = span.buffer;
+    info.offset = span.offset;
+    info.range = bytes;
+
+    VkWriteDescriptorSet write = {};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = set;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    write.pBufferInfo = &info;
+    vkUpdateDescriptorSets(s_state.device.handle(), 1, &write, 0, nullptr);
+}
+
+Vec4 vec4(const Vec3& v, f32 w)
+{
+    return { v.x, v.y, v.z, w };
+}
+
+StaticMeshUniforms static_mesh_uniforms(const DrawStaticMesh& draw, const FrameData& data)
+{
+    const ModelLights lights = to_model_space(*data.lights, draw.transform);
+
+    StaticMeshUniforms uniforms = {};
+    uniforms.model_view_projection = draw.transform * data.view_projection;
+    uniforms.up = vec4(lights.up, 0.0f);
+    uniforms.ground = vec4(lights.ground, 0.0f);
+    uniforms.sky_delta = vec4(lights.sky_delta, 0.0f);
+    uniforms.to_light = vec4(lights.to_light, 0.0f);
+    uniforms.directional = vec4(lights.directional, 0.0f);
+    for (u32 i = 0; i < kMaxPointLights; ++i)
+    {
+        uniforms.point_position[i] = vec4(lights.points[i].position, lights.points[i].inv_radius_sq);
+        uniforms.point_color[i] = vec4(lights.points[i].color, 0.0f);
+    }
+    uniforms.material = material_scale(draw.color);
+    return uniforms;
+}
+
+// The frame's static mesh draws, in order, each pass with its pipeline (the first pass writes
+// depth, the others test it equal: static_mesh.frag).
+void record_static_meshes(vk::FrameContext& frame, const FrameData& data)
+{
+    if (data.draws.empty())
+    {
+        return;
+    }
+
+    const VkCommandBuffer command_buffer = frame.command_buffer();
+    const VkDeviceSize alignment = s_state.device.limits().minUniformBufferOffsetAlignment;
+    const VkSampler sampler = s_state.device.nearest_sampler(); // texels are fetched, never filtered
+
+    for (const DrawStaticMesh& draw : data.draws)
+    {
+        const StaticMesh& mesh = s_state.meshes[draw.mesh];
+        EMBER_ASSERT(mesh.live && !draw.passes.empty());
+
+        const vk::UploadSpan uniforms = frame.allocate(sizeof(StaticMeshUniforms), alignment > 16 ? alignment : 16);
+        if (!uniforms.valid())
+        {
+            log::warning(log::Channel::Renderer, "Frame upload buffer full: static mesh draws dropped");
+            return;
+        }
+        const StaticMeshUniforms values = static_mesh_uniforms(draw, data);
+        std::memcpy(uniforms.bytes.data(), &values, sizeof(values));
+
+        const VkDeviceSize vertex_offset = 0;
+        const VkBuffer vertex_buffer = mesh.vertices.handle();
+        vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertex_buffer, &vertex_offset);
+        vkCmdBindIndexBuffer(command_buffer, mesh.indices.handle(), 0, VK_INDEX_TYPE_UINT16);
+
+        for (u32 p = 0; p < draw.passes.size(); ++p)
+        {
+            const DrawPass& pass = draw.passes[p];
+            const vk::Pipeline& pipeline = s_state.static_mesh[static_cast<u32>(pass.blend)][p == 0 ? 1 : 0];
+            vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
+
+            const Texture* texture = pass.texture != kNoTexture ? &s_state.textures[pass.texture] : nullptr;
+            const vk::Image& rgba = texture != nullptr && !texture->indexed ? texture->image : s_state.unused_rgba;
+            const vk::Image& indices = texture != nullptr && texture->indexed ? texture->image : s_state.unused_indices;
+            const vk::Image& palette =
+                texture != nullptr && texture->indexed ? s_state.palettes[pass.palette].image : s_state.unused_rgba;
+
+            const VkDescriptorSet set = frame.allocate_set(s_state.device, pipeline.set_layout());
+            write_image_descriptor(set, 0, rgba, sampler);
+            write_image_descriptor(set, 1, indices, sampler);
+            write_image_descriptor(set, 2, palette, sampler);
+            write_buffer_descriptor(set, 3, uniforms, sizeof(StaticMeshUniforms));
+            vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.layout(), 0, 1, &set, 0,
+                                    nullptr);
+
+            StaticMeshPassConstants constants = {};
+            constants.texture_mode[0] = texture == nullptr ? kSpriteUntextured
+                                        : texture->indexed ? kSpriteIndexed
+                                                           : kSpriteRgba;
+            constants.texture_mode[1] = pass.filter == TextureFilter::Bilinear ? 1 : 0;
+            constants.texture_mode[2] = pass.address_u == TextureAddress::Clamp ? 1 : 0;
+            constants.texture_mode[3] = pass.address_v == TextureAddress::Clamp ? 1 : 0;
+            constants.pass_mode[0] = pass.function == TextureFunction::Decal ? 1 : 0;
+            constants.pass_mode[1] = static_cast<s32>(pass.blend);
+            constants.texture_size_fix[0] = texture != nullptr ? static_cast<f32>(texture->image.width()) : 1.0f;
+            constants.texture_size_fix[1] = texture != nullptr ? static_cast<f32>(texture->image.height()) : 1.0f;
+            constants.texture_size_fix[2] = static_cast<f32>(pass.fix) / 128.0f;
+            vkCmdPushConstants(command_buffer, pipeline.layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants),
+                               &constants);
+
+            vkCmdDrawIndexed(command_buffer, mesh.index_count, 1, 0, 0, 0);
+        }
+    }
+
+    // Another pipeline was bound: the sprites bind theirs again.
+    reset_sprite_binding();
+}
+
 // The palettes updated since the last frame, into their images (before the frame renders).
 void upload_palettes()
 {
@@ -754,6 +991,7 @@ void render_frame(const FrameData* data, const SplashTextures* splash, Color cle
         begin_scene(command_buffer, clear);
         if (data != nullptr)
         {
+            record_static_meshes(frame, *data); // 3D first, then the canvas over it, never depth tested
             record_canvas(frame, *data);
         }
         if (splash != nullptr)
@@ -823,12 +1061,14 @@ void render_frame(const FrameData* data, const SplashTextures* splash, Color cle
 bool create_texture_storage(const Config& config)
 {
     if (!s_state.textures.init(config.max_textures, mem::Tag::Textures) ||
-        !s_state.palettes.init(config.max_palettes, mem::Tag::Textures))
+        !s_state.palettes.init(config.max_palettes, mem::Tag::Textures) ||
+        !s_state.meshes.init(config.max_static_meshes, mem::Tag::Renderer))
     {
         return false;
     }
     s_state.textures.resize(config.max_textures);
     s_state.palettes.resize(config.max_palettes);
+    s_state.meshes.resize(config.max_static_meshes);
 
     vk::ImageDesc rgba;
     rgba.width = 1;
@@ -915,8 +1155,13 @@ void Backend::shutdown()
 
     s_state.readback.destroy(device);
     s_state.present.destroy(device);
-    s_state.sprite.destroy(device);
-    s_state.canvas.destroy(device);
+    release_scene_pipelines(nullptr);
+    for (StaticMesh& mesh : s_state.meshes)
+    {
+        mesh.vertices.destroy(device);
+        mesh.indices.destroy(device);
+    }
+    s_state.meshes.shutdown();
     for (Texture& texture : s_state.textures)
     {
         texture.image.destroy(device);
@@ -1037,6 +1282,52 @@ void Backend::destroy_texture(u32 index)
     s_state.device.wait_idle();
     s_state.textures[index].image.destroy(s_state.device);
     s_state.textures[index].live = false;
+}
+
+bool Backend::create_static_mesh(u32 index, const StaticMeshDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.meshes.size() && !s_state.meshes[index].live);
+
+    StaticMesh& mesh = s_state.meshes[index];
+    const VkDeviceSize vertex_bytes = desc.vertices.size_bytes();
+    const VkDeviceSize index_bytes = desc.indices.size_bytes();
+    const std::span<const u8> vertices{ static_cast<const u8*>(static_cast<const void*>(desc.vertices.data())),
+                                        static_cast<usize>(vertex_bytes) };
+    const std::span<const u8> indices{ static_cast<const u8*>(static_cast<const void*>(desc.indices.data())),
+                                       static_cast<usize>(index_bytes) };
+
+    // Outside a frame: the uploads run now, through their own staging buffers.
+    const bool ok = mesh.vertices.create(s_state.device, vertex_bytes,
+                                         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                         vk::MemoryUsage::Gpu) &&
+                    mesh.indices.create(s_state.device, index_bytes,
+                                        VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                        vk::MemoryUsage::Gpu) &&
+                    s_state.uploads.upload_buffer(mesh.vertices, 0, vertices) &&
+                    s_state.uploads.upload_buffer(mesh.indices, 0, indices);
+    if (!ok)
+    {
+        log::error(log::Channel::Renderer, "Static mesh of %zu vertices could not be created", desc.vertices.size());
+        mesh.vertices.destroy(s_state.device);
+        mesh.indices.destroy(s_state.device);
+        return false;
+    }
+
+    mesh.index_count = static_cast<u32>(desc.indices.size());
+    mesh.live = true;
+    return true;
+}
+
+void Backend::destroy_static_mesh(u32 index)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.meshes.size() && s_state.meshes[index].live);
+
+    // Frames in flight may still draw it: rare enough to wait for them.
+    s_state.device.wait_idle();
+    StaticMesh& mesh = s_state.meshes[index];
+    mesh.vertices.destroy(s_state.device);
+    mesh.indices.destroy(s_state.device);
+    mesh.live = false;
 }
 
 void Backend::create_palette(u32 index)

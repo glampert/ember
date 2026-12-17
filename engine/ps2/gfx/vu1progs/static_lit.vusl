@@ -1,0 +1,218 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: static_lit.vusl
+// Brief: StaticLit (R3, D-63): a static mesh's batch of whole triangles, transformed, lit per
+//        vertex and projected once, then drawn in each of the material's passes (up to three) by
+//        kicking every output window again behind that pass's GS state.
+//
+// A batch is the draw's header (Draw: the model-view-projection, the lights in model space, the
+// material's colour scale and the passes' A+D blocks), which the EE writes into the chain for
+// every batch of the draw, then the vertex count and the vertices, REF'd from the mesh.
+//
+// Phase 1 rewrites every vertex in place as Projected (vu_memory.vush): the clip-space position,
+// XYZ2 with the six clip flags, the lit colour as PACKED RGBAQ, and the PACKED ST with Q. The
+// lighting is renderer/lighting.hpp's formula, which the PC's static_mesh.vert computes too:
+//
+//   lit = ground + sky_delta * (dot(n, up) * 0.5 + 0.5) + directional * max(0, dot(n, to_light))
+//       + sum of point colour * max(0, dot(n, d)) * rsqrt(|d|²) * max(0, 1 - |d|² / r²)
+//   rgba = clamp(vec4(lit, 1) * colour * material, 0, 255), rounded to the nearest
+//
+// Phase 2 is StaticTest's list path: a triangle inside the guard band goes out as it is, one with
+// every corner outside one plane is dropped, the rest go through clip_triangle. A window that
+// closes is kicked once a pass, each kick behind that pass's A+D block (TEX0, TEX1, CLAMP, ALPHA,
+// TEST, ZBUF, PRIM): the window's tag (Frame.window_tag) has no PRIM of its own. An XGKICK stalls
+// while the previous transfer runs, so the window written next has always drained. The null tag
+// kicked last holds the program until the last kick has left VU memory, the pass blocks in this
+// half with it.
+//
+// The list path is ported from doom3-bfg-ps2: src/ps2/renderer/vu1progs/batch_passes.vush and
+// world_lm.vusl's phase 1 (docs/reuse.md); the lighting and the pass kicks are Ember's.
+// ================================================================================================
+
+#pragma program(StaticLit)
+#include "windows.vush"
+#include "clipper.vush"
+
+// A vertex as the mesh holds it: four qwords, so phase 1 can rewrite it in place as Projected.
+struct Vertex
+{
+    vec4 pos;    // xyz in model space; w unused (1 is assumed)
+    vec4 normal; // xyz, unit, model space
+    vec4 color;  // RGBA, 0 to 255, native (alpha 128 is opaque)
+    vec4 st;     // xy: S and T
+};
+
+// A point light in the draw's model space; a light that is not there is black.
+struct PointLight
+{
+    vec4 position; // xyz; w: 1 / r²
+    vec4 color;    // xyz, 1.0 = full
+};
+
+// A pass's GS state: an A+D packet (its tag NLOOP 7 with EOP, then seven register writes).
+struct PassState
+{
+    qword tag;
+    qword regs[7];
+};
+
+// The draw's header, the same for every batch of the draw (vu::StaticLitDraw on the EE).
+struct Draw
+{
+    layout(row_major) mat4 model_view_projection; // the rows, the guard band's screen scale applied
+    vec4 up;                                      // world +y in model space (xyz)
+    vec4 ground;                                  // the hemisphere's colours (xyz, 1.0 = full)
+    vec4 sky_delta;                               // sky - ground
+    vec4 to_light;                                // towards the directional light (xyz, unit)
+    vec4 directional;                             // its colour
+    PointLight points[4];
+    vec4 material; // lit * colour * this = the GS colour: material * 128 / 255², alpha / opaque²
+    layout(lane = w) int16 pass_count; // 1 to 3
+    PassState passes[3];
+};
+
+// The batch at XTOP: the draw's header, the vertex count (whole triangles), the vertices.
+struct Batch
+{
+    Draw draw;
+    layout(lane = w) int16 count;
+    Vertex vertices[count];
+};
+
+// The free qwords between the frame constants and the double buffer, where the program keeps
+// values that do not fit in its registers.
+struct WorkArea
+{
+    qword q[24];
+};
+
+// A corner of a triangle wholly inside: its phase 1 qwords as they are (XYZ2's w, the clip flags,
+// is 0).
+void list_corner(out WindowVertex to, ref<Projected> vertex)
+{
+    ref<Sent> sent = ref<Sent>(vertex);
+    to.st          = sent.stq;
+    to.rgbaq       = sent.rgba;
+    to.xyz         = sent.xyz;
+}
+
+// Closes the window: kicked once a pass, each kick behind the pass's GS state. An empty window is
+// not sent.
+void close_window_passes(inout Frame frame, inout Windows windows, inout Batch batch, int16 room)
+{
+    int16 written = kWindowVertices - room;
+    if (written != 0)
+    {
+        ref<Window> window = finish_window(frame, windows, written);
+        int16 passes       = batch.draw.pass_count;
+        xgkick(batch.draw.passes[0]);
+        xgkick(window);
+        if (passes > 1)
+        {
+            xgkick(batch.draw.passes[1]);
+            xgkick(window);
+        }
+        if (passes > 2)
+        {
+            xgkick(batch.draw.passes[2]);
+            xgkick(window);
+        }
+    }
+}
+
+void main(layout(address = 0) inout Frame frame,
+          layout(xtop, vif_base = 40, vif_offset = 306) inout Batch batch,
+          layout(address = 652) inout Windows windows,
+          layout(address = 16, spill) inout WorkArea work)
+{
+    // Phase 1: transform, light, judge and project every vertex in place.
+    for (inout Vertex v : batch.vertices)
+    {
+        vec3 pos    = v.pos.xyz;
+        vec3 normal = v.normal.xyz;
+        vec4 color  = v.color;
+        vec2 st     = v.st.xy;
+
+        // 1e-20 in w: a w of any real size absorbs it, but one that cancels to exactly 0 (a
+        // vertex in the eye's plane) keeps Q = 1 / w finite.
+        vec4 clip_pos = vec4(pos, 1.0) * batch.draw.model_view_projection;
+        clip_pos.w    = clip_pos.w + 1.0e-20;
+
+        float facing_up = dot(normal, batch.draw.up.xyz) * 0.5 + 0.5;
+        vec3 lit        = batch.draw.ground.xyz + batch.draw.sky_delta.xyz * facing_up;
+        lit             = lit + batch.draw.directional.xyz * max(dot(normal, batch.draw.to_light.xyz), 0.0);
+
+#pragma unroll
+        for (PointLight light : batch.draw.points)
+        {
+            vec3 d            = light.position.xyz - pos;
+            float distance_sq = dot(d, d);
+            float falloff     = max(1.0 - distance_sq * light.position.w, 0.0);
+            float facing      = max(dot(normal, d), 0.0) * rsqrt(distance_sq);
+            lit               = lit + light.color.xyz * (facing * falloff);
+        }
+
+        // Clamped, then rounded to the nearest by ftoi0's truncation (lighting.hpp).
+        vec4 shaded = clamp(vec4(lit, 1.0) * color * batch.draw.material, 0.0, 255.0) + 0.5;
+
+        clipflags judged = clipw(clip_pos.xyz * frame.clip_scale, clip_pos.w);
+        float q          = 1.0 / clip_pos.w;
+        vec3 projected   = frame.gs_offset + clip_pos.xyz * q * frame.gs_scale;
+
+        ref<Projected> p = ref<Projected>(v);
+        p.clip           = clip_pos;
+        p.xyz            = ftoi4(projected);
+        p.flags          = clipbits(judged);
+        p.rgba           = ftoi0(shaded);
+        p.stq            = vec4(st * q, q, 0.0);
+    }
+
+    // Phase 2: the vertices as triangles.
+    qword tag                = frame.window_tag;
+    ref<WindowVertex> cursor = open_window(frame, windows, tag);
+    int16 room               = kWindowVertices;
+    ref<Projected> a         = ref<Projected>(batch.vertices);
+    int16 left               = batch.count;
+
+    while (left > 0)
+    {
+        // Room for the most a clipped triangle fans out to: five planes leave at most eight
+        // corners, six triangles.
+        if (room < 18)
+        {
+            close_window_passes(frame, windows, batch, room);
+            cursor = open_window(frame, windows, tag);
+            room   = kWindowVertices;
+        }
+
+        ref<Projected> b = a + 1;
+        ref<Projected> c = a + 2;
+        int16 fa         = a.flags;
+        int16 fb         = b.flags;
+        int16 fc         = c.flags;
+
+        if ((fa | fb | fc) == 0)
+        {
+            list_corner(cursor[0], a);
+            list_corner(cursor[1], b);
+            list_corner(cursor[2], c);
+            cursor += 3;
+            room -= 3;
+        }
+        else if ((fa & fb & fc) == 0)
+        {
+            // Corners outside different planes: the clipper decides. Every corner outside one
+            // plane (a flag all three share) is wholly outside it and dropped.
+            clip_triangle(cursor, room, a, b, c);
+        }
+
+        a += 3;
+        left -= 3;
+    }
+
+    close_window_passes(frame, windows, batch, room);
+
+    // A batch may kick no window: the null tag still ends the program only once the last kick is out.
+    xgkick(frame.null_tag);
+}

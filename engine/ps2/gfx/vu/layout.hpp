@@ -70,7 +70,8 @@ struct alignas(16) FrameConstants
     s32 window_step; //          the signed step to the other window
     u32 pad1[2];
     Qword null_tag;     // qword 8: NLOOP 0, EOP 1
-    Qword triangle_tag; // qword 9: StaticTest's drawing tag; NLOOP and EOP are the program's
+    Qword window_tag;   // qword 9: StaticLit's window tag (PACKED ST, RGBAQ, XYZ2, no PRIM); NLOOP and EOP are the
+                        // program's
     Vec4 canvas_scale;  // qword 10: CanvasTriangles' canvas pixels to window units (xy)
     Vec4 canvas_offset; // qword 11: the window position of the canvas's top-left corner
 };

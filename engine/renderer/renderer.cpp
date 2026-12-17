@@ -10,6 +10,7 @@
 
 #include "ember/engine/assert.hpp"
 #include "ember/engine/log.hpp"
+#include "ember/engine/math/matrix.hpp"
 #include "ember/engine/sys/thread.hpp"
 #include "ember/engine/sys/window.hpp"
 #include "ember/engine/time/time.hpp"
@@ -195,8 +196,12 @@ bool Renderer::init(const Config& config, sys::Window& window)
     m_display = config.display;
 
     if (!m_textures.init(config.max_textures, mem::Tag::Renderer) ||
-        !m_palettes.init(config.max_palettes, mem::Tag::Renderer))
+        !m_palettes.init(config.max_palettes, mem::Tag::Renderer) ||
+        !m_static_meshes.init(config.max_static_meshes, mem::Tag::Renderer))
     {
+        m_textures.shutdown();
+        m_palettes.shutdown();
+        m_static_meshes.shutdown();
         return false;
     }
 
@@ -205,8 +210,12 @@ bool Renderer::init(const Config& config, sys::Window& window)
         log::error(log::Channel::Renderer, "Renderer backend failed to initialize");
         m_textures.shutdown();
         m_palettes.shutdown();
+        m_static_meshes.shutdown();
         return false;
     }
+
+    m_camera = {};
+    m_lights = {};
 
     m_window = &window;
     m_init_time = time::now();
@@ -277,6 +286,7 @@ void Renderer::shutdown()
     m_backend.shutdown();
     m_textures.shutdown();
     m_palettes.shutdown();
+    m_static_meshes.shutdown();
     m_initialized = false;
 }
 
@@ -286,6 +296,8 @@ void Renderer::begin_frame()
 
     m_backend.begin_frame();
     m_canvas.reset();
+    m_draws.clear();
+    m_draws_overflowed = false;
     m_clear_color = Color::opaque(0, 0, 0);
     m_in_frame = true;
 }
@@ -296,8 +308,17 @@ void Renderer::end_frame()
 
     resolve_sprites();
 
+    // The camera's projection, its aspect the display's unless the game set one, its near plane
+    // no nearer than the PS2's clipper allows (kMinNear) on either platform.
+    const f32 aspect = m_camera.aspect > 0.0f ? m_camera.aspect : display_aspect();
+    const f32 near_z = m_camera.near_z > kMinNear ? m_camera.near_z : kMinNear;
+    const f32 far_z = m_camera.far_z > near_z ? m_camera.far_z : near_z * 2.0f;
+
     FrameData frame;
     frame.clear_color = m_clear_color;
+    frame.view_projection = m_camera.view * perspective(m_camera.fov_y, aspect, near_z, far_z);
+    frame.lights = &m_lights;
+    frame.draws = { m_draws.data(), m_draws.size() };
     frame.vertices = m_canvas.vertices();
     frame.sprites = { m_draw_sprites.data(), m_draw_sprites.size() };
     frame.commands = m_canvas.commands();
@@ -507,6 +528,133 @@ void Renderer::resolve_sprites()
         }
         m_draw_sprites.push_back(draw);
     }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Static meshes
+
+StaticMeshId Renderer::create_static_mesh(const StaticMeshDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && !m_in_frame);
+
+    const char* problem = nullptr;
+    if (desc.vertices.empty() || desc.indices.empty() || desc.indices.size() % 3 != 0)
+    {
+        problem = "not a triangle list";
+    }
+    else if (desc.vertices.size() > 0x10000u)
+    {
+        problem = "more vertices than u16 indices reach";
+    }
+    else
+    {
+        for (const u16 index : desc.indices)
+        {
+            if (index >= desc.vertices.size())
+            {
+                problem = "an index past the vertices";
+                break;
+            }
+        }
+    }
+    if (problem != nullptr) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Static mesh of %zu vertices refused: %s", desc.vertices.size(), problem);
+        return {};
+    }
+
+    const StaticMeshId mesh = m_static_meshes.try_create(
+        StaticMeshRecord{ static_cast<u32>(desc.vertices.size()), static_cast<u32>(desc.indices.size()) });
+    if (!mesh.is_valid()) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Static mesh refused: all %u meshes are taken", m_static_meshes.capacity());
+        return {};
+    }
+
+    if (!m_backend.create_static_mesh(mesh.index(), desc)) [[unlikely]]
+    {
+        m_static_meshes.destroy(mesh);
+        return {};
+    }
+    return mesh;
+}
+
+void Renderer::destroy_static_mesh(StaticMeshId mesh)
+{
+    EMBER_ASSERT(m_initialized && !m_in_frame);
+    if (!m_static_meshes.contains(mesh))
+    {
+        return;
+    }
+    m_backend.destroy_static_mesh(mesh.index());
+    m_static_meshes.destroy(mesh);
+}
+
+void Renderer::set_camera(const Camera& camera)
+{
+    EMBER_ASSERT_MSG(camera.near_z >= kMinNear, "the near plane is at least kMinNear (types.hpp)");
+    m_camera = camera;
+}
+
+void Renderer::draw_static_mesh(StaticMeshId mesh, const Mat4& transform, const Material& material)
+{
+    EMBER_ASSERT(m_initialized && m_in_frame);
+    if (!m_static_meshes.contains(mesh))
+    {
+        return;
+    }
+    if (m_draws.size() == m_draws.capacity()) [[unlikely]]
+    {
+        if (!m_draws_overflowed)
+        {
+            log::warning(log::Channel::Renderer, "More than %u static mesh draws this frame: dropped",
+                         kMaxStaticMeshDraws);
+            m_draws_overflowed = true;
+        }
+        return;
+    }
+
+    DrawStaticMesh draw;
+    draw.mesh = mesh.index();
+    draw.transform = transform;
+    draw.color = material.color;
+
+    for (const MaterialPass& pass : material.passes)
+    {
+        DrawPass out;
+        out.filter = pass.filter;
+        out.address_u = pass.address_u;
+        out.address_v = pass.address_v;
+        out.function = pass.function;
+        out.blend = pass.blend;
+        out.fix = pass.fix;
+
+        if (const TextureRecord* record = m_textures.get(pass.texture); record != nullptr)
+        {
+            const bool indexed = record->desc.format == TextureFormat::Indexed8;
+            if (!indexed || m_palettes.contains(pass.palette))
+            {
+                out.texture = pass.texture.index();
+                out.palette = indexed ? pass.palette.index() : kNoTexture;
+            }
+        }
+        draw.passes.push_back(out);
+    }
+    if (draw.passes.empty())
+    {
+        draw.passes.push_back(DrawPass{});
+    }
+
+    m_draws.push_back(draw);
+}
+
+f32 Renderer::display_aspect() const
+{
+#if EMBER_PLATFORM_PS2
+    return 4.0f / 3.0f;
+#else  // EMBER_PLATFORM_PS2
+    return static_cast<f32>(width()) / static_cast<f32>(height());
+#endif // EMBER_PLATFORM_PS2
 }
 
 // ------------------------------------------------------------------------------------------------

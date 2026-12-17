@@ -272,7 +272,7 @@ tests decode cooked packets with the C++ decoder.
 
 ```cpp
 namespace ember::gfx::vu {
-enum class Program : u8 { Passthrough, CanvasTriangles, StaticTest, Count };   // grows per pipeline
+enum class Program : u8 { Passthrough, CanvasTriangles, StaticLit, Count };    // grows per pipeline
 enum class Residency : u8 { Resident, Swappable };
 struct ProgramCode { const char* name; std::span<const Qword> code; Residency residency; bool calls_clipper; };
 class ProgramManager {
@@ -297,7 +297,7 @@ as whole qwords, so nothing else names the link symbols.
 |---|---|---|---|
 | `Passthrough` | resident | 5 | kicks the GIF packet at XTOP, then the null tag |
 | `CanvasTriangles` | resident | 36 | `renderer::Canvas` triangles: maps pixels with the frame's canvas mapping, kicks its packet from its own half, then the null tag; 75 vertices a batch |
-| `StaticTest` | swappable | 189 | an unlit float triangle list through the output windows, each triangle sent, rejected or clipped (M4's cooked Static replaces it) |
+| `StaticLit` | swappable | 459 | a static mesh's batch (R3, D-63): transformed, lit per vertex (renderer/lighting.hpp) and projected once, each triangle sent, rejected or clipped, every output window kicked once per material pass behind that pass's A+D block |
 | `Clipper` (library) | at 1464 | 579 | `clip_triangle`: near plane and guard band, a fan into the window |
 
 **Micro memory** (2048 instructions; D-59):
@@ -319,8 +319,8 @@ as whole qwords, so nothing else names the link symbols.
 
 ```
 qw 0..15     frame constants (12 used): view-projection, GS scale/offset with the clipper's shrink
-             and distance, clip scale, the output window state, the null tag, StaticTest's
-             drawing tag, the canvas mapping
+             and distance, clip scale, the output window state, the null tag, StaticLit's
+             window tag (PACKED ST, RGBAQ, XYZ2, no PRIM), the canvas mapping
 qw 16..39    the running program's work area (spills; kept by no program across another)
 qw 40..651   double-buffered input (BASE 40, OFFSET 306) → XTOP
 qw 652..953  two output windows (a tag + 50 vertices of ST, RGBAQ, XYZ2), alternated across batches
@@ -337,6 +337,26 @@ qw 957..1023 the clipper's ping-pong buffers, saved registers and spills
 - Size a batch by its *last* write. An overrun into the other half of the double buffer hangs
   a real console while PCSX2 shows nothing.
 
+**StaticLit** (R3, D-63; `vu1progs/static_lit.vusl`, the EE's side in `vu/static_lit.hpp`):
+- A static mesh is expanded once, at `create_static_mesh`, into batches of whole triangles in EE
+  RAM: each its count qword and up to 63 vertices of four qwords (position, normal, colour, ST),
+  one UNPACK. Frames REF them; nothing is copied per frame.
+- Each draw writes a 43-qword header into the chain for every one of its batches, unpacked at the
+  half's start: the model-view-projection (the model matrix times the frame's guard-band
+  view-projection, on the EE), the lights in the draw's model space (`renderer::to_model_space`),
+  the material's colour scale, the pass count, and one A+D block a pass (TEX0 with CLD=1 for an
+  indexed texture, TEX1, CLAMP, ALPHA, TEST, ZBUF, PRIM). The batch follows as a REF'd UNPACK
+  behind it, then MSCAL. Per-draw data rides with the batch, so nothing waits for VU1 between
+  draws (no FLUSHE) and the work area stays the program's.
+- Phase 1 lights each vertex with `renderer/lighting.hpp`'s formula into its PACKED RGBAQ; phase 2
+  is the list path above. A window that closes is kicked once per pass, each time behind that
+  pass's A+D block: the batch is transformed, lit and clipped once whatever the pass count (D-60).
+- The first pass writes depth; later passes test GEQUAL with ZBUF's mask set, so they land on the
+  first pass's pixels only (gs-renderer.md: coplanar overlays).
+- A draw's textures are planned in pass order and bound before its batches, each pinned while the
+  next binds (`TextureCache::bind`'s `also_pinned`), so a material's colour map is never evicted
+  for its normal map mid-draw.
+
 **Clipping.**
 - The screen maps to ±(width/4096, height/4096) of clip space, so the GS's 4096-pixel window
   acts as a guard band. The picture is centred at X = 2048. `set_view_projection` applies that
@@ -344,7 +364,7 @@ qw 957..1023 the clipper's ping-pong buffers, saved registers and spills
   frame's clip scale (1/0.8, `kGuardBandScale`) then judges corners against 0.8 of the window, the
   reach of 12.4 coordinates.
 - A batch with every vertex inside the band takes the fast strip path (M4's cooked Static;
-  StaticTest walks every batch as triangles).
+  StaticLit walks every batch as triangles).
 - Otherwise each triangle tests its vertices' clip flags: OR = 0 means emit as is, AND ≠ 0
   means reject, and anything else goes to the Sutherland-Hodgman clipper (near plane and band).
   In doom3-bfg-ps2, 92% of clipper calls used to emit nothing before this flag test.
@@ -586,6 +606,14 @@ public:
     FontId create_font(const FontImage& image);              // a baked font (ember_add_font)
     FontId debug_font() const;                               // Terminus 16 Bold, made at init (D-62)
 
+    // Static meshes (R3, D-63): lit per vertex, up to three passes a material; 3D draws go
+    // before the canvas, which is never depth tested.
+    StaticMeshId create_static_mesh(const StaticMeshDesc& desc);  // copied into the backend's form
+    void set_camera(const Camera& camera);                         // view, fov, aspect (0: display's), near >= kMinNear
+    void set_lights(const Lights& lights);                         // sky/ground ambient, directional, 4 points
+    void draw_static_mesh(StaticMeshId mesh, const Mat4& transform, const Material& material);
+    f32 display_aspect() const;                                    // 4:3 on PS2, the drawing size's on PC
+
     // Textures and palettes (R1, D-61): outside frames, the pixels borrowed until destroy.
     TextureId create_texture(const TextureDesc& desc);       // Rgba32 or Indexed8, powers of two
     void destroy_texture(TextureId texture);
@@ -731,10 +759,19 @@ The rest of M3 builds two samples (roadmap R1-R6); each phase's plan fills in it
   scale, rebuilds the normal from the gradient, lights and projects it, and kicks the strips once a
   pass. The normal map carries the relief the points leave out, lit as above. The PC displaces in a
   vertex shader from the same data.
-- **Blends** are the subset the GS's `(A - B) * C + D` expresses with C a scalar alpha. GS alpha
-  0x80 is 1.0 and palette alphas go to about 2. The PC rescales in the shader (the blend factor
-  stays within what an RGBA8 target holds), so its render target stays RGBA8; R3's plan gives the
-  exact form.
+- **Blends** (`PassBlend`, built in R3) are the subset the GS's `(A - B) * C + D` expresses with C
+  a scalar alpha. GS alpha 0x80 is 1.0 and palette alphas go to about 2. The PC rescales in
+  `static_mesh.frag`, so its render target stays RGBA8:
+
+  | PassBlend | GS ALPHA | PC blend state | PC shader writes |
+  |---|---|---|---|
+  | Opaque | off (PRIM.ABE 0) | off | Cs |
+  | Alpha | (Cs - Cd) * As + Cd | SRC_ALPHA, ONE_MINUS_SRC_ALPHA | Cs, min(As, 1): the GS extrapolates past 1, the PC clamps |
+  | MultiplyDest | (Cd - 0) * As + 0 | src * DST_COLOR + dst * SRC_ALPHA | rgb = a = As / 2: the sum is Cd * As, exact to As = 2 |
+  | Add | (Cs - 0) * FIX + Cd | ONE, ONE | Cs * FIX (the sum clamps as COLCLAMP does) |
+
+  Modulate is `Ct * Cv / 128`, clamped, as the GS computes it; the PC passes vertex colours
+  without perspective correction, as the GS interpolates Gouraud colour.
 - **Passes on VU1.** A batch is transformed and lit once; its output windows are kept and kicked
   again for each pass, behind that pass's A+D block, as displace.vsm does. Running the program once
   a pass is the fallback if keeping the output costs too much data memory.

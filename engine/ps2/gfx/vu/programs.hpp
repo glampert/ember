@@ -3,7 +3,7 @@
 // License: MIT OR Apache-2.0
 // File: programs.hpp
 // Brief: The engine's VU1 programs as linked (vu1progs/*.vusl): the table vu::ProgramManager
-//        takes, the canvas and StaticTest batch layouts the EE writes, and the viewport of a GS
+//        takes, the canvas batch layout the EE writes, and the viewport of a GS
 //        device. PS2 only.
 // ================================================================================================
 #pragma once
@@ -33,10 +33,6 @@ constexpr u32 kCanvasHeadQwords = 2;
 constexpr u32 kCanvasVertexQwords = 2;
 u32 canvas_max_vertices(); // the largest count the double-buffer half holds
 
-// StaticTest's batch (static_test.vusl), at XTOP: qword 0's w lane the vertex count (whole
-// triangles), then four qwords a vertex (position, ST, colour as floats, a free qword).
-constexpr u32 kStaticHeadQwords = 1;
-constexpr u32 kStaticVertexQwords = 4;
-u32 static_max_vertices();
+// StaticLit's batch layout is in static_lit.hpp (host-safe); programs.cpp checks it.
 
 } // namespace ember::gfx::vu

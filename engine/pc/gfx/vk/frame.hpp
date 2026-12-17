@@ -23,7 +23,8 @@ class Device;
 
 constexpr u32 kFramesInFlight = 2;
 
-// Per frame: canvas vertices and in-frame staging. Bigger uploads take the immediate path.
+// Per frame: canvas vertices, static mesh draws' uniforms and in-frame staging. Bigger uploads
+// take the immediate path.
 constexpr VkDeviceSize kFrameUploadBytes = 4 * 1024 * 1024;
 
 // A piece of a frame's upload buffer: write `bytes`, then use `buffer` at `offset` in the frame.

@@ -50,10 +50,10 @@ void init_frame_constants(FrameConstants& frame)
     frame.window_step = static_cast<s32>(kWindowQwords);
 
     store_tag(frame.null_tag, gs::ad_tag(0, true));
-    const u64 triangles = gs::prim({ .type = gs::PrimType::Triangle, .shading = gs::Shading::Gouraud });
-    store_tag(frame.triangle_tag,
-              gs::gif_tag_with_prim(0, false, gs::GifFlag::Packed,
-                                    gs::gif_regs(gs::GifReg::St, gs::GifReg::Rgbaq, gs::GifReg::Xyz2), triangles));
+
+    // No PRIM in the tag: each pass's A+D block sets it (static_lit.vusl).
+    store_tag(frame.window_tag, gs::gif_tag(0, false, gs::GifFlag::Packed,
+                                            gs::gif_regs(gs::GifReg::St, gs::GifReg::Rgbaq, gs::GifReg::Xyz2)));
 
     frame.canvas_scale = { 1.0f, 1.0f, 0.0f, 0.0f };
     frame.canvas_offset = { 0.0f, 0.0f, 0.0f, 0.0f };

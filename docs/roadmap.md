@@ -200,17 +200,18 @@ both platforms. Each phase gets its own plan.
     PC reuses a sprite's descriptor set while its images stay the same.
   - `Renderer::stats()` (`FrameClock`: fps, frame period, max, work, over 30 frames) in every
     build, and `renderer::draw_stats`, drawn by any game with `--stats` or `Config::show_stats`.
-- [ ] **R3. Lit, textured, multi-pass 3D.**
-  - `Camera`, `Mesh` (with a cube-grid helper), `Lights` (sky ambient, a directional light, up to
-    4 point lights), `Material` (up to 3 passes: texture or palette, Decal/Modulate, blends
-    `Opaque`, `MultiplyDest` = Cd·As, `Add` = Cs·FIX + Cd), `draw(mesh, transform, material)`.
-  - VU1 `StaticLit` (replaces StaticTest): transform, the clipper, per-vertex light into the
-    outputs the passes read; pass state in the batch. A batch is transformed and lit once: its
-    output windows are kept and kicked again for each pass, behind that pass's A+D block (as
-    displace.vsm does), rather than run once a pass.
-  - Depth testing on both platforms. The PC rescales in the shader for blends above alpha 1.0
-    (GS 0x80 = 1.0, palette alphas to about 2.0), so the render target stays RGBA8.
-  - Gives the spinning lit cube.
+- [x] **R3. Lit, textured, multi-pass 3D** (D-63).
+  - `Camera`, static meshes (`StaticMeshDesc`, `create_static_mesh`, `make_cube_grid`), `Lights` (sky
+    and ground ambient, a directional light, up to 4 point lights), `Material` (up to 3 passes:
+    texture or palette, Modulate/Decal, blends `Opaque`, `Alpha`, `MultiplyDest` = Cd·As, `Add` =
+    Cs·FIX + Cd), `draw_static_mesh(mesh, transform, material)`. Skinned meshes stay apart, later.
+  - VU1 `StaticLit` (replaced StaticTest): transform, per-vertex light (`renderer/lighting.hpp`,
+    the PC's `static_mesh.vert` the same), the clipper; a 43-qword draw header with each batch,
+    each output window kicked once a pass behind that pass's A+D block.
+  - Depth testing on both platforms (GEQUAL; later passes masked), 2D never depth tested. The PC
+    rescales in the shader for blends above alpha 1.0 (rendering.md §2.6), so targets stay RGBA8.
+  - The texture cache pins a draw's earlier textures while the next binds.
+  - `samples/lit-cube`: the spinning lit cube, two passes, `--verify` on both platforms.
 - [ ] **R4. `ember-tex`, material subset** (Rust, alongside R1-R3).
   - The splash's quantiser moves in; image decoding on the `image` crate.
   - `ember-tex material`: a 256-colour palette and PSMT8 indices; 256 k-means normals and

@@ -27,6 +27,18 @@ Granularity granularity_of(const TextureImage& image)
 
 constexpr u32 kNone = 0xFFFFFFFFu;
 
+bool is_pinned(std::span<const u32> pinned, u32 texture)
+{
+    for (const u32 other : pinned)
+    {
+        if (other == texture)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 // ------------------------------------------------------------------------------------------------
@@ -258,7 +270,7 @@ void TextureCache::commit(dma::DisplayList& list)
     }
 }
 
-Placement TextureCache::bind(dma::DisplayList& list, u32 texture)
+Placement TextureCache::bind(dma::DisplayList& list, u32 texture, std::span<const u32> also_pinned)
 {
     EMBER_ASSERT(texture < m_slots.size() && m_slots[texture].present);
     EMBER_ASSERT_MSG(m_uses.current() == UsePlan::kNever || m_uses.current() == texture,
@@ -271,7 +283,7 @@ Placement TextureCache::bind(dma::DisplayList& list, u32 texture)
     {
         // An upload mid-frame: FLUSHA waits for the draws before it, whose blocks it may take.
         list.flush_a();
-        if (make_resident(list, texture, true))
+        if (make_resident(list, texture, true, also_pinned))
         {
             write_texflush(list);
         }
@@ -287,14 +299,15 @@ Placement TextureCache::bind(dma::DisplayList& list, u32 texture)
 
 // The texture to give up for `pinned`: first the least recently drawn one this frame neither
 // planned nor drew (its last readers are earlier chains); then, mid-frame, the one whose next use
-// is furthest (UsePlan), never `pinned`. kNone when nothing may go.
-u32 TextureCache::victim(u32 pinned, bool mid_frame)
+// is furthest (UsePlan), never `pinned` or `also_pinned`. kNone when nothing may go.
+u32 TextureCache::victim(u32 pinned, std::span<const u32> also_pinned, bool mid_frame)
 {
     u32 best = kNone;
     for (u32 texture = 0; texture < m_slots.size(); ++texture)
     {
         const Slot& slot = m_slots[texture];
-        if (!slot.resident || texture == pinned || slot.planned_frame == m_frame || slot.drawn_frame == m_frame)
+        if (!slot.resident || texture == pinned || is_pinned(also_pinned, texture) || slot.planned_frame == m_frame ||
+            slot.drawn_frame == m_frame)
         {
             continue;
         }
@@ -314,7 +327,7 @@ u32 TextureCache::victim(u32 pinned, bool mid_frame)
     for (u32 texture = 0; texture < m_slots.size(); ++texture)
     {
         const Slot& slot = m_slots[texture];
-        if (!slot.resident || texture == pinned)
+        if (!slot.resident || texture == pinned || is_pinned(also_pinned, texture))
         {
             continue;
         }
@@ -329,7 +342,7 @@ u32 TextureCache::victim(u32 pinned, bool mid_frame)
     return best;
 }
 
-bool TextureCache::make_resident(dma::DisplayList& list, u32 texture, bool mid_frame)
+bool TextureCache::make_resident(dma::DisplayList& list, u32 texture, bool mid_frame, std::span<const u32> also_pinned)
 {
     Slot& slot = m_slots[texture];
     const Granularity granularity = granularity_of(slot.image);
@@ -337,7 +350,7 @@ bool TextureCache::make_resident(dma::DisplayList& list, u32 texture, bool mid_f
     u32 block = 0;
     while (!m_arena.take(slot.image.footprint, granularity, false, block))
     {
-        const u32 out = victim(texture, mid_frame);
+        const u32 out = victim(texture, also_pinned, mid_frame);
         if (out == kNone)
         {
             return false;

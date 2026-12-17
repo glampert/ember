@@ -42,14 +42,40 @@ VkPipelineColorBlendAttachmentState blend_state(Blend blend)
         return state;
     }
 
-    // Alpha is written through unchanged, as the GS does with no FBA: the destination's alpha is
-    // the source's.
+    // The 2D blends write alpha through unchanged, as the GS does with no FBA: the destination's
+    // alpha is the source's. The 3D passes over drawn pixels keep the target's alpha (nothing
+    // reads it: the present pass and captures take RGB).
     state.blendEnable = VK_TRUE;
-    state.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-    state.dstColorBlendFactor = blend == Blend::GsAlpha ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
     state.colorBlendOp = VK_BLEND_OP_ADD;
+    state.alphaBlendOp = VK_BLEND_OP_ADD;
     state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+
+    switch (blend)
+    {
+    case Blend::Opaque: break;
+    case Blend::GsAlpha:
+        state.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        break;
+    case Blend::Additive:
+        state.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        break;
+    case Blend::MultiplyDest:
+        // Cs * Cd + Cd * As, with Cs = As: Cd * 2As. The target's alpha is kept.
+        state.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
+        state.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        break;
+    case Blend::Add:
+        state.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        break;
+    }
     state.alphaBlendOp = VK_BLEND_OP_ADD;
     return state;
 }

@@ -16,9 +16,12 @@ namespace ember::gfx::vk
 namespace
 {
 
-// A frame's descriptors: the present pass's, the splash's and room for the 2D pipelines to come.
-constexpr u32 kFrameDescriptorSets = 64;
-constexpr u32 kFrameCombinedSamplers = 128;
+// A frame's descriptors: the present pass's, the sprites' (a set per change of images), and one
+// a static mesh pass (three images and the draw's uniforms): renderer::kMaxStaticMeshDraws draws
+// of three passes, and the 2D on top.
+constexpr u32 kFrameDescriptorSets = 1024;
+constexpr u32 kFrameCombinedSamplers = 3 * kFrameDescriptorSets;
+constexpr u32 kFrameUniformBuffers = kFrameDescriptorSets;
 
 } // namespace
 
@@ -73,11 +76,12 @@ bool FrameContext::init(Device& device)
         return false;
     }
 
-    const VkDescriptorPoolSize sizes[] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFrameCombinedSamplers } };
+    const VkDescriptorPoolSize sizes[] = { { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFrameCombinedSamplers },
+                                           { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFrameUniformBuffers } };
     VkDescriptorPoolCreateInfo descriptors = {};
     descriptors.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     descriptors.maxSets = kFrameDescriptorSets;
-    descriptors.poolSizeCount = 1;
+    descriptors.poolSizeCount = 2;
     descriptors.pPoolSizes = sizes;
     if (!EMBER_VK_CHECK(vkCreateDescriptorPool(handle, &descriptors, nullptr, &m_descriptors)))
     {
@@ -87,7 +91,7 @@ bool FrameContext::init(Device& device)
 
     if (!m_upload.create(device, kFrameUploadBytes,
                          VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                             VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                             VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                          MemoryUsage::Upload))
     {
         return false;

@@ -53,6 +53,7 @@ tools/target/debug/ember-prof summary build/ps2-profile/runs/<run>/frames.eflg  
 tools/target/debug/ember-run run  build/ps2-debug/bin/display-test.elf -- --cycle 60 --verify  # every display mode, captured and checked
 tools/target/debug/ember-run run  build/ps2-debug/bin/texture-test.elf -- --verify   # textures, palettes, sprites, the texture cache
 tools/target/debug/ember-run run  build/ps2-debug/bin/font-test.elf -- --interlace frame  # the debug font in a mode, for eyes
+tools/target/debug/ember-run run  build/ps2-debug/bin/lit-cube.elf -- --verify      # 3D: a lit, textured, two-pass cube, probed
 tools/target/debug/ember-run run  build/pc-debug/bin/hello-triangle -- --stats  # any game: fps and frame times at the top left
 tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --serial-frames --frame-log user/serial.eflg --frames 600  # PS2 frames serial, not pipelined
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 130 --capture 120 --capture-splash  # user/captures/capture-*.png

@@ -216,11 +216,21 @@ proofs are in performance.md.
   texture-test's model covers two text lines. `samples/font-test` shows the debug font over flat
   and busy backgrounds for eyes (FRAME mode halves 16-line text: judge it on a TV); `--stats` draws
   the overlay in any game.
+- **3D** (R3, D-63): `Lighting.*` tests the reference formula and the lights moved into model
+  space; `StaticMeshBuilder.*` the cube grid; `StaticLitBatches.*` (host) a mesh's batches, the
+  draw header and the pass blocks against hand-assembled registers; `Vram.BindKeepsThePinnedTexture`
+  the cache's pins. `Scene.*` draws through `renderer::Renderer` on both platforms and probes
+  captures: a lit quad against the reference, depth either order, each `PassBlend`, a second pass
+  landing only on the first, the canvas over 3D, three two-texture draws past 32/32's texture
+  VRAM. `samples/lit-cube --verify` probes the face centres of a spinning cube at frame 30 on
+  both platforms (PS2 4:3, so its picture is wider than the PC's square-pixel one); `--no-glow`
+  drops its second pass (the animated rings) to look at the lighting alone.
 - **VU1 programs** (D-59): `VuPrograms.*` and `VuFrameConstants.*` test the program manager and
   the frame constants on both platforms with fake programs (the REF + MPG uploads a bind writes,
-  evictions, init's fit checks). In PCSX2, `VuStaticTest.*`, `VuCanvasTriangles.*` and
+  evictions, init's fit checks). In PCSX2, `VuStaticLit.*`, `VuCanvasTriangles.*` and
   `VuPassthrough.*` run the real programs and read VU1 data memory (`0x1100C000`) or VRAM back:
-  StaticTest's clipped fans against an EE copy of the clipper's algorithm, canvas batches in both
+  StaticLit's clipped fans against an EE copy of the clipper's algorithm, its lit colours against
+  `renderer/lighting.hpp`, each window kicked once a pass (VRAM), canvas batches in both
   double-buffer halves with no FLUSH. VU1's integer stores write 16 bits zero-extended into the
   lane: read an `int16` lane as `s16`. **Check the build's exit status before a run**: a VUSL
   change that no longer fits micro memory fails only the VU step, and the previous ELF still runs

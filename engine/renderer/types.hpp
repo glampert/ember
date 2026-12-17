@@ -6,6 +6,7 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/containers/array.hpp"
 #include "ember/engine/containers/pool.hpp"
 #include "ember/engine/math/types.hpp"
 #include "ember/engine/types.hpp"
@@ -101,6 +102,7 @@ struct Config
     // keeps a CLUT slot of 4 blocks at the top of texture VRAM.
     u16 max_textures = 128;
     u16 max_palettes = 32;
+    u16 max_static_meshes = 64;
 };
 
 // ---- 2D Canvas  --------------------------------------------------------------------------------
@@ -226,6 +228,107 @@ struct Sprite
     TextureAddress address_v = TextureAddress::Clamp;
 };
 
+// ---- 3D: static meshes, the camera, lights and materials (rendering.md §2.1) -------------------
+
+// Static meshes are rigid and lit per vertex (VU1's StaticLit on the PS2). Skinned meshes come
+// later with types, a program and a draw call of their own.
+
+// A static mesh's vertex: model space, a unit normal, texture coordinates (0 to 1 across a
+// texture; repeats beyond with TextureAddress::Repeat), and a colour that modulates the light
+// (native scale: Color::opaque is 1.0).
+struct StaticMeshVertex
+{
+    Vec3 position;
+    Vec3 normal;
+    Vec2 uv;
+    Color color = Color::opaque(255, 255, 255);
+};
+
+// A triangle list (counter-clockwise front faces, though nothing is culled yet). The data is copied
+// into the backend's form by create_static_mesh, so it may go once that returns.
+struct StaticMeshDesc
+{
+    std::span<const StaticMeshVertex> vertices;
+    std::span<const u16> indices; // a multiple of 3
+};
+
+struct StaticMeshRecord;
+using StaticMeshId = Handle<StaticMeshRecord>;
+
+// A camera: its view matrix (math::look_at) and projection. An aspect of 0 takes
+// Renderer::display_aspect(). The near plane is at least kMinNear (the PS2 clipper's limit,
+// gfx::vu::kClipMinNear), on both platforms alike.
+constexpr f32 kMinNear = 0.125f;
+
+struct Camera
+{
+    Mat4 view = Mat4::identity();
+    f32 fov_y = 1.0f; // radians, the full vertical field of view
+    f32 aspect = 0.0f;
+    f32 near_z = 0.5f;
+    f32 far_z = 100.0f;
+};
+
+// Light colours are linear, 1.0 for full; a sum above 1.0 brightens textures (to 2.0, as the GS's
+// MODULATE does). Positions and directions are in world space, +y up.
+struct PointLight
+{
+    Vec3 position = {};
+    f32 radius = 1.0f; // the light reaches 0 here: (1 - d²/r²)
+    Vec3 color = {};
+};
+
+constexpr u32 kMaxPointLights = 4;
+
+struct Lights
+{
+    Vec3 sky = { 0.3f, 0.3f, 0.3f };        // the ambient a normal pointing up gets...
+    Vec3 ground = { 0.1f, 0.1f, 0.1f };     // ...and one pointing down; between them by the normal
+    Vec3 direction = { 0.0f, -1.0f, 0.0f }; // the way the directional light shines (unit)
+    Vec3 directional = {};                  // its colour (0: none)
+    FixedArray<PointLight, kMaxPointLights> points;
+};
+
+// A pass's blend with what is drawn, in the GS's (A - B) * C + D with C a scalar alpha (0x80 = 1.0).
+enum class PassBlend : u8
+{
+    Opaque,       // Cs, depth written: a material's first pass
+    Alpha,        // (Cs - Cd) * As + Cd
+    MultiplyDest, // Cd * As: darkens what is drawn by the pass's alpha (up to 2.0 brightens)
+    Add,          // Cs * fix + Cd (fix 128 = 1.0)
+};
+
+enum class TextureFunction : u8
+{
+    Modulate, // the texel times the lit vertex colour (128 = 1.0)
+    Decal,    // the texel alone
+};
+
+// One pass over the mesh: a texture (an Indexed8 one with its palette) or none (the lit colour).
+// Later passes draw over the first pass's pixels only (depth tested equal, not written).
+struct MaterialPass
+{
+    TextureId texture = {};
+    PaletteId palette = {};
+    TextureFilter filter = TextureFilter::Bilinear;
+    TextureAddress address_u = TextureAddress::Repeat;
+    TextureAddress address_v = TextureAddress::Repeat;
+    TextureFunction function = TextureFunction::Modulate;
+    PassBlend blend = PassBlend::Opaque;
+    u8 fix = 128; // PassBlend::Add's factor
+};
+
+constexpr u32 kMaxMaterialPasses = 3;
+
+struct Material
+{
+    FixedArray<MaterialPass, kMaxMaterialPasses> passes; // none: one untextured, opaque pass
+    Color color = Color::opaque(255, 255, 255);          // modulates the light (native scale)
+};
+
+// The static mesh draws a frame holds.
+constexpr u32 kMaxStaticMeshDraws = 256;
+
 // ---- A frame, as the backend consumes it (engine-internal) -------------------------------------
 
 constexpr u32 kNoTexture = 0xFFFFFFFFu;
@@ -256,9 +359,38 @@ struct CanvasCommand
     u32 count = 0;
 };
 
+// A material pass with its handles resolved to backend indices (kNoTexture: untextured).
+struct DrawPass
+{
+    u32 texture = kNoTexture;
+    u32 palette = kNoTexture;
+    TextureFilter filter = TextureFilter::Bilinear;
+    TextureAddress address_u = TextureAddress::Repeat;
+    TextureAddress address_v = TextureAddress::Repeat;
+    TextureFunction function = TextureFunction::Modulate;
+    PassBlend blend = PassBlend::Opaque;
+    u8 fix = 128;
+};
+
+struct DrawStaticMesh
+{
+    u32 mesh = 0;
+    Mat4 transform;
+    FixedArray<DrawPass, kMaxMaterialPasses> passes; // at least one
+    Color color;
+};
+
 struct FrameData
 {
     Color clear_color;
+
+    // 3D, drawn first, in order: the camera's view-projection (math::perspective's depth
+    // convention, D-39), the lights, the draws.
+    Mat4 view_projection = Mat4::identity();
+    const Lights* lights = nullptr;
+    std::span<const DrawStaticMesh> draws;
+
+    // 2D, drawn over the 3D, never depth tested.
     std::span<const CanvasVertex> vertices; // triangle lists: multiples of 3
     std::span<const DrawSprite> sprites;
     std::span<const CanvasCommand> commands; // in drawing order

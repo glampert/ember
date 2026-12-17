@@ -29,6 +29,7 @@ ember_add_test_executable(ember-unit-tests
         unit/gfx/display_mode_tests.cpp
         unit/gfx/gif_vif_dma_tests.cpp
         unit/gfx/gs_registers_tests.cpp
+        unit/gfx/static_lit_tests.cpp
         unit/gfx/vram_tests.cpp
         unit/gfx/vu_programs_tests.cpp
         unit/gfx/vu_tests.cpp
@@ -54,6 +55,9 @@ ember_add_test_executable(ember-unit-tests
         unit/renderer/font_tests.cpp
         unit/renderer/frame_stats_tests.cpp
         unit/renderer/image_tests.cpp
+        unit/renderer/lighting_tests.cpp
+        unit/renderer/scene_tests.cpp
+        unit/renderer/static_mesh_builder_tests.cpp
         unit/renderer/texture_tests.cpp
         unit/string_id_tests.cpp
         unit/sys/appender_tests.cpp

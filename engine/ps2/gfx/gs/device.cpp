@@ -299,6 +299,11 @@ void Device::write_frame_state(GifWriter& writer, Target target) const
     writer.set(Reg::Texa, texa(0, false, 0x80));
 }
 
+u64 Device::depth_register(bool write) const
+{
+    return depth_state(m_layout, write);
+}
+
 void Device::write_clear(GifWriter& writer, Color color) const
 {
     const u32 x0 = to_fixed_12_4(origin_x());

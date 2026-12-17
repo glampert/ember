@@ -13,6 +13,7 @@
 
 #include "ember/engine/ps2/gfx/gs/device.hpp"
 #include "ember/engine/ps2/gfx/vu/program_code.hpp"
+#include "ember/engine/ps2/gfx/vu/static_lit.hpp"
 #include "ember/engine/ps2/sys/sync.hpp"
 
 #include <array>
@@ -22,7 +23,7 @@
 #include "vu/canvas_triangles.vusl.hpp"
 #include "vu/clipper.vusl.hpp"
 #include "vu/passthrough.vusl.hpp"
-#include "vu/static_test.vusl.hpp"
+#include "vu/static_lit.vusl.hpp"
 
 namespace ember::gfx::vu
 {
@@ -32,17 +33,17 @@ namespace
 namespace canvas = vusl::CanvasTriangles;
 namespace clipper = vusl::Clipper;
 namespace passthrough = vusl::Passthrough;
-namespace static_test = vusl::StaticTest;
+namespace static_lit = vusl::StaticLit;
 
 // ---- Every program reads one Frame, at one address --------------------------------------------
 
-using Frame = static_test::Frame;
+using Frame = static_lit::Frame;
 
 static_assert(std::is_same_v<Frame, passthrough::Frame> && std::is_same_v<Frame, canvas::Frame> &&
                   std::is_same_v<Frame, clipper::Frame>,
               "every program includes one vu_memory.vush");
 
-static_assert(u32(static_test::kFrameAddress) == kFrameAddress && u32(passthrough::kFrameAddress) == kFrameAddress &&
+static_assert(u32(static_lit::kFrameAddress) == kFrameAddress && u32(passthrough::kFrameAddress) == kFrameAddress &&
                   u32(canvas::kFrameAddress) == kFrameAddress && u32(clipper::kFrameAddress) == kFrameAddress,
               "every program reads the frame constants at one address");
 
@@ -56,7 +57,7 @@ static_assert(offsetof(Frame, gs_scale) == offsetof(FrameConstants, gs_scale) &&
                   offsetof(Frame, window) == offsetof(FrameConstants, window) &&
                   offsetof(Frame, window_step) == offsetof(FrameConstants, window_step) &&
                   offsetof(Frame, null_tag) == offsetof(FrameConstants, null_tag) &&
-                  offsetof(Frame, triangle_tag) == offsetof(FrameConstants, triangle_tag) &&
+                  offsetof(Frame, window_tag) == offsetof(FrameConstants, window_tag) &&
                   offsetof(Frame, canvas_scale) == offsetof(FrameConstants, canvas_scale) &&
                   offsetof(Frame, canvas_offset) == offsetof(FrameConstants, canvas_offset),
               "vu::FrameConstants matches vu_memory.vush's Frame member for member");
@@ -65,19 +66,17 @@ static_assert(offsetof(Frame, gs_scale) == offsetof(FrameConstants, gs_scale) &&
 
 static_assert(u32(passthrough::kPacketVifBase) == kInputBase &&
                   u32(passthrough::kPacketVifOffset) == kInputHalfQwords && u32(canvas::kBatchVifBase) == kInputBase &&
-                  u32(canvas::kBatchVifOffset) == kInputHalfQwords && u32(static_test::kBatchVifBase) == kInputBase &&
-                  u32(static_test::kBatchVifOffset) == kInputHalfQwords,
+                  u32(canvas::kBatchVifOffset) == kInputHalfQwords && u32(static_lit::kBatchVifBase) == kInputBase &&
+                  u32(static_lit::kBatchVifOffset) == kInputHalfQwords,
               "every program reads the one double buffer");
 
-static_assert(u32(static_test::kWindowsAddress) == kWindowsAddress &&
-                  sizeof(static_test::Window) / 16 == kWindowQwords &&
-                  sizeof(static_test::Windows) / 16 == 2 * kWindowQwords,
+static_assert(u32(static_lit::kWindowsAddress) == kWindowsAddress && sizeof(static_lit::Window) / 16 == kWindowQwords &&
+                  sizeof(static_lit::Windows) / 16 == 2 * kWindowQwords,
               "the output windows are where layout.hpp says");
 
-static_assert(u32(static_test::kScratchAddress) == kScratchAddress && u32(clipper::kClipAddress) == kClipAddress &&
-                  u32(static_test::kWorkAddress) == kWorkAddress &&
-                  u32(static_test::kWorkAddress) + sizeof(static_test::WorkArea) / 16 <= kInputBase,
-              "the work area, the scratch and the clipper's buffers are where layout.hpp says");
+static_assert(u32(clipper::kClipAddress) == kClipAddress && u32(static_lit::kWorkAddress) == kWorkAddress &&
+                  u32(static_lit::kWorkAddress) + sizeof(static_lit::WorkArea) / 16 <= kInputBase,
+              "the work area and the clipper's buffers are where layout.hpp says");
 
 static_assert(u32(clipper::kSpillAddress) + sizeof(clipper::ClipSpill) / 16 == kDataMemoryQwords,
               "the clipper's memory ends data memory");
@@ -89,23 +88,42 @@ static_assert(u32(canvas::kBatchVertices) == kCanvasHeadQwords &&
                   sizeof(canvas::Vertex) == kCanvasVertexQwords * 16,
               "CanvasTriangles' batch: two head qwords, then two qwords a vertex");
 
-static_assert(u32(static_test::kBatchVertices) == kStaticHeadQwords &&
-                  u32(static_test::kBatchVerticesStride) == kStaticVertexQwords &&
-                  sizeof(static_test::Vertex) == sizeof(static_test::Projected),
-              "StaticTest's batch: one head qword, then four qwords a vertex, rewritten in place");
+static_assert(sizeof(static_lit::Draw) == sizeof(StaticLitDraw) &&
+                  offsetof(static_lit::Draw, up) == offsetof(StaticLitDraw, up) &&
+                  offsetof(static_lit::Draw, ground) == offsetof(StaticLitDraw, ground) &&
+                  offsetof(static_lit::Draw, sky_delta) == offsetof(StaticLitDraw, sky_delta) &&
+                  offsetof(static_lit::Draw, to_light) == offsetof(StaticLitDraw, to_light) &&
+                  offsetof(static_lit::Draw, directional) == offsetof(StaticLitDraw, directional) &&
+                  offsetof(static_lit::Draw, points) == offsetof(StaticLitDraw, points) &&
+                  offsetof(static_lit::Draw, material) == offsetof(StaticLitDraw, material) &&
+                  offsetof(static_lit::Draw, pass_count) == offsetof(StaticLitDraw, pass_count) &&
+                  offsetof(static_lit::Draw, passes) == offsetof(StaticLitDraw, passes) &&
+                  sizeof(static_lit::PointLight) == sizeof(StaticLitPointLight) &&
+                  sizeof(static_lit::PassState) == sizeof(StaticLitPass),
+              "vu::StaticLitDraw matches static_lit.vusl's Draw member for member");
+
+static_assert(offsetof(static_lit::Batch, count) == kStaticLitDrawQwords * 16 + 12 &&
+                  u32(static_lit::kBatchVertices) == kStaticLitDrawQwords + kStaticLitCountQwords &&
+                  u32(static_lit::kBatchVerticesStride) == kStaticLitVertexQwords &&
+                  sizeof(static_lit::Vertex) == sizeof(StaticLitVertex) &&
+                  sizeof(static_lit::Vertex) == sizeof(static_lit::Projected),
+              "StaticLit's batch: the draw, the count, then four qwords a vertex, rewritten in place");
+
+static_assert(kStaticLitBatchVertices <= u32(static_lit::kBatchMaxCount),
+              "a StaticLit batch fits the double-buffer half");
 
 // ---- Micro memory ------------------------------------------------------------------------------
 
-static_assert(u32(static_test::kClipperMicroAddress) == u32(clipper::kMicroAddress),
-              "StaticTest calls the clipper where it is uploaded");
+static_assert(u32(static_lit::kClipperMicroAddress) == u32(clipper::kMicroAddress),
+              "StaticLit calls the clipper where it is uploaded");
 
 static_assert(u32(clipper::kMicroAddress) + u32(clipper::kInstructions) <= kMicroMemoryInstructions,
               "the clipper fits micro memory");
 
-static_assert(u32(passthrough::kInstructions) + 1 + u32(canvas::kInstructions) + 1 + u32(static_test::kInstructions) +
+static_assert(u32(passthrough::kInstructions) + 1 + u32(canvas::kInstructions) + 1 + u32(static_lit::kInstructions) +
                       1 <=
                   u32(clipper::kMicroAddress),
-              "the resident programs and StaticTest fit below the clipper");
+              "the resident programs and StaticLit fit below the clipper");
 
 } // namespace
 
@@ -117,7 +135,7 @@ bool init_programs(ProgramManager& manager)
     const std::array<ProgramCode, kProgramCount> programs = { {
         { program_name(Program::Passthrough), passthrough::code(), Residency::Resident, false },
         { program_name(Program::CanvasTriangles), canvas::code(), Residency::Resident, false },
-        { program_name(Program::StaticTest), static_test::code(), Residency::Swappable, true },
+        { program_name(Program::StaticLit), static_lit::code(), Residency::Swappable, true },
     } };
     const ProgramCode clipper_code{ "Clipper", clipper::code(), Residency::Resident, false };
 
@@ -147,11 +165,6 @@ Viewport viewport(const gs::Device& device)
 u32 canvas_max_vertices()
 {
     return u32(canvas::kBatchMaxCount);
-}
-
-u32 static_max_vertices()
-{
-    return u32(static_test::kBatchMaxCount);
 }
 
 } // namespace ember::gfx::vu

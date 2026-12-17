@@ -6,7 +6,7 @@
 //        display list's frames and the program manager, sends one chain, waits for it, then reads
 //        VU1 data memory (0x1100C000) or VRAM back.
 //
-//        - StaticTest: a triangle inside the guard band is projected as the EE projects it; one
+//        - StaticLit: a triangle inside the guard band is projected as the EE projects it; one
 //          behind the eye sends nothing; one across the near plane and one across the guard band
 //          come out as the fan an EE copy of the clipper's algorithm gives, every corner inside the
 //          band; and the guard band one draws where it should (VRAM probes).
@@ -29,6 +29,8 @@
     #include "ember/engine/ps2/gfx/vu/frame_constants.hpp"
     #include "ember/engine/ps2/gfx/vu/layout.hpp"
     #include "ember/engine/ps2/gfx/vu/programs.hpp"
+    #include "ember/engine/ps2/gfx/vu/static_lit.hpp"
+    #include "ember/engine/renderer/lighting.hpp"
 
     #include <bit>
     #include <cstring>
@@ -119,7 +121,7 @@ s32 vu1_int16(u32 qword, u32 lane)
     return static_cast<s16>(vu1_word(qword, lane) & 0xFFFFu);
 }
 
-// ---- StaticTest's input and the EE reference -------------------------------------------------
+// ---- StaticLit's input and the EE reference ---------------------------------------------------
 
 struct TestVertex
 {
@@ -127,33 +129,61 @@ struct TestVertex
     f32 s = 0.0f;
     f32 t = 0.0f;
     Color color = Color::opaque(255, 255, 255);
+    Vec3 normal = { 0.0f, 0.0f, 1.0f };
 };
 
-// A batch of whole triangles, unpacked at TOPS, then MSCAL at the program's entry.
-void draw_static(dma::DisplayList& list, u32 entry, const TestVertex* vertices, u32 count)
+// A draw header lit to exactly 1.0 (ground 1, nothing else) with a material scale of 1, so every
+// vertex keeps its colour, and one opaque untextured pass: the program's projection and clipping
+// as StaticTest's were. `add_passes` more passes add the colour again (FIX 128), depth equal.
+void unlit_header(const Rig& rig, vu::StaticLitDraw& draw, u32 add_passes = 0)
 {
-    const u32 qwords = vu::kStaticHeadQwords + count * vu::kStaticVertexQwords;
+    renderer::ModelLights lights;
+    lights.up = { 0.0f, 1.0f, 0.0f };
+    lights.ground = { 1.0f, 1.0f, 1.0f };
+    vu::set_static_lit_draw(draw, rig.frame.view_projection, lights, { 1.0f, 1.0f, 1.0f, 1.0f });
+
+    vu::StaticLitPassRegisters pass;
+    pass.alpha = vu::static_lit_alpha(renderer::PassBlend::Opaque, 128);
+    pass.test = gs::test({ .depth = gs::ZTest::GEqual });
+    pass.zbuf = rig.device.depth_register(true);
+    pass.prim = vu::static_lit_prim(false, renderer::PassBlend::Opaque);
+    vu::set_static_lit_pass(draw, 0, pass);
+
+    for (u32 i = 0; i < add_passes; ++i)
+    {
+        pass.alpha = vu::static_lit_alpha(renderer::PassBlend::Add, 128);
+        pass.zbuf = rig.device.depth_register(false);
+        pass.prim = vu::static_lit_prim(false, renderer::PassBlend::Add);
+        vu::set_static_lit_pass(draw, 1 + i, pass);
+    }
+}
+
+// A batch of whole triangles behind `draw`: the header and the batch unpacked at TOPS, then MSCAL
+// at the program's entry.
+void draw_static(dma::DisplayList& list, u32 entry, const vu::StaticLitDraw& draw, const TestVertex* vertices,
+                 u32 count)
+{
+    const std::span<Qword> header =
+        list.unpack(vif::UnpackFormat::V4_32, vu::kStaticLitDrawQwords, 0, vif::kNop, vif::UnpackAddress::AddTops);
+    std::memcpy(static_cast<void*>(header.data()), &draw, sizeof(draw));
+
+    const u32 qwords = vu::kStaticLitCountQwords + count * vu::kStaticLitVertexQwords;
     const std::span<Qword> out =
-        list.unpack(vif::UnpackFormat::V4_32, qwords, 0, vif::kNop, vif::UnpackAddress::AddTops);
-    std::memset(out.data(), 0, out.size_bytes());
+        list.unpack(vif::UnpackFormat::V4_32, qwords, vu::kStaticLitDrawQwords, vif::kNop, vif::UnpackAddress::AddTops);
+    std::memset(static_cast<void*>(out.data()), 0, out.size_bytes());
     out[0].sw[3] = count;
 
     for (u32 i = 0; i < count; ++i)
     {
         const TestVertex& v = vertices[i];
-        const f32 vertex[12] = { v.pos.x,
-                                 v.pos.y,
-                                 v.pos.z,
-                                 1.0f,
-                                 v.s,
-                                 v.t,
-                                 0.0f,
-                                 0.0f,
-                                 static_cast<f32>(v.color.r),
-                                 static_cast<f32>(v.color.g),
-                                 static_cast<f32>(v.color.b),
-                                 static_cast<f32>(v.color.a) };
-        std::memcpy(&out[vu::kStaticHeadQwords + i * vu::kStaticVertexQwords], vertex, sizeof(vertex));
+        vu::StaticLitVertex vertex;
+        vertex.position = { v.pos.x, v.pos.y, v.pos.z, 1.0f };
+        vertex.normal = { v.normal.x, v.normal.y, v.normal.z, 0.0f };
+        vertex.color = { static_cast<f32>(v.color.r), static_cast<f32>(v.color.g), static_cast<f32>(v.color.b),
+                         static_cast<f32>(v.color.a) };
+        vertex.st = { v.s, v.t, 0.0f, 0.0f };
+        std::memcpy(static_cast<void*>(&out[vu::kStaticLitCountQwords + i * vu::kStaticLitVertexQwords]), &vertex,
+                    sizeof(vertex));
     }
 
     list.mscal(entry);
@@ -323,7 +353,7 @@ void check_vertex(test::Context& ember_ctx, const GsVertex& got, const GsVertex&
     }
 }
 
-// Runs StaticTest on one triangle and compares window A with the reference fan, every corner
+// Runs StaticLit on one triangle and compares window A with the reference fan, every corner
 // inside the band (ADC clear).
 void check_static_triangle(test::Context& ember_ctx, const TestVertex* triangle, u32 expected_vertices)
 {
@@ -331,9 +361,11 @@ void check_static_triangle(test::Context& ember_ctx, const TestVertex* triangle,
     EMBER_REQUIRE(rig.ok);
     vu::set_view_projection(rig.frame, test_view_projection(), vu::viewport(rig.device));
 
+    vu::StaticLitDraw draw;
+    unlit_header(rig, draw);
     dma::DisplayList& list = rig.begin();
-    const u32 entry = rig.programs.bind(list, vu::Program::StaticTest);
-    draw_static(list, entry, triangle, 3);
+    const u32 entry = rig.programs.bind(list, vu::Program::StaticLit);
+    draw_static(list, entry, draw, triangle, 3);
     rig.send();
 
     GsVertex want[24];
@@ -383,9 +415,9 @@ struct Capture
 } // namespace
 
 // ------------------------------------------------------------------------------------------------
-// StaticTest
+// StaticLit
 
-EMBER_TEST(VuStaticTest, TriangleInsideIsProjected)
+EMBER_TEST(VuStaticLit, TriangleInsideIsProjected)
 {
     const TestVertex triangle[3] = { { { -1.0f, -1.0f, -4.0f }, 0.0f, 0.0f, Color::opaque(255, 0, 0) },
                                      { { 1.0f, -1.0f, -4.0f }, 1.0f, 0.0f, Color::opaque(0, 255, 0) },
@@ -393,7 +425,7 @@ EMBER_TEST(VuStaticTest, TriangleInsideIsProjected)
     check_static_triangle(ember_ctx, triangle, 3);
 }
 
-EMBER_TEST(VuStaticTest, TriangleAcrossTheNearPlaneIsClipped)
+EMBER_TEST(VuStaticLit, TriangleAcrossTheNearPlaneIsClipped)
 {
     // The third corner is behind the eye: the near plane cuts two edges, leaving a quad.
     const TestVertex triangle[3] = { { { -1.0f, -1.0f, -4.0f }, 0.0f, 0.0f, Color::opaque(255, 0, 0) },
@@ -402,7 +434,7 @@ EMBER_TEST(VuStaticTest, TriangleAcrossTheNearPlaneIsClipped)
     check_static_triangle(ember_ctx, triangle, 6);
 }
 
-EMBER_TEST(VuStaticTest, TriangleAcrossTheGuardBandIsClipped)
+EMBER_TEST(VuStaticLit, TriangleAcrossTheGuardBandIsClipped)
 {
     // The third corner is far right, past the guard band: +X cuts two edges, leaving a quad.
     const TestVertex triangle[3] = { { { -1.0f, -1.0f, -4.0f }, 0.0f, 0.0f, Color::opaque(255, 0, 0) },
@@ -411,7 +443,7 @@ EMBER_TEST(VuStaticTest, TriangleAcrossTheGuardBandIsClipped)
     check_static_triangle(ember_ctx, triangle, 6);
 }
 
-EMBER_TEST(VuStaticTest, TriangleBehindTheEyeSendsNothing)
+EMBER_TEST(VuStaticLit, TriangleBehindTheEyeSendsNothing)
 {
     Rig rig;
     EMBER_REQUIRE(rig.ok);
@@ -419,9 +451,11 @@ EMBER_TEST(VuStaticTest, TriangleBehindTheEyeSendsNothing)
 
     const TestVertex triangle[3] = { { { -1.0f, -1.0f, 4.0f } }, { { 1.0f, -1.0f, 4.0f } }, { { 0.0f, 1.0f, 4.0f } } };
 
+    vu::StaticLitDraw draw;
+    unlit_header(rig, draw);
     dma::DisplayList& list = rig.begin();
-    const u32 entry = rig.programs.bind(list, vu::Program::StaticTest);
-    draw_static(list, entry, triangle, 3);
+    const u32 entry = rig.programs.bind(list, vu::Program::StaticLit);
+    draw_static(list, entry, draw, triangle, 3);
     rig.send();
 
     // Window A was opened (its tag written, NLOOP 0) and never kicked: the state still names it.
@@ -429,7 +463,7 @@ EMBER_TEST(VuStaticTest, TriangleBehindTheEyeSendsNothing)
     EMBER_CHECK_EQ(vu1_int16(7, 0), static_cast<s32>(vu::kWindowsAddress));
 }
 
-EMBER_TEST(VuStaticTest, ClippedTriangleDrawsInsideItsEdges)
+EMBER_TEST(VuStaticLit, ClippedTriangleDrawsInsideItsEdges)
 {
     Rig rig;
     EMBER_REQUIRE(rig.ok);
@@ -442,9 +476,11 @@ EMBER_TEST(VuStaticTest, ClippedTriangleDrawsInsideItsEdges)
                                      { { 1.0f, -1.0f, -4.0f }, 0.0f, 0.0f, red },
                                      { { 40.0f, 8.0f, -4.0f }, 0.0f, 0.0f, red } };
 
+    vu::StaticLitDraw draw;
+    unlit_header(rig, draw);
     dma::DisplayList& list = rig.begin();
-    const u32 entry = rig.programs.bind(list, vu::Program::StaticTest);
-    draw_static(list, entry, triangle, 3);
+    const u32 entry = rig.programs.bind(list, vu::Program::StaticLit);
+    draw_static(list, entry, draw, triangle, 3);
     rig.send();
 
     Capture capture;
@@ -454,6 +490,87 @@ EMBER_TEST(VuStaticTest, ClippedTriangleDrawsInsideItsEdges)
     EMBER_CHECK(capture.is(600, 250, 0, 0, 0));
     EMBER_CHECK(capture.is(100, 100, 0, 0, 0));
     EMBER_CHECK(capture.is(320, 300, 0, 0, 0));
+}
+
+EMBER_TEST(VuStaticLit, VerticesAreLitAsTheReference)
+{
+    Rig rig;
+    EMBER_REQUIRE(rig.ok);
+    vu::set_view_projection(rig.frame, test_view_projection(), vu::viewport(rig.device));
+
+    // Every term at once: the hemisphere, a directional light from the upper left and two point
+    // lights, over three normals and colours; the material a warm grey.
+    renderer::Lights lights;
+    lights.sky = { 0.5f, 0.6f, 0.7f };
+    lights.ground = { 0.2f, 0.1f, 0.05f };
+    lights.direction = normalize(Vec3{ 1.0f, -1.0f, -1.0f });
+    lights.directional = { 0.6f, 0.5f, 0.4f };
+    lights.points.push_back({ { -1.0f, 1.0f, -3.0f }, 4.0f, { 0.8f, 0.2f, 0.1f } });
+    lights.points.push_back({ { 1.5f, -0.5f, -2.5f }, 3.0f, { 0.1f, 0.3f, 0.9f } });
+    const Color material = Color::opaque(240, 220, 200);
+    const renderer::ModelLights model = renderer::to_model_space(lights, Mat4::identity());
+
+    const TestVertex triangle[3] = {
+        { { -1.0f, -1.0f, -4.0f }, 0.0f, 0.0f, Color::opaque(255, 255, 255), normalize(Vec3{ -0.3f, 0.2f, 1.0f }) },
+        { { 1.0f, -1.0f, -4.0f }, 1.0f, 0.0f, Color::opaque(200, 255, 150), normalize(Vec3{ 0.5f, -0.4f, 0.8f }) },
+        { { 0.0f, 1.0f, -4.0f }, 0.5f, 1.0f, Color::opaque(255, 128, 255), Vec3{ 0.0f, 1.0f, 0.0f } },
+    };
+
+    vu::StaticLitDraw draw;
+    vu::set_static_lit_draw(draw, rig.frame.view_projection, model, renderer::material_scale(material));
+    vu::StaticLitPassRegisters pass;
+    pass.test = gs::test({ .depth = gs::ZTest::GEqual });
+    pass.zbuf = rig.device.depth_register(true);
+    pass.prim = vu::static_lit_prim(false, renderer::PassBlend::Opaque);
+    vu::set_static_lit_pass(draw, 0, pass);
+
+    dma::DisplayList& list = rig.begin();
+    const u32 entry = rig.programs.bind(list, vu::Program::StaticLit);
+    draw_static(list, entry, draw, triangle, 3);
+    rig.send();
+
+    GsVertex got[3];
+    EMBER_REQUIRE(read_window(vu::kWindowsAddress, got, 3) == 3);
+    for (u32 i = 0; i < 3; ++i)
+    {
+        const renderer::GsColor want = renderer::shade(
+            renderer::light_vertex(model, triangle[i].pos, triangle[i].normal), triangle[i].color, material);
+        EMBER_CHECK_NEAR(static_cast<f32>(got[i].rgba[0]), static_cast<f32>(want.r), 1.0f);
+        EMBER_CHECK_NEAR(static_cast<f32>(got[i].rgba[1]), static_cast<f32>(want.g), 1.0f);
+        EMBER_CHECK_NEAR(static_cast<f32>(got[i].rgba[2]), static_cast<f32>(want.b), 1.0f);
+        EMBER_CHECK_NEAR(static_cast<f32>(got[i].rgba[3]), static_cast<f32>(want.a), 1.0f);
+    }
+}
+
+EMBER_TEST(VuStaticLit, EachPassKicksTheWindowAgain)
+{
+    // One triangle, then the same with one and two Add passes (FIX 1.0, depth equal): each pass
+    // adds the colour again where the first drew.
+    const Color colour = Color::opaque(60, 30, 10);
+    const TestVertex triangle[3] = { { { -1.0f, -1.0f, -4.0f }, 0.0f, 0.0f, colour },
+                                     { { 1.0f, -1.0f, -4.0f }, 0.0f, 0.0f, colour },
+                                     { { 0.0f, 1.0f, -4.0f }, 0.0f, 0.0f, colour } };
+
+    for (u32 extra = 0; extra < 3; ++extra)
+    {
+        Rig rig;
+        EMBER_REQUIRE(rig.ok);
+        vu::set_view_projection(rig.frame, test_view_projection(), vu::viewport(rig.device));
+
+        vu::StaticLitDraw draw;
+        unlit_header(rig, draw, extra);
+        dma::DisplayList& list = rig.begin();
+        const u32 entry = rig.programs.bind(list, vu::Program::StaticLit);
+        draw_static(list, entry, draw, triangle, 3);
+        rig.send();
+
+        Capture capture;
+        EMBER_REQUIRE(capture.read(rig.device));
+        const u32 times = extra + 1;
+        EMBER_CHECK(capture.is(320, 260, static_cast<u8>(60 * times), static_cast<u8>(30 * times),
+                               static_cast<u8>(10 * times)));
+        EMBER_CHECK(capture.is(100, 100, 0, 0, 0));
+    }
 }
 
 // ------------------------------------------------------------------------------------------------

@@ -36,10 +36,12 @@ The engine's default is NTSC 640×448 **32/32** with Z16S (`renderer::DisplayCon
 - The data layout lives in `vu_memory.vush` and each program's generated header
   ([rendering.md §1.4](rendering.md#14-vu1-programs-and-the-program-manager)).
 - Micro memory as of M3 (the init log): resident 42 instructions (Passthrough, CanvasTriangles),
-  a swap region of 1422 (StaticTest takes 189), the clipper library 579 at 1464. The clipper's
+  a swap region of 1422 (StaticLit takes 459), the clipper library 579 at 1464. The clipper's
   address moves down if it grows; the swap region pays for it.
 - A double-buffer half is 306 qwords: CanvasTriangles takes 75 vertices a batch (3 + 4n qwords
-  with its packet), StaticTest 76 (1 + 4n, sent as whole triangles).
+  with its packet); StaticLit 63 (21 triangles): its 43-qword draw header, then 1 + 4n qwords in
+  one UNPACK of at most 256. The header is sent again with every batch of a draw: 688 bytes a
+  batch, about 17% of a full one.
 - Batch limits that follow from it, measured in doom3-bfg-ps2: 88 unique vertices for 3-qword
   layouts, 68 for 4-qword layouts, and 40 for skinned batches with a 24-joint palette.
 

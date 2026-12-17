@@ -93,6 +93,9 @@ public:
     // A+D run.
     void write_frame_state(GifWriter& writer, Target target) const;
 
+    // The draw buffers' ZBUF value, depth writes on or masked (a later pass over drawn pixels, 2D).
+    u64 depth_register(bool write) const;
+
     // One sprite over the whole buffer in `color`, depth to 0 (the far plane: near is the largest
     // value, ZTEST GEQUAL). Inside an A+D run, after write_frame_state.
     void write_clear(GifWriter& writer, Color color) const;

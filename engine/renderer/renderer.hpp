@@ -43,6 +43,12 @@ struct PaletteRecord
 {
 };
 
+struct StaticMeshRecord
+{
+    u32 vertex_count = 0;
+    u32 index_count = 0;
+};
+
 // 2D drawing in pixels, in the order it is recorded. Records into fixed storage until the frame
 // ends; past a capacity (kMaxCanvasVertices, kMaxCanvasSprites, kMaxCanvasCommands) drawing is
 // dropped with one warning per frame.
@@ -161,15 +167,37 @@ public:
     FontId create_font(const FontImage& image);
     void destroy_font(FontId font);
 
-    // The engine's own font (Terminus 16 Bold with a shadow, D-62), made at init: for overlays and
+    // The engine's own font (Terminus 16 Bold with a shadow), made at init: for overlays and
     // debug text in any game.
     FontId debug_font() const { return m_debug_font; }
+
+    // ---- 3D: static meshes (rendering.md §2.1) ----
+
+    // A static mesh, copied into the backend's form (the PS2's VU1 batches, the PC's buffers).
+    // Invalid (logged) when the description is not a triangle list, an index is out of range, or
+    // the meshes are all taken. Outside a frame.
+    StaticMeshId create_static_mesh(const StaticMeshDesc& desc);
+    void destroy_static_mesh(StaticMeshId mesh); // outside a frame
+    bool static_mesh_valid(StaticMeshId mesh) const { return m_static_meshes.contains(mesh); }
+
+    // Draws a static mesh in the frame (3D draws go before the canvas, in call order). A pass whose
+    // texture is gone, or indexed without a live palette, draws the lit colour. Up to
+    // kMaxStaticMeshDraws a frame; past that, dropped with one warning a frame.
+    void draw_static_mesh(StaticMeshId mesh, const Mat4& transform, const Material& material);
+
+    // The camera and lights the frame's draws use; both keep their values across frames.
+    void set_camera(const Camera& camera);
+    void set_lights(const Lights& lights) { m_lights = lights; }
 
     // ---- State acessors ----
 
     // The frame rate and times over the last FrameClock::kWindow frames (frame_stats.hpp), in
     // every build.
     const FrameStats& stats() const { return m_stats; }
+
+    // The picture's width over its height as the viewer sees it: 4:3 on the PS2 (a TV, whatever
+    // the mode's lines), the drawing size's on the PC (its pixels are square).
+    f32 display_aspect() const;
 
     // The drawing size: the canvas's coordinate space (PS2: 640 by the mode's lines).
     u16 width() const { return m_backend.width(); }
@@ -185,6 +213,12 @@ private:
 
     Pool<TextureRecord> m_textures;
     Pool<PaletteRecord> m_palettes;
+    Pool<StaticMeshRecord> m_static_meshes;
+
+    Camera m_camera;
+    Lights m_lights;
+    FixedArray<DrawStaticMesh, kMaxStaticMeshDraws> m_draws;
+    bool m_draws_overflowed = false;
 
     bool m_font_live[kMaxFonts] = {};
     TextureId m_font_textures[kMaxFonts] = {};

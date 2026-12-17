@@ -11,7 +11,7 @@
 //
 //   vu::ProgramManager programs;
 //   programs.init(table, clipper, vusl::Clipper::kMicroAddress);    // engine/ps2/gfx/vu/programs.hpp
-//   const u32 entry = programs.bind(list, vu::Program::StaticTest); // uploads it if absent
+//   const u32 entry = programs.bind(list, vu::Program::StaticLit); // uploads it if absent
 //   ... list.unpack(..., vif::UnpackAddress::AddTops); list.mscal(entry);
 //
 // Ported from doom3-bfg-ps2: src/ps2/renderer/vu.{h,cpp} (docs/reuse.md); its prebuilt CALLed
@@ -33,7 +33,7 @@ enum class Program : u8
 {
     Passthrough,     // passthrough.vusl: a GIF packet kicked as it is
     CanvasTriangles, // canvas_triangles.vusl: renderer::Canvas's triangles
-    StaticTest,      // static_test.vusl: an unlit float triangle list, clipped (M4 replaces it)
+    StaticLit,       // static_lit.vusl: a static mesh's batch, lit per vertex, clipped, up to 3 passes
     Count
 };
 

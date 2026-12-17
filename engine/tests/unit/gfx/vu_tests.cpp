@@ -145,7 +145,7 @@ Table make_table(u32 passthrough_qwords, vu::Residency passthrough, u32 canvas_q
     at += passthrough_qwords;
     table.programs[1] = { "CanvasTriangles", { s_code + at, canvas_qwords }, canvas, false };
     at += canvas_qwords;
-    table.programs[2] = { "StaticTest", { s_code + at, static_qwords }, static_residency, true };
+    table.programs[2] = { "StaticLit", { s_code + at, static_qwords }, static_residency, true };
     at += static_qwords;
     table.clipper = { "Clipper", { s_code + at, clipper_qwords }, vu::Residency::Resident, false };
     return table;
@@ -203,10 +203,10 @@ EMBER_TEST(VuPrograms, ClipperUploadsWithItsFirstCaller)
     EMBER_REQUIRE(manager.init(table.programs, table.clipper, 1984));
 
     List l;
-    EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticTest), 40u); // the swap region's start
+    EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticLit), 40u); // the swap region's start
     EMBER_CHECK(manager.clipper_loaded());
     const u32 used = l.list.ring_used_qwords();
-    EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticTest), 40u);
+    EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticLit), 40u);
     EMBER_CHECK_EQ(l.list.ring_used_qwords(), used);
 
     // The clipper first, at its fixed address, then the program.
@@ -233,8 +233,8 @@ EMBER_TEST(VuPrograms, SwapRegionBumpsThenEvicts)
 
         List l;
         EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::CanvasTriangles), 8u);
-        EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticTest), 88u);
-        EMBER_CHECK(manager.loaded(vu::Program::CanvasTriangles) && manager.loaded(vu::Program::StaticTest));
+        EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticLit), 88u);
+        EMBER_CHECK(manager.loaded(vu::Program::CanvasTriangles) && manager.loaded(vu::Program::StaticLit));
         EMBER_CHECK_EQ(manager.stats().evictions, 0u);
         l.list.close();
     }
@@ -248,15 +248,15 @@ EMBER_TEST(VuPrograms, SwapRegionBumpsThenEvicts)
     List l;
     EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::Passthrough), 0u);
     EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::CanvasTriangles), 8u);
-    EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticTest), 8u);
+    EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticLit), 8u);
     EMBER_CHECK(!manager.loaded(vu::Program::CanvasTriangles));
     EMBER_CHECK(manager.loaded(vu::Program::Passthrough)); // resident programs stay
     EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::CanvasTriangles), 8u);
-    EMBER_CHECK(!manager.loaded(vu::Program::StaticTest));
+    EMBER_CHECK(!manager.loaded(vu::Program::StaticLit));
     EMBER_CHECK_EQ(manager.stats().evictions, 2u);
     EMBER_CHECK(manager.clipper_loaded()); // never evicted
 
-    // Passthrough, CanvasTriangles, the clipper, StaticTest, CanvasTriangles again.
+    // Passthrough, CanvasTriangles, the clipper, StaticLit, CanvasTriangles again.
     Upload uploads[8];
     EMBER_REQUIRE(read_uploads(l.list.close(), uploads, 8) == 5u);
     EMBER_CHECK_EQ(uploads[2].address, 128u);
@@ -275,11 +275,11 @@ EMBER_TEST(VuPrograms, InvalidateUploadsEverythingAgain)
 
     List l;
     manager.bind(l.list, vu::Program::CanvasTriangles);
-    manager.bind(l.list, vu::Program::StaticTest);
+    manager.bind(l.list, vu::Program::StaticLit);
     manager.invalidate();
     EMBER_CHECK(!manager.loaded(vu::Program::CanvasTriangles) && !manager.clipper_loaded());
 
-    EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticTest), 40u); // the swap region from its start
+    EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::StaticLit), 40u); // the swap region from its start
     EMBER_CHECK_EQ(manager.bind(l.list, vu::Program::CanvasTriangles), 8u);
     EMBER_CHECK_EQ(manager.stats().uploads, 4u);
     EMBER_CHECK_EQ(manager.stats().library_uploads, 2u);
@@ -314,7 +314,7 @@ EMBER_TEST(VuPrograms, NamesProgramsAndAddresses)
 {
     EMBER_CHECK(std::strcmp(vu::program_name(vu::Program::Passthrough), "Passthrough") == 0);
     EMBER_CHECK(std::strcmp(vu::program_name(vu::Program::CanvasTriangles), "CanvasTriangles") == 0);
-    EMBER_CHECK(std::strcmp(vu::program_name(vu::Program::StaticTest), "StaticTest") == 0);
+    EMBER_CHECK(std::strcmp(vu::program_name(vu::Program::StaticLit), "StaticLit") == 0);
 
     const Table table =
         make_table(4, vu::Residency::Resident, 16, vu::Residency::Resident, 64, vu::Residency::Swappable, 32);
@@ -326,13 +326,13 @@ EMBER_TEST(VuPrograms, NamesProgramsAndAddresses)
 
     List l;
     manager.bind(l.list, vu::Program::CanvasTriangles); // 8..39
-    manager.bind(l.list, vu::Program::StaticTest);      // 40..167, and the clipper at 1984
+    manager.bind(l.list, vu::Program::StaticLit);       // 40..167, and the clipper at 1984
     l.list.close();
 
     EMBER_CHECK(manager.program_name_for_address(0) == nullptr); // Passthrough is not loaded
     EMBER_CHECK(std::strcmp(manager.program_name_for_address(8), "CanvasTriangles") == 0);
     EMBER_CHECK(std::strcmp(manager.program_name_for_address(39), "CanvasTriangles") == 0);
-    EMBER_CHECK(std::strcmp(manager.program_name_for_address(40), "StaticTest") == 0);
+    EMBER_CHECK(std::strcmp(manager.program_name_for_address(40), "StaticLit") == 0);
     EMBER_CHECK(manager.program_name_for_address(168) == nullptr);
     EMBER_CHECK(std::strcmp(manager.program_name_for_address(1984), "Clipper") == 0);
 }
@@ -396,12 +396,13 @@ EMBER_TEST(VuFrameConstants, InitSetsTheWindowsTagsAndClipper)
     // The null tag: NLOOP 0, EOP 1.
     EMBER_CHECK_EQ(frame.null_tag.dw[0] & 0xFFFFu, 0x8000u);
 
-    // The drawing tag: NLOOP 0, EOP 0, PRE with Gouraud triangles, PACKED ST, RGBAQ, XYZ2.
-    const gs::GifTag expected = gs::gif_tag_with_prim(
-        0, false, gs::GifFlag::Packed, gs::gif_regs(gs::GifReg::St, gs::GifReg::Rgbaq, gs::GifReg::Xyz2),
-        gs::prim({ .type = gs::PrimType::Triangle, .shading = gs::Shading::Gouraud }));
-    EMBER_CHECK_EQ(frame.triangle_tag.dw[0], expected.lo);
-    EMBER_CHECK_EQ(frame.triangle_tag.dw[1], expected.hi);
+    // StaticLit's window tag: NLOOP 0, EOP 0, no PRE (each pass's block sets PRIM), PACKED ST,
+    // RGBAQ, XYZ2.
+    const gs::GifTag expected =
+        gs::gif_tag(0, false, gs::GifFlag::Packed, gs::gif_regs(gs::GifReg::St, gs::GifReg::Rgbaq, gs::GifReg::Xyz2));
+    EMBER_CHECK_EQ(frame.window_tag.dw[0], expected.lo);
+    EMBER_CHECK_EQ(frame.window_tag.dw[1], expected.hi);
+    EMBER_CHECK_EQ((frame.window_tag.dw[0] >> 46) & 1u, 0u); // PRE
 }
 
 EMBER_TEST(VuFrameConstants, ViewProjectionMapsClipSpaceToTheWindow)

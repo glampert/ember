@@ -407,6 +407,33 @@ EMBER_TEST(Vram, CacheOverflowEvictsTheFurthestNextUse)
     EMBER_CHECK_EQ(count_flushes(l.list.close()), 3u);
 }
 
+EMBER_TEST(Vram, BindKeepsThePinnedTexture)
+{
+    // An arena of two textures. Draw A uses 2; draw B uses 0, then 1 with 0 pinned (a material's
+    // colour map while its normal map binds). The commit uploads 2 and 0.
+    Cache c{ 3, 32 };
+    List l;
+    c.cache.begin_frame();
+    c.cache.plan_use(2);
+    c.cache.plan_use(0);
+    c.cache.plan_use(1);
+    c.cache.commit(l.list);
+    EMBER_REQUIRE(c.cache.resident(2) && c.cache.resident(0));
+
+    EMBER_CHECK(c.cache.bind(l.list, 2).resident);
+    const vram::Placement colour = c.cache.bind(l.list, 0);
+
+    // Binding 1: past their last uses, 0's next use (the next frame's second) is further than 2's,
+    // so Belady alone would take 0, which draw B is about to read. Pinned, 2 goes instead.
+    const u32 pinned[] = { 0 };
+    const vram::Placement normal = c.cache.bind(l.list, 1, pinned);
+    EMBER_CHECK(colour.resident && normal.resident);
+    EMBER_CHECK(c.cache.resident(0) && c.cache.resident(1) && !c.cache.resident(2));
+    EMBER_CHECK(normal.block != colour.block);
+    EMBER_CHECK_EQ(c.cache.stats().fallbacks, 0u);
+    l.list.close();
+}
+
 EMBER_TEST(Vram, CacheFallsBackWhenATextureNeverFits)
 {
     Cache c{ 1, 64 };

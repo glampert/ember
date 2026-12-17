@@ -32,8 +32,8 @@ struct Viewport
     f32 depth_max = 65535.0f; // the depth buffer's largest value: the near plane (ZTEST GEQUAL)
 };
 
-// The clipper's constants, the window state, the null tag, StaticTest's drawing tag (untextured
-// Gouraud triangles: PACKED ST, RGBAQ, XYZ2), an identity view-projection and canvas mapping.
+// The clipper's constants, the window state, the null tag, StaticLit's window tag (PACKED ST,
+// RGBAQ, XYZ2 with no PRIM: each pass sets it), an identity view-projection and canvas mapping.
 void init_frame_constants(FrameConstants& frame);
 
 // `view_projection` from math::perspective() and a view (D-39: z/w +1 near to -1 far, NDC +y
