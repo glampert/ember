@@ -315,6 +315,7 @@ int run(Game& game, int argc, char** argv)
     }
 
     const CaptureList captures = parse_capture_frames(sys::cmdline::flag_value("--capture"));
+    const bool show_stats = config.show_stats || sys::cmdline::has_flag("--stats");
     renderer::Image frame_capture;
 
     int exit_code = 0;
@@ -385,6 +386,12 @@ int run(Game& game, int argc, char** argv)
                 EMBER_PROFILE_SCOPE("render");
                 s_renderer.begin_frame();
                 game.render(s_renderer);
+
+                if (show_stats)
+                {
+                    renderer::draw_stats(s_renderer.canvas(), s_renderer.debug_font(), s_renderer.stats(),
+                                         { 8.0f, 8.0f });
+                }
             }
 
             const bool capture = captures.contains(frame_index);

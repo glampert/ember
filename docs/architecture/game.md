@@ -72,6 +72,9 @@ frame log stop ─▶ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::sh
   size whatever the window's); `--capture-splash` writes the splash to
   `user/captures/capture-splash.png`. The folder is made on the first capture
   (`renderer::write_capture`).
+- **Stats overlay.** `--stats` (or `Config::show_stats`) draws the frame rate and times
+  (`Renderer::stats()`, `renderer::draw_stats`) in the debug font at the top left, after
+  `Game::render`, in every build.
 - **Exit code.** `request_quit(code)` sets it when nothing else failed first (a test sample's
   verdict, `samples/display-test`).
 - **Boot.** `config()` is read first. `sys::boot(argc, argv)` then boots the IOP on the PS2 for

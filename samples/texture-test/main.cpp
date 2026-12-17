@@ -18,12 +18,16 @@
 // palette cycles every frame (the PS2 uploads it at the frame's start); and a row of eight 512 x
 // 512 indexed textures drawn twice, 256 pages of VRAM against 32/32's 158 for textures, so on the
 // PS2 the texture cache evicts and uploads within every frame (its counters are in the frame log).
+// Under them, two lines in the debug font (Canvas::text, D-62), at scales 1 and 2: the model reads
+// each pixel's texel from the baked atlas as the sprites' mapping does.
 // ================================================================================================
 
 #include "ember/engine/game/game.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/renderer/image.hpp"
 #include "ember/engine/sys/cmdline.hpp"
+
+#include "font/debug_font.font.hpp"
 
 using namespace ember;
 using namespace ember::renderer;
@@ -33,6 +37,20 @@ namespace
 
 constexpr u32 kVerifyFrame = 30;
 constexpr u32 kHeavyCount = 8;
+
+// The text lines: where, how large, in what colour.
+struct TextLine
+{
+    Vec2 at;
+    u32 scale;
+    Color color;
+    const char* text;
+};
+
+constexpr TextLine kTextLines[] = {
+    { { 16.0f, 384.0f }, 1, Color::opaque(255, 210, 90), "Text: ABC xyz 0123 !?{}" },
+    { { 16.0f, 404.0f }, 2, Color::opaque(120, 220, 255), "Scale 2: Ember TS" },
+};
 
 // 16 x 16 RGBA: a 4 x 4 checker of four colours, alpha 0x80 (1.0).
 alignas(16) static u8 s_checker[16 * 16 * 4];
@@ -102,6 +120,39 @@ struct NearestSprite
     u32 height;
     bool repeat;
 };
+
+// The atlas index a glyph of `line` puts at pixel (px, py), or -1 where none covers it; the last
+// glyph covering it wins where an index is not transparent (cells overlap by the shadow's column).
+s32 text_index(const TextLine& line, f32 px, f32 py)
+{
+    const FontImage& font = font::kDebugFont;
+    const f32 scale = static_cast<f32>(line.scale);
+    const f32 width = static_cast<f32>(font.cell_width) * scale;
+    const f32 height = static_cast<f32>(font.cell_height) * scale;
+    const f32 uv_width = static_cast<f32>(font.cell_width) - 1.0f / 16.0f; // Canvas::text's inset
+    const f32 uv_height = static_cast<f32>(font.cell_height) - 1.0f / 16.0f;
+
+    s32 index = -1;
+    f32 pen = line.at.x;
+    for (const char* c = line.text; *c != '\0'; ++c, pen += static_cast<f32>(font.advance) * scale)
+    {
+        if (*c == ' ' || px < pen || px >= pen + width || py < line.at.y || py >= line.at.y + height)
+        {
+            continue;
+        }
+        const u32 cell = static_cast<u32>(*c) - font.first_glyph;
+        const f32 u0 = static_cast<f32>((cell % font.columns) * font.cell_width);
+        const f32 v0 = static_cast<f32>((cell / font.columns) * font.cell_height);
+        const u32 tx = static_cast<u32>(u0 + 0.5f + (px - pen) * uv_width / width);
+        const u32 ty = static_cast<u32>(v0 + 0.5f + (py - line.at.y) * uv_height / height);
+        const u8 texel = font.indices[ty * font.atlas_width + tx];
+        if (texel != 0 || index < 0)
+        {
+            index = texel;
+        }
+    }
+    return index;
+}
 
 s32 address(s32 texel, u32 size, bool repeat)
 {
@@ -218,6 +269,12 @@ public:
             }
         }
 
+        // Text in the debug font.
+        for (const TextLine& line : kTextLines)
+        {
+            canvas.text(renderer.debug_font(), line.at, line.color, line.scale, "%s", line.text);
+        }
+
         if (m_verify && m_frame == kVerifyFrame)
         {
             renderer.request_capture(m_capture);
@@ -295,6 +352,18 @@ private:
                 {
                     color = heavy_color(i);
                 }
+            }
+        }
+        for (const TextLine& line : kTextLines)
+        {
+            const s32 index = text_index(line, px, py);
+            if (index == 1)
+            {
+                color = line.color;
+            }
+            else if (index == 2)
+            {
+                color = Color::opaque(0, 0, 0);
             }
         }
         if (inside({ 96, 16, 64, 64 }) || inside({ 160, 96, 256, 128 }))

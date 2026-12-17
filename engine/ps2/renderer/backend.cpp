@@ -127,12 +127,12 @@ struct State
     u32 show_buffer = 0;
     dma::Fence show_fence = 0; // the frame's chain, which must have drawn before it is shown
     bool show_pending = false;
+
+    // Copied into each batch: its head (the count and the GIF tag, its NLOOP set per batch).
+    alignas(16) canvas::Batch batch_head = {};
 };
 
 static State s_state;
-
-// Copied into each batch: its head (the count and the GIF tag, its NLOOP set per batch).
-alignas(16) static canvas::Batch s_batch_head;
 
 // ------------------------------------------------------------------------------------------------
 // Display modes
@@ -198,8 +198,8 @@ void init_frame_mapping(const gs::Device& device, u32 canvas_height)
     const u64 prim = gs::prim({ .type = gs::PrimType::Triangle, .shading = gs::Shading::Gouraud, .blend = true });
     const gs::GifTag tag =
         gs::gif_tag_with_prim(0, true, gs::GifFlag::Packed, gs::gif_regs(gs::GifReg::Rgbaq, gs::GifReg::Xyz2), prim);
-    s_batch_head.tag.dw[0] = tag.lo;
-    s_batch_head.tag.dw[1] = tag.hi;
+    s_state.batch_head.tag.dw[0] = tag.lo;
+    s_state.batch_head.tag.dw[1] = tag.hi;
 }
 
 // The picture's lines: the canvas's coordinate space.
@@ -233,15 +233,15 @@ void draw_batch(dma::DisplayList& list, u32 entry, const CanvasVertex* vertices,
 {
     EMBER_ASSERT(count > 0 && count <= kMaxBatchVertices && count % 3 == 0);
 
-    s_batch_head.count = static_cast<vusl::int16_lane>(count);
-    s_batch_head.tag.dw[0] = (s_batch_head.tag.dw[0] & ~u64{ 0x7FFF }) | count; // NLOOP
+    s_state.batch_head.count = static_cast<vusl::int16_lane>(count);
+    s_state.batch_head.tag.dw[0] = (s_state.batch_head.tag.dw[0] & ~u64{ 0x7FFF }) | count; // NLOOP
 
     const u32 head_qwords = static_cast<u32>(canvas::kBatchVertices);
     const u32 batch_qwords = head_qwords + count * static_cast<u32>(canvas::kBatchVerticesStride);
     const std::span<Qword> out =
         list.unpack(vif::UnpackFormat::V4_32, batch_qwords, 0, vif::kNop, vif::UnpackAddress::AddTops);
 
-    std::memcpy(out.data(), &s_batch_head, sizeof(s_batch_head));
+    std::memcpy(out.data(), &s_state.batch_head, sizeof(s_state.batch_head));
 
     // Two qwords a vertex: its colour, then its position.
     Qword* q = out.data() + head_qwords;
@@ -315,8 +315,10 @@ void upload_palettes(dma::DisplayList& list)
 // ------------------------------------------------------------------------------------------------
 // Sprites: A+D packets through Passthrough, so they stay ordered with the triangle batches on PATH1
 
-// Consecutive sprites gather into one packet: an A+D tag, then 9 registers a textured sprite.
-constexpr u32 kSpritePacketQwords = vu::kInputHalfQwords;
+// Consecutive sprites gather into one packet: an A+D tag, then up to 9 registers a sprite. One
+// UNPACK carries it, so at most 256 qwords (it also fits a double-buffer half).
+constexpr u32 kSpritePacketQwords = vif::kMaxUnpackVectors;
+static_assert(kSpritePacketQwords <= vu::kInputHalfQwords, "a sprite packet fits a double-buffer half");
 constexpr u32 kSpriteRegisters = 9;
 
 alignas(16) static Qword s_sprite_packet[kSpritePacketQwords];
@@ -326,6 +328,15 @@ struct SpriteBatch
     u32 registers = 0; // A+D qwords after the tag
     u32 entry = 0;     // Passthrough's MSCAL address, once bound this frame
     bool bound = false;
+
+    // The state the packet set last: a sprite that needs the same skips them (a run of glyphs
+    // costs 5 registers each, not 9, and an indexed TEX0 is not sent again, so its CLUT is not
+    // reloaded either). Forgotten at each flush, as the packet ends.
+    bool state_set = false;
+    u64 tex0 = 0;
+    u64 tex1 = 0;
+    u64 clamp = 0;
+    u64 prim = 0;
 };
 
 void flush_sprites(dma::DisplayList& list, SpriteBatch& batch)
@@ -350,6 +361,8 @@ void flush_sprites(dma::DisplayList& list, SpriteBatch& batch)
     std::memcpy(out.data(), s_sprite_packet, qwords * 16);
     list.mscal(batch.entry);
     batch.registers = 0;
+    batch.state_set = false;
+    batch.tex0 = 0;
 }
 
 void put(SpriteBatch& batch, gs::Reg reg, u64 value)
@@ -421,7 +434,13 @@ void draw_sprite(dma::DisplayList& list, SpriteBatch& batch, const DrawSprite& s
 
     if (!at.resident)
     {
-        put(batch, gs::Reg::Prim, gs::prim({ .type = gs::PrimType::Sprite, .blend = true }));
+        const u64 prim = gs::prim({ .type = gs::PrimType::Sprite, .blend = true });
+        if (!batch.state_set || batch.prim != prim)
+        {
+            put(batch, gs::Reg::Prim, prim);
+            batch.prim = prim;
+            batch.state_set = true; // TEX0 and the rest are left as they were: untextured ignores them
+        }
         put(batch, gs::Reg::Rgbaq, rgbaq);
         put(batch, gs::Reg::Xyz2, gs::xyz(x0, y0, 0));
         put(batch, gs::Reg::Xyz2, gs::xyz(x1, y1, 0));
@@ -449,11 +468,35 @@ void draw_sprite(dma::DisplayList& list, SpriteBatch& batch, const DrawSprite& s
     tex1.mag = bilinear ? gs::MagFilter::Linear : gs::MagFilter::Nearest;
     tex1.min = bilinear ? gs::MinFilter::Linear : gs::MinFilter::Nearest;
 
-    put(batch, gs::Reg::Tex0, gs::tex0(tex0));
-    put(batch, gs::Reg::Tex1, gs::tex1(tex1));
-    put(batch, gs::Reg::Clamp, gs::clamp(to_wrap(sprite.address_u), to_wrap(sprite.address_v)));
-    put(batch, gs::Reg::Prim,
-        gs::prim({ .type = gs::PrimType::Sprite, .textured = true, .blend = true, .coords = gs::TexCoords::Uv }));
+    const u64 tex0_value = gs::tex0(tex0);
+    const u64 tex1_value = gs::tex1(tex1);
+    const u64 clamp_value = gs::clamp(to_wrap(sprite.address_u), to_wrap(sprite.address_v));
+    const u64 prim_value =
+        gs::prim({ .type = gs::PrimType::Sprite, .textured = true, .blend = true, .coords = gs::TexCoords::Uv });
+
+    // An untextured sprite before it set PRIM only: TEX0 and the rest are unknown to the packet.
+    const bool known = batch.state_set && batch.tex0 != 0;
+    if (!known || batch.tex0 != tex0_value)
+    {
+        put(batch, gs::Reg::Tex0, tex0_value);
+        batch.tex0 = tex0_value;
+    }
+    if (!known || batch.tex1 != tex1_value)
+    {
+        put(batch, gs::Reg::Tex1, tex1_value);
+        batch.tex1 = tex1_value;
+    }
+    if (!known || batch.clamp != clamp_value)
+    {
+        put(batch, gs::Reg::Clamp, clamp_value);
+        batch.clamp = clamp_value;
+    }
+    if (!batch.state_set || batch.prim != prim_value)
+    {
+        put(batch, gs::Reg::Prim, prim_value);
+        batch.prim = prim_value;
+    }
+    batch.state_set = true;
     put(batch, gs::Reg::Rgbaq, rgbaq);
     put(batch, gs::Reg::Uv, gs::uv(texel_uv(sprite.uv.x), texel_uv(sprite.uv.y)));
     put(batch, gs::Reg::Xyz2, gs::xyz(x0, y0, 0));

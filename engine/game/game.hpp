@@ -64,6 +64,10 @@ struct Config
     // --splash-ms N); 0 shows it only while the game boots and loads.
     const renderer::SplashImage* splash = nullptr;
     u32 splash_min_ms = 0;
+
+    // The frame rate and times (renderer::draw_stats) in the top-left corner, over the game's
+    // drawing. Also --stats.
+    bool show_stats = false;
 };
 
 struct FrameInfo

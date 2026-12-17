@@ -170,6 +170,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-font"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "png",
+]
+
+[[package]]
 name = "ember-lint"
 version = "0.1.0"
 dependencies = [

@@ -24,6 +24,7 @@ tools/
 │   ├── ember-mcp/             # MCP server (binary)
 │   ├── ember-prof/            # frame log analysis (binary)
 │   ├── ember-splash/          # boot splash baker, run by the build (binary)
+│   ├── ember-font/            # bitmap font baker, run by the build (binary)
 │   └── ember-lint/            # C++ banned-API checks (binary)
 └── scripts/
 ```
@@ -44,6 +45,7 @@ tools/
 | `ember-mcp` | MCP server for coding agents ([debug-and-testing.md §2](debug-and-testing.md#2-debug-link-and-mcp)) |
 | `ember-prof` | frame log analysis (`.eflg`, written with `--frame-log`; core.md §7.3). Today: `summary <file> [--budget-us 16683]` (frame time and each marker path's mean, p95 and max, counters, frames over budget with their costliest chain, notes, `Lost` bytes, whether the End record is there) and `csv <file>` (one row a frame, a column per marker path and counter). A truncated tail is reported, not refused. Later: comparisons between runs, VU cost fits |
 | `ember-splash` | bakes a PNG into the boot splash's C++ source (D-56): fits it into 512×192 by area averaging on premultiplied alpha, picks 256 colours by median cut, maps the picture onto them with Floyd-Steinberg, and writes the indices and a CSM1-ordered PSMCT32 CLUT (alpha 0x80) as `<stem>.splash.{cpp,hpp}`. Deterministic. `cmake/EmberSplash.cmake` builds and runs it; `--preview out.png` writes the quantised picture. Its quantiser moves into `ember-tex` when that crate lands |
+| `ember-font` | bakes a monospace bitmap font (BDF, or Unifont `.hex`) into C++ (D-62): the printable ASCII glyphs in an `Indexed8` atlas (as many glyphs a row, up to 16, as make the smallest power-of-two atlas at least 128 wide), cells sized from the ASCII glyphs' extents, an optional one-pixel shadow (`--shadow`, palette index 2), a linear palette (0 transparent, 1 white, 2 black, alpha 0x80) and the metrics as a `renderer::FontImage` in `<stem>.font.{cpp,hpp}`. Deterministic. `cmake/EmberFont.cmake` (`ember_add_font`) builds and runs it; `--preview out.png` writes the atlas |
 | `ember-lint` | checks engine C++ for banned headers, `double` literals, untagged `new`, side effects in log arguments, and `#ifdef` on `EMBER_*` macros |
 
 ## 2. Cooking flow

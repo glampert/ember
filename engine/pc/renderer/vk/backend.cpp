@@ -432,6 +432,8 @@ void begin_scene(VkCommandBuffer command_buffer, Color clear)
     set_viewport(command_buffer, 0, 0, s_state.color.width(), s_state.color.height());
 }
 
+void reset_sprite_binding();
+
 // The frame's triangles, uploaded once; each run drawn from its first vertex.
 void record_triangles(vk::FrameContext& frame, const vk::UploadSpan& vertices, u32 first, u32 count)
 {
@@ -441,6 +443,7 @@ void record_triangles(vk::FrameContext& frame, const vk::UploadSpan& vertices, u
 
     const VkCommandBuffer command_buffer = frame.command_buffer();
     vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.canvas.handle());
+    reset_sprite_binding();
     vkCmdPushConstants(command_buffer, s_state.canvas.layout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants),
                        &constants);
     vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertices.buffer, &vertices.offset);
@@ -464,20 +467,55 @@ void write_image_descriptor(VkDescriptorSet set, u32 binding, const vk::Image& i
     vkUpdateDescriptorSets(s_state.device.handle(), 1, &write, 0, nullptr);
 }
 
+// What the sprite pipeline has bound in the frame being recorded: a run of sprites with the same
+// images (a line of text) shares one descriptor set and one bind. reset_sprite_binding() at every
+// frame's start, and after anything else binds a pipeline.
+struct SpriteBinding
+{
+    bool pipeline_bound = false;
+    VkImageView rgba = VK_NULL_HANDLE;
+    VkImageView indices = VK_NULL_HANDLE;
+    VkImageView palette = VK_NULL_HANDLE;
+};
+
+static SpriteBinding s_sprite_binding;
+
+void reset_sprite_binding()
+{
+    s_sprite_binding = {};
+}
+
 // One sprite: `rgba` or `indices` and `palette` (unused ones get the placeholders), its constants.
 void record_sprite(vk::FrameContext& frame, const SpriteConstants& constants, const vk::Image* rgba,
                    const vk::Image* indices, const vk::Image* palette)
 {
-    const VkDescriptorSet set = frame.allocate_set(s_state.device, s_state.sprite.set_layout());
-    const VkSampler sampler = s_state.device.nearest_sampler(); // texels are fetched, never filtered
-    write_image_descriptor(set, 0, rgba != nullptr ? *rgba : s_state.unused_rgba, sampler);
-    write_image_descriptor(set, 1, indices != nullptr ? *indices : s_state.unused_indices, sampler);
-    write_image_descriptor(set, 2, palette != nullptr ? *palette : s_state.unused_rgba, sampler);
+    const vk::Image& rgba_image = rgba != nullptr ? *rgba : s_state.unused_rgba;
+    const vk::Image& index_image = indices != nullptr ? *indices : s_state.unused_indices;
+    const vk::Image& palette_image = palette != nullptr ? *palette : s_state.unused_rgba;
 
     const VkCommandBuffer command_buffer = frame.command_buffer();
-    vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.sprite.handle());
-    vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.sprite.layout(), 0, 1, &set, 0,
-                            nullptr);
+    if (!s_sprite_binding.pipeline_bound)
+    {
+        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.sprite.handle());
+        s_sprite_binding.pipeline_bound = true;
+        s_sprite_binding.rgba = VK_NULL_HANDLE; // the set binds again with the pipeline
+    }
+
+    if (s_sprite_binding.rgba != rgba_image.view() || s_sprite_binding.indices != index_image.view() ||
+        s_sprite_binding.palette != palette_image.view())
+    {
+        const VkDescriptorSet set = frame.allocate_set(s_state.device, s_state.sprite.set_layout());
+        const VkSampler sampler = s_state.device.nearest_sampler(); // texels are fetched, never filtered
+        write_image_descriptor(set, 0, rgba_image, sampler);
+        write_image_descriptor(set, 1, index_image, sampler);
+        write_image_descriptor(set, 2, palette_image, sampler);
+        vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, s_state.sprite.layout(), 0, 1, &set, 0,
+                                nullptr);
+        s_sprite_binding.rgba = rgba_image.view();
+        s_sprite_binding.indices = index_image.view();
+        s_sprite_binding.palette = palette_image.view();
+    }
+
     vkCmdPushConstants(command_buffer, s_state.sprite.layout(),
                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), &constants);
     vkCmdDraw(command_buffer, 6, 1, 0, 0);
@@ -709,6 +747,7 @@ void render_frame(const FrameData* data, const SplashTextures* splash, Color cle
     const VkCommandBuffer command_buffer = frame.command_buffer();
 
     upload_palettes();
+    reset_sprite_binding();
     const bool target_ready = ensure_target(size, &frame.deletions());
     if (target_ready)
     {

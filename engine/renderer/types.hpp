@@ -15,6 +15,8 @@
 namespace ember::renderer
 {
 
+// ---- Video modes and renderer configs  ---------------------------------------------------------
+
 struct SplashImage;
 
 // The display mode (rendering.md §1.1). The PS2 maps it to gfx::gs::DisplayMode; the PC shows a
@@ -101,6 +103,8 @@ struct Config
     u16 max_palettes = 32;
 };
 
+// ---- 2D Canvas  --------------------------------------------------------------------------------
+
 // A 2D vertex: position in pixels (origin at the top-left corner, y down) and a colour with
 // alpha in the platform's native scale (Color::opaque / Color::translucent).
 struct CanvasVertex
@@ -114,7 +118,7 @@ static_assert(sizeof(CanvasVertex) == 12);
 // Canvas capacity per frame: triangle vertices, sprites (rects included), and commands (each run of
 // triangles or of sprites between the other kind).
 constexpr u32 kMaxCanvasVertices = 3 * 256;
-constexpr u32 kMaxCanvasSprites = 256;
+constexpr u32 kMaxCanvasSprites = 2048; // every glyph of Canvas::text is a sprite
 constexpr u32 kMaxCanvasCommands = 256;
 
 // A rectangle: position and size (canvas pixels, or texels for a sprite's uv).
@@ -194,6 +198,18 @@ struct TextureRecord;
 struct PaletteRecord;
 using TextureId = Handle<TextureRecord>;
 using PaletteId = Handle<PaletteRecord>;
+
+// ---- Fonts and Sprites  ------------------------------------------------------------------------
+
+// A font Renderer::create_font made (a texture, a palette and the FontImage's metrics); a small
+// index, valid until destroy_font.
+struct FontId
+{
+    u8 index = 0xFF;
+    constexpr bool is_valid() const { return index != 0xFF; }
+};
+
+constexpr u32 kMaxFonts = 8;
 
 // A sprite on the Canvas: `uv` in texels of its texture (an Indexed8 one needs `palette`); `color`
 // modulates the texels (native scale: Color::opaque is 1.0). An invalid texture draws a rect of

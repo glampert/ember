@@ -412,3 +412,38 @@ EMBER_TEST(Textures, DestroyedSlotsAreUsedAgain)
 
     s_renderer.destroy_texture(second);
 }
+
+EMBER_TEST(Textures, TextDrawsGlyphs)
+{
+    if (!available("Textures.TextDrawsGlyphs"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    // 'I' in the debug font over blue: rows 3 to 10 are lit at columns 3 and 4, the shadow one
+    // pixel right and down; at scale 2 every texel is two pixels.
+    Image capture;
+    s_renderer.begin_frame();
+    s_renderer.set_clear_color(Color::opaque(0, 0, 255));
+    const FontId font = s_renderer.debug_font();
+    s_renderer.canvas().text(font, { 0.0f, 0.0f }, Color::opaque(255, 0, 0), 1, "I");
+    s_renderer.canvas().text(font, { 32.0f, 0.0f }, Color::opaque(0, 255, 0), 2, "I");
+    s_renderer.canvas().text(font, { 64.0f, 0.0f }, Color::opaque(0, 255, 0), 2, "S");
+    s_renderer.request_capture(capture);
+    s_renderer.end_frame();
+    EMBER_REQUIRE(capture.valid());
+
+    EMBER_CHECK(near(capture, 3, 5, Rgb{ 255, 0, 0 }));        // the glyph, in the text's colour
+    EMBER_CHECK(near(capture, 5, 5, Rgb{ 0, 0, 0 }));          // its shadow
+    EMBER_CHECK(near(capture, 1, 5, Rgb{ 0, 0, 255 }));        // transparent
+    EMBER_CHECK(near(capture, 32 + 7, 11, Rgb{ 0, 255, 0 }));  // column 3, row 5 at scale 2
+    EMBER_CHECK(near(capture, 32 + 10, 11, Rgb{ 0, 0, 0 }));   // the shadow, a texel right
+    EMBER_CHECK(near(capture, 32 + 17, 11, Rgb{ 0, 0, 255 })); // the cell's last column
+
+    // 'S' at scale 2: row 2 lit at columns 1 to 5. The next cell, 'T', has row 2 lit from its
+    // column 0: a uv reaching the cell's end would put it in the last pixel column.
+    EMBER_CHECK(near(capture, 64 + 3, 4, Rgb{ 0, 255, 0 }));
+    EMBER_CHECK(near(capture, 64 + 17, 4, Rgb{ 0, 0, 255 }));
+}

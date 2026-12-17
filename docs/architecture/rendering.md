@@ -568,7 +568,8 @@ public:
     void triangles(std::span<const CanvasVertex> vertices);
     void sprite(const Sprite& sprite);   // texture, palette, dst, uv (texels), color, filter, address
     void rect(const Rect& dst, Color color);
-    void text(FontId font, Vec2 position, Color color, const char* fmt, ...) EMBER_PRINTF_FMT(5, 6);
+    Vec2 text(FontId font, Vec2 position, Color color, u32 scale, const char* fmt, ...); // a sprite a glyph
+    Vec2 text_size(FontId font, u32 scale, const char* text) const;
     void set_scissor(const Rect& rect);
 };
 
@@ -581,7 +582,9 @@ public:
     Canvas& canvas();
     void end_frame();                                        // cull → sort → plan textures → build → kick
     void set_display_mode(const DisplaySettings& settings);  // applied at the next frame boundary
-    const FrameStats& stats() const;
+    const FrameStats& stats() const;                         // fps, period, max, work (30 frames)
+    FontId create_font(const FontImage& image);              // a baked font (ember_add_font)
+    FontId debug_font() const;                               // Terminus 16 Bold, made at init (D-62)
 
     // Textures and palettes (R1, D-61): outside frames, the pixels borrowed until destroy.
     TextureId create_texture(const TextureDesc& desc);       // Rgba32 or Indexed8, powers of two
@@ -688,6 +691,20 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
   `sys::Window` that was never initialized runs the backend headless, as the unit tests do.
 - `Color` alpha is stored in the platform's native scale (`kColorAlphaOpaque`: 0x80 on the GS,
   0xFF on PC), built with `Color::opaque`/`Color::translucent`, so no backend converts it (D-27).
+- **Text** (R2, D-62): a font is a `FontImage` baked by `ember-font` (`ember_add_font`): printable
+  ASCII in an `Indexed8` atlas, palette 0 transparent, 1 the glyph (white, so the text's colour
+  modulates it), 2 a one-pixel shadow. `Renderer::create_font` makes a texture and a palette of
+  it; the debug font is made at init. `Canvas::text` writes one sprite per non-space glyph,
+  `scale` times its cell, its uv 1/16 texel short of the cell so magnified glyphs never sample the
+  next cell; a character the font lacks draws as `?`. Every glyph is a sprite, so
+  `kMaxCanvasSprites` is 2048. The PS2 writes TEX0, TEX1, CLAMP and PRIM only when they change
+  from the previous sprite of the run (a glyph is RGBAQ, UV, XYZ2, UV, XYZ2); the PC binds the
+  sprite pipeline once a run and a new descriptor set only when a sprite's images change.
+- **Frame stats** (`frame_stats.hpp`): `Renderer::end_frame` times each frame from the previous
+  present: its period to this present and its work to the `end_frame` call (update and render,
+  without the vsync or GPU wait). `FrameClock` keeps the last 30; `stats()` gives their means, the
+  longest period and fps, in every build. `renderer::draw_stats` draws them in the debug font
+  (`--stats`).
 - On macOS, Homebrew's validation layer manifest names its library without a path; run with
   `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` to load it. Without it the backend logs a
   warning and runs unvalidated.

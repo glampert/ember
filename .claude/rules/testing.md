@@ -208,6 +208,14 @@ proofs are in performance.md.
   on both platforms; its frame log carries the cache's counters (`tex uploads`, `tex evictions`,
   `tex pass evictions`, `tex repacks`, `tex overflows`, `tex fallbacks`). PCSX2 has no D-cache, so
   the REF'd pixels' write-back at creation is a console check.
+- **Text and frame stats** (R2, D-62): `Font.*` checks the baked debug font against
+  `ter-u16b.bdf`'s rows (bit order, the shadow's offset) and `Canvas::text`'s sprites (positions,
+  scale, uv and its 1/16-texel inset, newlines, `?`); `FrameClock.*` the stats' means and window;
+  `Textures.TextDrawsGlyphs` probes glyph, shadow and transparent pixels on both platforms,
+  including an 'S' at scale 2 whose last column would show the next cell's 'T' without the inset.
+  texture-test's model covers two text lines. `samples/font-test` shows the debug font over flat
+  and busy backgrounds for eyes (FRAME mode halves 16-line text: judge it on a TV); `--stats` draws
+  the overlay in any game.
 - **VU1 programs** (D-59): `VuPrograms.*` and `VuFrameConstants.*` test the program manager and
   the frame constants on both platforms with fake programs (the REF + MPG uploads a bind writes,
   evictions, init's fit checks). In PCSX2, `VuStaticTest.*`, `VuCanvasTriangles.*` and

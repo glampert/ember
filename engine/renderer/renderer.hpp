@@ -23,6 +23,8 @@
 
 #include "ember/engine/containers/array.hpp"
 #include "ember/engine/renderer/backend.hpp"
+#include "ember/engine/renderer/font.hpp"
+#include "ember/engine/renderer/frame_stats.hpp"
 #include "ember/engine/renderer/image.hpp"
 #include "ember/engine/renderer/types.hpp"
 
@@ -58,6 +60,18 @@ public:
     void sprite(const Sprite& sprite);
     void rect(const Rect& dst, Color color);
 
+    // Text in `font` (Renderer::create_font), its top-left corner at `position`, each glyph a
+    // sprite `scale` times its cell; printf-style, up to 511 characters. '\n' starts a line, a
+    // character the font lacks draws as '?', `color` modulates the glyphs (their shadow stays
+    // black). Returns where the pen ends.
+    Vec2 text(FontId font, Vec2 position, Color color, u32 scale, const char* format, ...) EMBER_PRINTF_FMT(6, 7);
+
+    // The width and height `text` would cover: the longest line, and the lines.
+    Vec2 text_size(FontId font, u32 scale, const char* text) const;
+
+    // Called by the renderer: the fonts text() can name.
+    void set_font(FontId font, TextureId texture, PaletteId palette, const FontImage* image);
+
     std::span<const CanvasVertex> vertices() const { return m_vertices; }
     std::span<const Sprite> sprites() const { return m_sprites; }
     std::span<const CanvasCommand> commands() const { return m_commands; }
@@ -75,6 +89,14 @@ private:
     FixedArray<Sprite, kMaxCanvasSprites> m_sprites;
     FixedArray<CanvasCommand, kMaxCanvasCommands> m_commands;
     bool m_overflowed = false;
+
+    struct Font
+    {
+        TextureId texture;
+        PaletteId palette;
+        const FontImage* image = nullptr;
+    };
+    Font m_fonts[kMaxFonts] = {};
 };
 
 class Renderer final
@@ -118,6 +140,7 @@ public:
     // An invalid handle when the description is not drawable or the textures are all taken
     // (logged). Outside begin_frame/end_frame: the next frame can draw it.
     TextureId create_texture(const TextureDesc& desc);
+
     // Outside a frame. On return the texture's pixels are the caller's again (the PS2 waits for a
     // chain still uploading from them).
     void destroy_texture(TextureId texture);
@@ -129,6 +152,24 @@ public:
     PaletteId create_palette(std::span<const PaletteColor, kPaletteColors> colors);
     void update_palette(PaletteId palette, std::span<const PaletteColor, kPaletteColors> colors);
     void destroy_palette(PaletteId palette);
+    bool palette_valid(PaletteId palette) const { return m_palettes.contains(palette); }
+
+    // ---- Fonts ----
+
+    // A baked font (renderer/font.hpp) as a texture and a palette Canvas::text draws with; the
+    // image is borrowed, as a texture's pixels are. Outside a frame.
+    FontId create_font(const FontImage& image);
+    void destroy_font(FontId font);
+
+    // The engine's own font (Terminus 16 Bold with a shadow, D-62), made at init: for overlays and
+    // debug text in any game.
+    FontId debug_font() const { return m_debug_font; }
+
+    // ---- State acessors ----
+
+    // The frame rate and times over the last FrameClock::kWindow frames (frame_stats.hpp), in
+    // every build.
+    const FrameStats& stats() const { return m_stats; }
 
     // The drawing size: the canvas's coordinate space (PS2: 640 by the mode's lines).
     u16 width() const { return m_backend.width(); }
@@ -140,17 +181,34 @@ private:
 
     Backend m_backend;
     Canvas m_canvas;
+    FixedArray<DrawSprite, kMaxCanvasSprites> m_draw_sprites;
+
     Pool<TextureRecord> m_textures;
     Pool<PaletteRecord> m_palettes;
-    FixedArray<DrawSprite, kMaxCanvasSprites> m_draw_sprites;
+
+    bool m_font_live[kMaxFonts] = {};
+    TextureId m_font_textures[kMaxFonts] = {};
+    PaletteId m_font_palettes[kMaxFonts] = {};
+    FontId m_debug_font;
+
     Config m_config;
     DisplayConfig m_display;
     Image* m_capture = nullptr;
     Color m_clear_color = Color::opaque(0, 0, 0);
     sys::Window* m_window = nullptr;
+
     u64 m_init_time = 0;
+    u64 m_last_present = 0; // when the previous end_frame returned; 0 before the first
+    FrameClock m_clock;
+    FrameStats m_stats;
+
     bool m_initialized = false;
     bool m_in_frame = false;
 };
+
+// One line of `stats` at `at` in `font` (Renderer::debug_font), on a dark translucent band:
+// "60.0 FPS  16.7 MS  MAX 17.1  WORK 3.2 MS". The game loop draws it with --stats
+// (game::Config::show_stats).
+void draw_stats(Canvas& canvas, FontId font, const FrameStats& stats, Vec2 at);
 
 } // namespace ember::renderer

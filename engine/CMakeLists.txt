@@ -53,6 +53,7 @@ add_library(ember_engine STATIC
     json/writer.cpp
     renderer/display.cpp
     renderer/image.cpp
+    renderer/frame_stats.cpp
     renderer/renderer.cpp
     test/test.cpp)
 add_library(ember::engine ALIAS ember_engine)
@@ -64,6 +65,9 @@ target_link_libraries(ember_engine
 
 # The boot splash Backend::init draws when the game names none (D-56), on both platforms (D-57).
 ember_add_splash_image(ember_engine NAME Ember IMAGE "${EMBER_ROOT}/docs/images/ember-engine-logo.png" PUBLIC)
+# The debug font (D-62): Terminus 16 Bold, SIL OFL 1.1 (assets/fonts/terminus/OFL.TXT), baked with a
+# shadow. The baked copy is a Modified Version under the OFL, so it is named DebugFont, not Terminus.
+ember_add_font(ember_engine NAME DebugFont FONT "${EMBER_ROOT}/assets/fonts/terminus/ter-u16b.bdf" SHADOW PUBLIC)
 
 if(EMBER_PLATFORM_PS2)
     target_sources(ember_engine PRIVATE

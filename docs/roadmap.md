@@ -191,10 +191,15 @@ both platforms. Each phase gets its own plan.
     `TextureFilter` and `TextureAddress` (moved in from R2).
   - PC: one sprite pipeline that maps texels as the GS does and filters after the palette lookup;
     the splash pipeline merged into it. `samples/texture-test --verify` on both platforms (D-61).
-- [ ] **R2. Minimal 2D and the debug overlay** (debug font).
-  - Canvas `text()`, the font from the debug screen's 8×8 glyphs.
-  - `Renderer::stats()`: fps and frame time on both platforms.
-  - An overlay helper for samples (title, mode, fps, frame time, counters).
+- [x] **R2. Minimal 2D and the debug overlay** (debug font, D-62).
+  - `tools/crates/ember-font` bakes a BDF or Unifont hex font into an `Indexed8` atlas with a
+    palette and metrics (`ember_add_font`); candidates compared at PS2 resolutions in
+    `samples/font-test`; the engine's debug font is Terminus 16 Bold with a one-pixel shadow.
+  - `Canvas::text` (printf-style, a sprite per glyph, scale, newlines) and `text_size`;
+    `Renderer::create_font`, `debug_font()`. PS2 sprites skip unchanged TEX0/TEX1/CLAMP/PRIM, the
+    PC reuses a sprite's descriptor set while its images stay the same.
+  - `Renderer::stats()` (`FrameClock`: fps, frame period, max, work, over 30 frames) in every
+    build, and `renderer::draw_stats`, drawn by any game with `--stats` or `Config::show_stats`.
 - [ ] **R3. Lit, textured, multi-pass 3D.**
   - `Camera`, `Mesh` (with a cube-grid helper), `Lights` (sky ambient, a directional light, up to
     4 point lights), `Material` (up to 3 passes: texture or palette, Decal/Modulate, blends

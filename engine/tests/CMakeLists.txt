@@ -51,6 +51,8 @@ ember_add_test_executable(ember-unit-tests
         unit/qword_tests.cpp
         unit/renderer/canvas_tests.cpp
         unit/renderer/display_tests.cpp
+        unit/renderer/font_tests.cpp
+        unit/renderer/frame_stats_tests.cpp
         unit/renderer/image_tests.cpp
         unit/renderer/texture_tests.cpp
         unit/string_id_tests.cpp

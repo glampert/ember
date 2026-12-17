@@ -1,0 +1,15 @@
+[package]
+name = "ember-font"
+description = "Bakes a bitmap font (BDF or Unifont hex) into an Ember text texture source file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+png = "0.18"
+
+[lints]
+workspace = true

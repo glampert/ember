@@ -84,6 +84,12 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 |---|---|
 | ambientCG (ambientcg.com): Bricks113A, PavingStones138, DiamondPlate008C, 1K JPG, Color and NormalGL; Bricks113A's Displacement | `samples/bump-cube/assets/`, `samples/displace-cube/assets/` (M3, R4-R6) |
 
+**Fonts** (the license's notice must travel with every copy):
+
+| Source | Used in | License |
+|---|---|---|
+| Terminus Font 4.49.1 (terminus-font.sourceforge.net), `ter-u16b.bdf` (16-pixel bold), unmodified | `assets/fonts/terminus/`; baked with a shadow into the engine's `DebugFont` (D-62) | SIL OFL 1.1, `assets/fonts/terminus/OFL.TXT`; Reserved Font Name "Terminus Font", so the modified, baked copy is not called Terminus. A shipped product includes `OFL.TXT` |
+
 **Not ported (id-derived or superseded):**
 - quake2-ps2's `snd_mix.c` mixer and `audsrv` device: replaced by `ember_audio.irx`.
 - Anything in the `src/{client,common,game,server}` trees of quake2-ps2.

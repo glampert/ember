@@ -14,6 +14,11 @@
 #include "ember/engine/sys/window.hpp"
 #include "ember/engine/time/time.hpp"
 
+#include "font/debug_font.font.hpp"
+
+#include <cstdarg>
+#include <cstdio>
+
 namespace ember::renderer
 {
 
@@ -83,6 +88,95 @@ void Canvas::rect(const Rect& dst, Color color)
     sprite(untextured);
 }
 
+void Canvas::set_font(FontId font, TextureId texture, PaletteId palette, const FontImage* image)
+{
+    EMBER_ASSERT(font.index < kMaxFonts);
+    m_fonts[font.index] = { texture, palette, image };
+}
+
+namespace
+{
+
+constexpr f32 kGlyphUvInset = 1.0f / 16.0f;
+
+} // namespace
+
+Vec2 Canvas::text(FontId font, Vec2 position, Color color, u32 scale, const char* format, ...)
+{
+    EMBER_ASSERT_MSG(font.index < kMaxFonts && m_fonts[font.index].image != nullptr, "text in no font");
+    const Font& f = m_fonts[font.index];
+    const FontImage& image = *f.image;
+
+    char buffer[512];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+
+    const f32 cell_width = static_cast<f32>(image.cell_width * scale);
+    const f32 cell_height = static_cast<f32>(image.cell_height * scale);
+    const f32 advance = static_cast<f32>(image.advance * scale);
+    const f32 line_height = static_cast<f32>(image.line_height * scale);
+
+    Vec2 pen = position;
+    for (const char* c = buffer; *c != '\0'; ++c)
+    {
+        if (*c == '\n')
+        {
+            pen = { position.x, pen.y + line_height };
+            continue;
+        }
+
+        u32 glyph = static_cast<u8>(*c);
+        if (glyph < image.first_glyph || glyph >= image.first_glyph + image.glyph_count)
+        {
+            glyph = '?';
+        }
+        if (glyph != ' ')
+        {
+            const u32 cell = glyph - image.first_glyph;
+            Sprite sprite;
+            sprite.texture = f.texture;
+            sprite.palette = f.palette;
+            sprite.dst = { pen.x, pen.y, cell_width, cell_height };
+            // The uv is 1/16 texel (the GS's UV step) short of the cell: a nearest sprite samples
+            // texel floor(u + 0.5) a pixel, so at scale 2 and up a whole cell's last column and
+            // row would land on the next cell's first. Every texel still covers `scale` pixels
+            // (to scale 7).
+            sprite.uv = { static_cast<f32>((cell % image.columns) * image.cell_width),
+                          static_cast<f32>((cell / image.columns) * image.cell_height),
+                          static_cast<f32>(image.cell_width) - kGlyphUvInset,
+                          static_cast<f32>(image.cell_height) - kGlyphUvInset };
+            sprite.color = color;
+            this->sprite(sprite);
+        }
+        pen.x += advance;
+    }
+    return pen;
+}
+
+Vec2 Canvas::text_size(FontId font, u32 scale, const char* text) const
+{
+    EMBER_ASSERT_MSG(font.index < kMaxFonts && m_fonts[font.index].image != nullptr, "text in no font");
+    const FontImage& image = *m_fonts[font.index].image;
+
+    u32 longest = 0;
+    u32 line = 0;
+    u32 lines = 1;
+    for (const char* c = text; *c != '\0'; ++c)
+    {
+        if (*c == '\n')
+        {
+            ++lines;
+            line = 0;
+            continue;
+        }
+        ++line;
+        longest = line > longest ? line : longest;
+    }
+    return { static_cast<f32>(longest * image.advance * scale), static_cast<f32>(lines * image.line_height * scale) };
+}
+
 void Canvas::reset()
 {
     m_vertices.clear();
@@ -117,6 +211,18 @@ bool Renderer::init(const Config& config, sys::Window& window)
     m_window = &window;
     m_init_time = time::now();
     m_initialized = true;
+
+    m_debug_font = create_font(font::kDebugFont);
+    if (!m_debug_font.is_valid()) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "The debug font could not be made");
+        shutdown();
+        return false;
+    }
+
+    m_last_present = 0;
+    m_clock.reset();
+    m_stats = {};
     return true;
 }
 
@@ -159,7 +265,15 @@ void Renderer::shutdown()
         return;
     }
 
+    destroy_font(m_debug_font);
+    m_debug_font = {};
+
     // What the game left behind goes with the backend.
+    for (u32 i = 0; i < kMaxFonts; ++i)
+    {
+        m_font_live[i] = false;
+        m_canvas.set_font(FontId{ static_cast<u8>(i) }, {}, {}, nullptr);
+    }
     m_backend.shutdown();
     m_textures.shutdown();
     m_palettes.shutdown();
@@ -188,9 +302,19 @@ void Renderer::end_frame()
     frame.sprites = { m_draw_sprites.data(), m_draw_sprites.size() };
     frame.commands = m_canvas.commands();
 
+    const u64 work_end = time::now();
     m_backend.submit(frame, m_capture);
     m_capture = nullptr;
     m_in_frame = false;
+
+    // The frame's period and work, from the previous present (the first frame has none).
+    const u64 presented = time::now();
+    if (m_last_present != 0)
+    {
+        m_clock.add(time::ticks_to_ms(presented - m_last_present), time::ticks_to_ms(work_end - m_last_present));
+        m_stats = m_clock.stats();
+    }
+    m_last_present = presented;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -310,6 +434,53 @@ void Renderer::destroy_palette(PaletteId palette)
     m_palettes.destroy(palette);
 }
 
+FontId Renderer::create_font(const FontImage& image)
+{
+    EMBER_ASSERT(m_initialized && !m_in_frame);
+
+    u32 index = 0;
+    while (index < kMaxFonts && m_font_live[index])
+    {
+        ++index;
+    }
+    if (index == kMaxFonts)
+    {
+        log::error(log::Channel::Renderer, "Font %s refused: all %u fonts are taken", image.name, kMaxFonts);
+        return {};
+    }
+
+    const TextureId texture =
+        create_texture({ TextureFormat::Indexed8, image.atlas_width, image.atlas_height, image.indices });
+    const PaletteId palette =
+        create_palette(std::span<const PaletteColor, kPaletteColors>{ image.palette, kPaletteColors });
+    if (!texture.is_valid() || !palette.is_valid())
+    {
+        destroy_texture(texture);
+        destroy_palette(palette);
+        return {};
+    }
+
+    const FontId font{ static_cast<u8>(index) };
+    m_font_live[index] = true;
+    m_font_textures[index] = texture;
+    m_font_palettes[index] = palette;
+    m_canvas.set_font(font, texture, palette, &image);
+    return font;
+}
+
+void Renderer::destroy_font(FontId font)
+{
+    EMBER_ASSERT(m_initialized && !m_in_frame);
+    if (!font.is_valid() || font.index >= kMaxFonts || !m_font_live[font.index])
+    {
+        return;
+    }
+    destroy_texture(m_font_textures[font.index]);
+    destroy_palette(m_font_palettes[font.index]);
+    m_font_live[font.index] = false;
+    m_canvas.set_font(font, {}, {}, nullptr);
+}
+
 // Handles to backend indices. A stale texture, or an indexed one without a live palette, draws
 // untextured: the sprite's rect in its colour.
 void Renderer::resolve_sprites()
@@ -336,6 +507,45 @@ void Renderer::resolve_sprites()
         }
         m_draw_sprites.push_back(draw);
     }
+}
+
+// ------------------------------------------------------------------------------------------------
+// The stats overlay
+
+namespace
+{
+
+// `value` with one decimal ("16.7"), without printf's %f (it goes through double, cpp-style.md).
+struct Tenths
+{
+    u32 whole;
+    u32 tenth;
+};
+
+Tenths tenths(f32 value)
+{
+    const f32 clamped = value < 0.0f ? 0.0f : (value > 99999.0f ? 99999.0f : value);
+    const u32 total = static_cast<u32>(clamped * 10.0f + 0.5f);
+    return { total / 10, total % 10 };
+}
+
+} // namespace
+
+void draw_stats(Canvas& canvas, FontId font, const FrameStats& stats, Vec2 at)
+{
+    const Tenths fps = tenths(stats.fps);
+    const Tenths frame = tenths(stats.frame_ms);
+    const Tenths max = tenths(stats.max_frame_ms);
+    const Tenths work = tenths(stats.work_ms);
+
+    char line[96];
+    std::snprintf(line, sizeof(line), "%u.%u FPS  %u.%u MS  MAX %u.%u  WORK %u.%u MS", fps.whole, fps.tenth,
+                  frame.whole, frame.tenth, max.whole, max.tenth, work.whole, work.tenth);
+
+    // A band two pixels larger than the text all round, then the text over it.
+    const Vec2 size = canvas.text_size(font, 1, line);
+    canvas.rect({ at.x - 2.0f, at.y - 2.0f, size.x + 4.0f, size.y + 4.0f }, Color::translucent(0, 0, 0, 0.55f));
+    canvas.text(font, at, Color::opaque(255, 255, 255), 1, "%s", line);
 }
 
 } // namespace ember::renderer
