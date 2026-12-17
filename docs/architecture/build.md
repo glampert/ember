@@ -204,13 +204,20 @@ itself is loaded at runtime by volk (`ember_volk`, built from `external/volk` wi
 Vulkan-Headers submodule, in Vulkan builds only), so nothing links against a Vulkan SDK.
 
 **Boot splash.** `ember_add_splash_image(<target> NAME MyGame IMAGE splash.png [BACKGROUND r,g,b]
-[PUBLIC])` runs `ember-splash` (`tools/crates/ember-splash`, built once per build tree with
-`cargo build --release --locked` into `<bin>/tools/ember`, as oxide-vusl is) when the PNG or the
-tool changes: it fits the image into 512×192, quantizes it to 256 colours (median cut,
+[PUBLIC])` runs `ember-tex splash` (`tools/crates/ember-tex`, built once per build tree with
+`cargo build --release --locked` into `<bin>/tools/ember`, as oxide-vusl is; D-64) when the image
+or the tool changes: it fits the image into 512×192, quantizes it to 256 colours (median cut,
 Floyd-Steinberg) and writes `<bin>/splash/my_game.splash.{cpp,hpp}` defining
 `ember::splash::kMyGame` (indices and a CSM1-ordered PSMCT32 palette, 64-byte aligned), on every
 platform. The engine bakes `kEmber` from `docs/images/ember-engine-logo.png` in PS2 builds
 (rendering.md §1.1, D-56).
+
+**Materials.** `ember_add_material(<target> NAME Bricks COLOR <file> NORMAL <file> [SIZE 512]
+[PUBLIC])` (`cmake/EmberTex.cmake`) runs `ember-tex material` when a map or the tool changes: the
+colour map and the NormalGL map resized to SIZE x SIZE, a 256-colour k-means palette with an index a
+texel, and 256 k-means normals with an index a texel, written as
+`<bin>/material/bricks.material.{cpp,hpp}` defining `ember::material::kBricks`, a
+`renderer::MaterialImage` (D-64). About 1.8 MB of generated C++ a 512 x 512 material.
 
 **Asset cooking.** `ember_cook_assets(TARGET game SOURCE assets/ OUTPUT build/cooked/)` runs
 `ember-cook` incrementally ([tools.md](tools.md)).

@@ -19,7 +19,7 @@ host and test platform. Tools are Rust. Read these before working:
 |---|---|
 | ps2dev toolchain | `PS2DEV` exported (e.g. in `~/.zshenv`); `PS2SDK` defaults to `$PS2DEV/ps2sdk`. Provides `mips64r5900el-ps2-elf-*` (GCC 15) and `dvp-as`. |
 | CMake ≥ 3.25, Ninja, Clang | PC builds use Clang; PS2 builds use `cmake/toolchains/ps2-ee.cmake`. |
-| Rust (latest stable) | `tools/` workspace; the build also runs cargo for oxide-vusl (`external/oxide-vcl`), ember-splash (the boot splash, D-56) and ember-font (the debug font, D-62). |
+| Rust (latest stable) | `tools/` workspace; the build also runs cargo for oxide-vusl (`external/oxide-vcl`), ember-tex (the boot splash and materials, D-56, D-64) and ember-font (the debug font, D-62). |
 | Vulkan (PC) | No SDK link: volk finds the loader at runtime (macOS: `brew install vulkan-loader molten-vk`). `glslc` compiles the PC shaders (`brew install shaderc`, or the Vulkan SDK). Optional validation (on by default in Debug builds, `--gpu-validation on|off` in any): `brew install vulkan-validationlayers`, and on macOS run with `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` (the VS Code PC launch sets it; the GPU unit tests need it too) because Homebrew's layer manifest names its library without a path. |
 | PCSX2 | `[EmuCore] HostFs`, `[Logging] EnableIOPConsole` and `EnableFileLogging` must be `true` in the user's PCSX2.ini. Never change the user's emulator settings: ask. |
 | Drive images (optional) | `scripts/make_iso.py` needs only Python 3; `scripts/make_usb_image.py` needs macOS's `hdiutil`; `scripts/make_hdd_image.py` needs `pfsshell` (built from github.com/ps2homebrew/pfsshell with meson, installed in `$PS2DEV/bin`); `scripts/make_memcard.py` (blank scratch memory cards) needs only Python 3. See `.claude/rules/testing.md`. |
@@ -54,6 +54,7 @@ tools/target/debug/ember-run run  build/ps2-debug/bin/display-test.elf -- --cycl
 tools/target/debug/ember-run run  build/ps2-debug/bin/texture-test.elf -- --verify   # textures, palettes, sprites, the texture cache
 tools/target/debug/ember-run run  build/ps2-debug/bin/font-test.elf -- --interlace frame  # the debug font in a mode, for eyes
 tools/target/debug/ember-run run  build/ps2-debug/bin/lit-cube.elf -- --verify      # 3D: a lit, textured, two-pass cube, probed
+tools/target/debug/ember-run run  build/ps2-debug/bin/material-test.elf -- --verify # ember-tex's baked materials, checked pixel for pixel
 tools/target/debug/ember-run run  build/pc-debug/bin/hello-triangle -- --stats  # any game: fps and frame times at the top left
 tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --serial-frames --frame-log user/serial.eflg --frames 600  # PS2 frames serial, not pipelined
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 130 --capture 120 --capture-splash  # user/captures/capture-*.png
@@ -131,7 +132,7 @@ cmake/          toolchains, EmberOptions/Warnings/Vu/Irx/Game/Tests helpers
 engine/         ember::engine: core at top level, ps2/ and pc/ platform code, tests/
 samples/        games built through ember_add_game_executable (hello-triangle, ...)
 assets/         engine source assets with their licenses (fonts/: the debug font's BDF and OFL.TXT)
-tools/          Rust workspace: ember-run, ember-lint, ember-prof, ember-splash, ember-font (more per docs/architecture/tools.md)
+tools/          Rust workspace: ember-run, ember-lint, ember-prof, ember-tex, ember-font (more per docs/architecture/tools.md)
 scripts/        PCSX2 test images: make_iso.py (disc), make_usb_image.py (FAT32), make_hdd_image.py (APA/PFS), make_memcard.py (blank card)
 external/       pinned submodules (oxide-vcl, glfw, imgui, miniaudio, miniz, volk, Vulkan-Headers, VMA, pl_mpeg)
 docs/           design, architecture, roadmap, decisions, reuse

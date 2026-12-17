@@ -1,0 +1,203 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: main.rs
+// Brief: ember-tex's command line: `splash` (cmake/EmberSplash.cmake) and `material`
+//        (cmake/EmberTex.cmake), each baking C++ sources the build compiles in.
+// ================================================================================================
+
+use anyhow::{Result, bail, ensure};
+use clap::{Args, Parser, Subcommand};
+use ember_tex::{decode, material, splash};
+use std::path::{Path, PathBuf};
+
+#[derive(Parser)]
+#[command(
+    name = "ember-tex",
+    about = "Ember's image baker: the boot splash and materials"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// An image into a boot splash source file (a 512x192 8-bit palette image).
+    Splash(SplashArgs),
+    /// A colour map and a NormalGL map into a material source file.
+    Material(MaterialArgs),
+}
+
+#[derive(Args)]
+struct SplashArgs {
+    /// The image (PNG, JPEG or TGA).
+    #[arg(long)]
+    input: PathBuf,
+    /// The image's name, PascalCase: the symbol is ember::splash::k<Name>.
+    #[arg(long)]
+    name: String,
+    /// Where <stem>.splash.cpp and .hpp go.
+    #[arg(long)]
+    output_dir: PathBuf,
+    /// The generated files' name, snake_case.
+    #[arg(long)]
+    stem: String,
+    /// r,g,b behind the image and around it.
+    #[arg(long, default_value = "0,0,0")]
+    background: String,
+    /// Also write the quantised picture as this PNG.
+    #[arg(long)]
+    preview: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct MaterialArgs {
+    /// The colour map (PNG, JPEG or TGA).
+    #[arg(long)]
+    color: PathBuf,
+    /// The normal map, NormalGL (+y up the image).
+    #[arg(long)]
+    normal: PathBuf,
+    /// The material's name, PascalCase: the symbol is ember::material::k<Name>.
+    #[arg(long)]
+    name: String,
+    /// Where <stem>.material.cpp and .hpp go.
+    #[arg(long)]
+    output_dir: PathBuf,
+    /// The generated files' name, snake_case.
+    #[arg(long)]
+    stem: String,
+    /// The baked maps' width and height: a power of two from 128 (an Indexed8 texture) to 1024.
+    #[arg(long, default_value_t = 512)]
+    size: usize,
+    /// Also write <stem>.color.png and <stem>.normals.png here.
+    #[arg(long)]
+    preview_dir: Option<PathBuf>,
+}
+
+fn parse_colour(text: &str) -> Result<[u8; 3]> {
+    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+    let values: Option<Vec<u8>> = parts.iter().map(|p| p.parse::<u8>().ok()).collect();
+    match values.as_deref() {
+        Some(&[r, g, b]) => Ok([r, g, b]),
+        _ => bail!("--background takes r,g,b from 0 to 255, not {text:?}"),
+    }
+}
+
+fn is_pascal_case(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn is_snake_case(stem: &str) -> bool {
+    !stem.is_empty()
+        && stem
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn check_names(name: &str, stem: &str) -> Result<()> {
+    ensure!(
+        is_pascal_case(name),
+        "--name must be PascalCase letters and digits, not {name:?}"
+    );
+    ensure!(
+        is_snake_case(stem),
+        "--stem must be snake_case, not {stem:?}"
+    );
+    Ok(())
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn run_splash(args: &SplashArgs) -> Result<()> {
+    check_names(&args.name, &args.stem)?;
+    let background = parse_colour(&args.background)?;
+    let image = decode::read(&args.input)?;
+
+    let baked = splash::bake(&image, background);
+    splash::write_sources(
+        &args.output_dir,
+        &splash::Splash {
+            name: &args.name,
+            stem: &args.stem,
+            image: &file_name(&args.input),
+            width: splash::WIDTH,
+            height: splash::HEIGHT,
+            indices: &baked.indices,
+            clut: &baked.clut,
+            background,
+        },
+    )?;
+    if let Some(preview) = &args.preview {
+        splash::write_preview(preview, &baked)?;
+    }
+    Ok(())
+}
+
+fn run_material(args: &MaterialArgs) -> Result<()> {
+    check_names(&args.name, &args.stem)?;
+    ensure!(
+        args.size.is_power_of_two() && (128..=1024).contains(&args.size),
+        "--size is a power of two from 128 to 1024, not {}",
+        args.size
+    );
+    let color = decode::read(&args.color)?;
+    let normal = decode::read(&args.normal)?;
+
+    let baked = material::bake(&color, &normal, args.size)?;
+    material::write_sources(
+        &args.output_dir,
+        &material::MaterialOut {
+            name: &args.name,
+            stem: &args.stem,
+            color_file: &file_name(&args.color),
+            normal_file: &file_name(&args.normal),
+            material: &baked,
+        },
+    )?;
+    if let Some(dir) = &args.preview_dir {
+        material::write_previews(dir, &args.stem, &baked)?;
+    }
+    Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    let cli = Cli::parse();
+    let result = match &cli.command {
+        Command::Splash(args) => run_splash(args),
+        Command::Material(args) => run_material(args),
+    };
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("ember-tex: {error:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments_are_checked() {
+        assert_eq!(parse_colour("16, 0,32").unwrap(), [16, 0, 32]);
+        assert!(parse_colour("0,0").is_err());
+        assert!(parse_colour("0,0,256").is_err());
+        assert!(parse_colour("a,b,c").is_err());
+
+        assert!(is_pascal_case("MyGame2"));
+        assert!(!is_pascal_case("myGame"));
+        assert!(!is_pascal_case("My_Game"));
+        assert!(is_snake_case("my_game2"));
+        assert!(!is_snake_case("MyGame"));
+        assert!(!is_snake_case(""));
+    }
+}

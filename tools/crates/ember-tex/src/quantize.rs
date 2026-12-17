@@ -2,11 +2,11 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: quantize.rs
-// Brief: Median cut picks the palette, Floyd-Steinberg maps the picture onto it; the GS's CSM1
-//        CLUT order.
+// Brief: Median cut picks a palette and k-means refines it; Floyd-Steinberg (the splash) or the
+//        nearest colour (textures) maps the picture onto it; the GS's CSM1 CLUT order.
 // ================================================================================================
 
-use crate::fit::Picture;
+use crate::resample::Picture;
 use std::collections::HashMap;
 
 /// One histogram entry: a colour and how many pixels have it.
@@ -148,6 +148,108 @@ pub fn dither(picture: &Picture, palette: &[[u8; 3]]) -> Vec<u8> {
     indices
 }
 
+/// The picture's distinct colours (rounded to 8 bits) and their counts, in the order they appear.
+fn histogram(picture: &Picture) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut slots: HashMap<[u8; 3], usize> = HashMap::new();
+    for p in &picture.pixels {
+        let key = p.map(|v| ((v + 0.5).clamp(0.0, 255.0)) as u8);
+        let slot = *slots.entry(key).or_insert_with(|| {
+            entries.push((key, 0));
+            entries.len() - 1
+        });
+        entries[slot].1 += 1;
+    }
+    entries
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum()
+}
+
+/// The nearest of `centres` to `c` (squared RGB distance; the first wins a tie).
+fn nearest_centre(c: [f64; 3], centres: &[[f64; 3]]) -> usize {
+    let mut best = 0;
+    let mut best_distance = f64::INFINITY;
+    for (i, &centre) in centres.iter().enumerate() {
+        let d = distance(c, centre);
+        if d < best_distance {
+            best = i;
+            best_distance = d;
+        }
+    }
+    best
+}
+
+/// Lloyd's k-means from `palette`: every distinct colour of the picture to its nearest centre,
+/// each centre to its colours' population-weighted mean, until no colour changes centre or
+/// `iterations` have run. A centre that loses every colour keeps its place. Deterministic: the
+/// histogram keeps the order colours appear in, and sums run in that order.
+pub fn kmeans(picture: &Picture, palette: &[[u8; 3]], iterations: usize) -> Vec<[u8; 3]> {
+    let entries = histogram(picture);
+    let mut centres: Vec<[f64; 3]> = palette.iter().map(|c| c.map(f64::from)).collect();
+    let mut assigned = vec![usize::MAX; entries.len()];
+
+    for _ in 0..iterations {
+        let mut changed = false;
+        for (slot, entry) in entries.iter().enumerate() {
+            let centre = nearest_centre(entry.0.map(f64::from), &centres);
+            changed |= assigned[slot] != centre;
+            assigned[slot] = centre;
+        }
+        if !changed {
+            break;
+        }
+
+        let mut sums = vec![[0.0f64; 3]; centres.len()];
+        let mut counts = vec![0u64; centres.len()];
+        for (entry, &centre) in entries.iter().zip(&assigned) {
+            for k in 0..3 {
+                sums[centre][k] += f64::from(entry.0[k]) * entry.1 as f64;
+            }
+            counts[centre] += entry.1;
+        }
+        for ((centre, sum), count) in centres.iter_mut().zip(&sums).zip(&counts) {
+            if *count > 0 {
+                *centre = sum.map(|s| s / *count as f64);
+            }
+        }
+    }
+
+    centres
+        .iter()
+        .map(|c| c.map(|v| (v + 0.5).clamp(0.0, 255.0) as u8))
+        .collect()
+}
+
+/// Each pixel's nearest palette colour (squared RGB distance; the first wins a tie), with no
+/// dithering: a texture's dither does not survive bilinear magnification (gs-renderer.md).
+pub fn nearest_indices(picture: &Picture, palette: &[[u8; 3]]) -> Vec<u8> {
+    let centres: Vec<[f64; 3]> = palette.iter().map(|c| c.map(f64::from)).collect();
+    let mut cache: HashMap<[u8; 3], u8> = HashMap::new();
+    picture
+        .pixels
+        .iter()
+        .map(|p| {
+            let key = p.map(|v| ((v + 0.5).clamp(0.0, 255.0)) as u8);
+            *cache
+                .entry(key)
+                .or_insert_with(|| nearest_centre(key.map(f64::from), &centres) as u8)
+        })
+        .collect()
+}
+
+/// The picture's total squared error against a palette, each pixel at its nearest colour.
+pub fn squared_error(picture: &Picture, palette: &[[u8; 3]]) -> f64 {
+    let indices = nearest_indices(picture, palette);
+    picture
+        .pixels
+        .iter()
+        .zip(&indices)
+        .map(|(p, &i)| distance(*p, palette[usize::from(i)].map(f64::from)))
+        .sum()
+}
+
 /// The GS's CSM1 CLUT order: in every 32 entries the two middle blocks of 8 swap (gs-renderer.md).
 /// Its own inverse.
 pub fn csm1_index(index: usize) -> usize {
@@ -219,6 +321,38 @@ mod tests {
         let white = indices.iter().filter(|&&i| i == 1).count() as f64;
         let mean = white * 255.0 / (64.0 * 64.0);
         assert!((mean - 128.0).abs() < 2.0, "{mean}");
+    }
+
+    #[test]
+    fn kmeans_finds_separated_clusters() {
+        // Two tight clusters, seeded badly (both centres in the first): k-means moves one over.
+        let mut pixels = Vec::new();
+        for i in 0..8u8 {
+            pixels.push([10 + i, 10, 10]);
+            pixels.push([200, 200 + i, 200]);
+        }
+        let image = picture(16, 1, &pixels);
+        let palette = kmeans(&image, &[[10, 10, 10], [12, 10, 10]], 16);
+        let mut sorted = palette.clone();
+        sorted.sort();
+        assert_eq!(sorted, vec![[14, 10, 10], [200, 204, 200]]);
+
+        let indices = nearest_indices(&image, &palette);
+        assert_ne!(indices[0], indices[1]);
+        assert!(indices.iter().step_by(2).all(|&i| i == indices[0]));
+    }
+
+    #[test]
+    fn kmeans_is_never_worse_than_its_seed() {
+        // A gradient with more colours than the palette holds.
+        let pixels: Vec<[u8; 3]> = (0..256u32)
+            .map(|i| [i as u8, (i * 7 % 256) as u8, (255 - i) as u8])
+            .collect();
+        let image = picture(16, 16, &pixels);
+        let seed = median_cut(&image, 16);
+        let refined = kmeans(&image, &seed, 16);
+        assert!(squared_error(&image, &refined) <= squared_error(&image, &seed));
+        assert_eq!(kmeans(&image, &seed, 16), refined); // deterministic
     }
 
     #[test]

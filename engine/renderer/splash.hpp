@@ -3,7 +3,7 @@
 // License: MIT OR Apache-2.0
 // File: splash.hpp
 // Brief: The boot splash image (D-56): a fixed-size 8-bit palette picture baked at build time by
-//        ember-splash (tools/crates/ember-splash, run by cmake/EmberSplash.cmake's
+//        `ember-tex splash` (tools/crates/ember-tex, run by cmake/EmberSplash.cmake's
 //        ember_add_splash_image) into a source file that defines it.
 //
 //   // CMakeLists.txt: ember_add_splash_image(my-game NAME MyGame IMAGE art/splash.png)

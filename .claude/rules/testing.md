@@ -225,6 +225,13 @@ proofs are in performance.md.
   VRAM. `samples/lit-cube --verify` probes the face centres of a spinning cube at frame 30 on
   both platforms (PS2 4:3, so its picture is wider than the PC's square-pixel one); `--no-glow`
   drops its second pass (the animated rings) to look at the lighting alone.
+- **Materials** (R4, D-64): `cargo test -p ember-tex` runs the baker's unit tests and a golden test
+  of `ember-tex material` on 8×8 fixtures (`tests/data/`; rewrite with `EMBER_BLESS=1` only for an
+  explained change). `Material.*` checks a bricks material baked at 128 into the unit tests.
+  `samples/material-test --verify` draws bump-cube's three materials (colour and normal maps, 1:1)
+  and compares every pixel with the baked data on both platforms: it proves the GPU draws the data,
+  the golden proves the data. Pass `--verify` alone: the loop's own `--capture` at the same frame
+  replaces the sample's request.
 - **VU1 programs** (D-59): `VuPrograms.*` and `VuFrameConstants.*` test the program manager and
   the frame constants on both platforms with fake programs (the REF + MPG uploads a bind writes,
   evictions, init's fit checks). In PCSX2, `VuStaticLit.*`, `VuCanvasTriangles.*` and

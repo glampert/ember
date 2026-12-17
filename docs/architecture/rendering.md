@@ -142,7 +142,7 @@ The boot splash (D-56):
   CSM1 CLUT uploaded to texture VRAM, drawn point-sampled and centred (half height in FRAME
   mode). It stays through the IOP reset, the drivers and `Game::init`; the first present
   replaces it. `game::Config::splash_min_ms` (or `--splash-ms`) holds it longer.
-- The image is baked at build time by `ember-splash` (`tools/crates/ember-splash`, run by `ember_add_splash_image` in
+- The image is baked at build time by `ember-tex splash` (`tools/crates/ember-tex`, run by `ember_add_splash_image` in
   `cmake/EmberSplash.cmake`); `game::Config::splash` names a game's own, nullptr is Ember's logo
   (`docs/images/ember-engine-logo.png`). The PC draws the same data the same way (§1.8, D-57).
 

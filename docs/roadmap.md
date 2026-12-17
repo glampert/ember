@@ -212,19 +212,22 @@ both platforms. Each phase gets its own plan.
     rescales in the shader for blends above alpha 1.0 (rendering.md §2.6), so targets stay RGBA8.
   - The texture cache pins a draw's earlier textures while the next binds.
   - `samples/lit-cube`: the spinning lit cube, two passes, `--verify` on both platforms.
-- [ ] **R4. `ember-tex`, material subset** (Rust, alongside R1-R3).
-  - The splash's quantiser moves in; image decoding on the `image` crate.
-  - `ember-tex material`: a 256-colour palette and PSMT8 indices; 256 k-means normals and
-    indices; from a height map, displacement points with gradients per LOD level and the relief
-    palette they leave out.
-  - C++ output through `ember_add_material()` until M4's `.etex`.
-  - ambientCG (CC0) sources committed under each sample's `assets/`.
+- [x] **R4. `ember-tex`, material subset** (D-64).
+  - ember-splash folded in: `ember-tex splash` and `ember-tex material`, image decoding on the
+    `image` crate.
+  - `ember-tex material`: a 256-colour k-means palette and PSMT8 indices (no dither); 256
+    spherical k-means normals and indices (NormalGL).
+  - C++ output through `ember_add_material()` (`renderer::MaterialImage`) until M4's `.etex`.
+  - ambientCG (CC0) colour and normal maps under `samples/bump-cube/assets/`;
+    `samples/material-test --verify` draws and checks them on both platforms.
 - [ ] **R5. `samples/bump-cube`** (the gate scene).
   - Six faces of 8×8 grids, three materials, a moving point light with fill and sky.
   - Each visible face's 256 palette normals lit on the EE every frame; three passes a face; a
     glow sprite at the light; the overlay; pad modes (bump, flat, light only).
   - `EMBER_SMOKETEST` capture references on both platforms.
 - [ ] **R6. `samples/displace-cube`.**
+  - `ember-tex`'s height-map side (moved from R4, D-64): displacement points with gradients per
+    LOD level and the relief palette they leave out, in the format the Displace program reads.
   - VU1 `Displace`: patches of height-map points moved out along the normal, the normal rebuilt
     from the gradient, lit, projected, kicked once a pass; LOD 1/2/4/8 and a wire mode.
   - Faces' heights fall to 0 at their edges; the fine relief through per-frame palettes; the PC

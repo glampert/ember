@@ -50,7 +50,8 @@
         "hello-triangle",
         "input-test",
         "lit-cube",
-        "replay-test",        
+        "material-test",
+        "replay-test",
         "save-test",
         "texture-test"
       ],

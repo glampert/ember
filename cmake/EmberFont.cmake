@@ -11,7 +11,7 @@
 # includes "font/spleen8x16.font.hpp" and passes ember::font::kSpleen8x16 to
 # Renderer::create_font. Rebaked only when the font or the tool changes. PUBLIC passes the include
 # directory on to the target's users. ember-font is built once per build tree with cargo from the
-# tools workspace, as ember-splash is (EmberSplash.cmake).
+# tools workspace, as ember-tex is (EmberTex.cmake).
 # ================================================================================================
 
 include_guard(GLOBAL)

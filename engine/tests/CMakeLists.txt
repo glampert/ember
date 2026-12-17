@@ -56,6 +56,7 @@ ember_add_test_executable(ember-unit-tests
         unit/renderer/frame_stats_tests.cpp
         unit/renderer/image_tests.cpp
         unit/renderer/lighting_tests.cpp
+        unit/renderer/material_tests.cpp
         unit/renderer/scene_tests.cpp
         unit/renderer/static_mesh_builder_tests.cpp
         unit/renderer/texture_tests.cpp
@@ -80,6 +81,11 @@ ember_add_test_executable(ember-unit-tests
     # Embedded besides the storage set and never started: the IOP tests check that releasing the
     # boot data ends embedded starts (unit/sys/iop_tests.cpp).
     IRX_MODULES libsd)
+
+# bump-cube's bricks, baked small (unit/renderer/material_tests.cpp): what ember_add_material makes.
+set(bricks "${EMBER_ROOT}/samples/bump-cube/assets/Bricks113A")
+ember_add_material(ember-unit-tests NAME TestBricks SIZE 128
+    COLOR "${bricks}/Bricks113A_1K-JPG_Color.jpg" NORMAL "${bricks}/Bricks113A_1K-JPG_NormalGL.jpg")
 
 # The PC Vulkan layer and backend: pure helpers, then a headless device (skipped without one).
 if(EMBER_PC_RENDERER_VK)

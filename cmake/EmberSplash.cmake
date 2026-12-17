@@ -2,8 +2,8 @@
 # Ember Engine: A PlayStation 2 Game Engine
 # License: MIT OR Apache-2.0
 # File: EmberSplash.cmake
-# Brief: ember_add_splash_image(): bakes a PNG into a boot splash source file at build time
-#        (tools/crates/ember-splash, engine/renderer/splash.hpp, D-56).
+# Brief: ember_add_splash_image(): bakes an image (PNG, JPEG or TGA) into a boot splash source file
+#        at build time (`ember-tex splash`, tools/crates/ember-tex, engine/renderer/splash.hpp, D-56).
 #
 #   ember_add_splash_image(my-game NAME MyGame IMAGE art/splash.png [BACKGROUND 16,0,32] [PUBLIC])
 #
@@ -13,28 +13,13 @@
 # it yet). Rebaked only when the PNG or the tool changes. PUBLIC passes the include directory on
 # to the target's users (the engine's own splash, which the unit tests check).
 #
-# ember-splash is built once per build tree with cargo from the tools workspace (a no-op build is
-# fast and leaves the binary untouched, as for oxide-vusl in EmberVu.cmake).
+# ember-tex is built once per build tree with cargo from the tools workspace (EmberTex.cmake; a
+# no-op build is fast and leaves the binary untouched, as for oxide-vusl in EmberVu.cmake).
 # ================================================================================================
 
 include_guard(GLOBAL)
 
-function(_ember_add_splash_tool_target)
-    if(TARGET ember_splash_tool)
-        return()
-    endif()
-    find_program(EMBER_CARGO cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-    set(target_dir "${CMAKE_BINARY_DIR}/tools/ember")
-    set(exe "${target_dir}/release/ember-splash${CMAKE_HOST_EXECUTABLE_SUFFIX}")
-    add_custom_target(ember_splash_tool
-        COMMAND "${EMBER_CARGO}" build --release --locked --quiet -p ember-splash
-                --manifest-path "${EMBER_ROOT}/tools/Cargo.toml"
-                --target-dir "${target_dir}"
-        BYPRODUCTS "${exe}"
-        COMMENT "Building ember-splash (cargo)"
-        VERBATIM USES_TERMINAL)
-    set_property(GLOBAL PROPERTY EMBER_SPLASH_EXE "${exe}")
-endfunction()
+include(EmberTex) # ember-tex, which bakes splashes too (ember-tex splash)
 
 function(ember_add_splash_image target)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "PUBLIC" "NAME;IMAGE;BACKGROUND" "")
@@ -44,8 +29,8 @@ function(ember_add_splash_image target)
     if(NOT ARG_BACKGROUND)
         set(ARG_BACKGROUND "0,0,0")
     endif()
-    _ember_add_splash_tool_target()
-    get_property(ember_splash GLOBAL PROPERTY EMBER_SPLASH_EXE)
+    _ember_add_tex_tool_target()
+    get_property(ember_tex GLOBAL PROPERTY EMBER_TEX_EXE)
 
     # MyGame -> my_game
     string(REGEX REPLACE "([a-z0-9])([A-Z])" "\\1_\\2" stem "${ARG_NAME}")
@@ -58,9 +43,9 @@ function(ember_add_splash_image target)
 
     add_custom_command(
         OUTPUT "${source}" "${header}"
-        COMMAND "${ember_splash}" --input "${image}" --name "${ARG_NAME}"
+        COMMAND "${ember_tex}" splash --input "${image}" --name "${ARG_NAME}"
                 --output-dir "${out_dir}" --stem "${stem}" --background "${ARG_BACKGROUND}"
-        DEPENDS "${image}" "${ember_splash}" ember_splash_tool
+        DEPENDS "${image}" "${ember_tex}" ember_tex_tool
         COMMENT "Splash ${ARG_NAME} from ${ARG_IMAGE}"
         VERBATIM)
 

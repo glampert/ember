@@ -1,0 +1,22 @@
+[package]
+name = "ember-tex"
+description = "Ember's image baker: the boot splash and materials (palettes, PSMT8 indices, k-means normals) as C++ sources"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ember-tex"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga"] }
+
+[lints]
+workspace = true
