@@ -100,10 +100,17 @@ inline void store_tag(Qword& out, const Tag& tag)
 }
 
 // The 32-bit address a tag or a channel register takes for EE memory. On the host the tests'
-// pointers are 64-bit; only the low bits survive, which the tests' decoders never follow.
+// pointers are 64-bit; only the low 31 bits survive (a tag's ADDR field is 31 bits wide), which
+// the tests' decoders never follow. Without the mask, a host pointer whose bit 31 is set would
+// not equal the address a tag encodes for it. EE pointers never have bit 31 set, and MADR's bit
+// 31 is the SPR flag, so the PS2 passes the pointer through untouched.
 inline u32 dma_address(const void* pointer)
 {
+#if EMBER_PLATFORM_PS2
     return static_cast<u32>(reinterpret_cast<usize>(pointer));
+#else
+    return static_cast<u32>(reinterpret_cast<usize>(pointer)) & 0x7FFFFFFFu;
+#endif
 }
 
 } // namespace ember::gfx::dma
