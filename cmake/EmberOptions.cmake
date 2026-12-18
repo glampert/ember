@@ -222,6 +222,11 @@ else()
     elseif(EMBER_PLATFORM_LINUX)
         target_link_options(ember_build_settings INTERFACE -Wl,--gc-sections)
     endif()
+    if(EMBER_PLATFORM_WINDOWS)
+        # The Windows CRT marks standard C functions (fopen, getenv, ...) deprecated in favour of
+        # its non-portable _s variants; this is its documented opt-out, not a hidden warning.
+        target_compile_definitions(ember_build_settings INTERFACE _CRT_SECURE_NO_WARNINGS)
+    endif()
 endif()
 
 if(EMBER_LTO)
