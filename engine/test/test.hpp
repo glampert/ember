@@ -36,6 +36,9 @@ struct TestCase
     TestCase* next;
 };
 
+// Links a test into the run list. Never const: the next test's Registrar writes this one's
+// `m_case.next`, and a const object written after construction is undefined (with LTO the
+// compiler placed const Registrars in read-only memory and the first link faulted).
 class Registrar final
 {
 public:
@@ -165,10 +168,9 @@ u32 ulp_distance(f32 a, f32 b);
 
 } // namespace ember::test
 
-#define EMBER_TEST(suite, name)                                                                             \
-    static void ember_test_##suite##_##name(::ember::test::Context& ember_ctx);                             \
-    static const ::ember::test::Registrar ember_registrar_##suite##_##name{ #suite, #name,                  \
-                                                                            &ember_test_##suite##_##name }; \
+#define EMBER_TEST(suite, name)                                                                                      \
+    static void ember_test_##suite##_##name(::ember::test::Context& ember_ctx);                                      \
+    static ::ember::test::Registrar ember_registrar_##suite##_##name{ #suite, #name, &ember_test_##suite##_##name }; \
     static void ember_test_##suite##_##name([[maybe_unused]] ::ember::test::Context& ember_ctx)
 
 #define EMBER_CHECK(cond) ember_ctx.check(static_cast<bool>(cond), #cond, __FILE__, __LINE__)
