@@ -266,7 +266,7 @@ struct StaticMeshDesc
 struct StaticMeshRecord;
 using StaticMeshId = Handle<StaticMeshRecord>;
 
-// ---- 3D: displaced surfaces (R6, D-66; rendering.md §2.6) --------------------------------------
+// ---- 3D: displaced surfaces (rendering.md §2.6) ------------------------------------------------
 
 struct DisplacementImage; // renderer/displacement_image.hpp
 
@@ -296,6 +296,8 @@ struct Displacement
     bool wire = false;
 };
 
+// ---- View/Camera -------------------------------------------------------------------------------
+
 // A camera: its view matrix (math::look_at) and projection. An aspect of 0 takes
 // Renderer::display_aspect(). The near plane is at least kMinNear (the PS2 clipper's limit,
 // gfx::vu::kClipMinNear), on both platforms alike.
@@ -309,6 +311,8 @@ struct Camera
     f32 near_z = 0.5f;
     f32 far_z = 100.0f;
 };
+
+// ---- Lights ------------------------------------------------------------------------------------
 
 // Light colours are linear, 1.0 for full; a sum above 1.0 brightens textures (to 2.0, as the GS's
 // MODULATE does). Positions and directions are in world space, +y up.
@@ -329,6 +333,8 @@ struct Lights
     Vec3 directional = {};                  // its colour (0: none)
     FixedArray<PointLight, kMaxPointLights> points;
 };
+
+// ---- Materials ---------------------------------------------------------------------------------
 
 // A pass's blend with what is drawn, in the GS's (A - B) * C + D with C a scalar alpha (0x80 = 1.0).
 enum class PassBlend : u8
@@ -361,14 +367,14 @@ struct MaterialPass
 
 constexpr u32 kMaxMaterialPasses = 3;
 
+// The 3D draws a frame holds: static meshes and displaced surfaces together.
+constexpr u32 kMaxMeshDraws = 256;
+
 struct Material
 {
     FixedArray<MaterialPass, kMaxMaterialPasses> passes; // none: one untextured, opaque pass
     Color color = Color::opaque(255, 255, 255);          // modulates the light (native scale)
 };
-
-// The 3D draws a frame holds: static meshes and displaced surfaces together.
-constexpr u32 kMaxMeshDraws = 256;
 
 // ---- A frame, as the backend consumes it (engine-internal) -------------------------------------
 
