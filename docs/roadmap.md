@@ -52,11 +52,10 @@ The git repo and these documents already exist.
       sample in PCSX2 or under lldb on PC.
 
 **Gate**
-- [ ] All 5 PS2 presets and the PC presets build in CI.
-  *`engine.yml` is green on `main` (run 51938823817): all 5 PS2 presets; `pc-debug`, `pc-asan`,
-  `pc-coverage` and `pc-release` on Linux, with their unit tests; `pc-debug` on macOS and Windows;
-  ember-lint. `tools.yml` is green too. `pc-profile`, `pc-profile-lto` and `pc-release-lto` are now
-  in the Linux matrix as well: the gate closes on their first green run.*
+- [x] All 5 PS2 presets and the PC presets build in CI.
+  *`engine.yml` run 51965492952 on `main`: all 5 PS2 presets; all 7 PC presets on Linux, with their
+  unit tests; `pc-debug` on macOS and Windows; ember-lint. The LTO presets first crashed in the
+  tests' static initializers (const `EMBER_TEST` registrars written after construction).*
 - [x] A test ELF reports `EMBER_TESTS_DONE passed=N failed=0` in PCSX2, and on PC under `pc-asan`.
   *Done: 13/13 in PCSX2 via `ember-run test`, and 13/13 under `pc-asan`.*
 
