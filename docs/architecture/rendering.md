@@ -740,7 +740,9 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
   then MSCAL, with no FLUSH between them), and the FLUSH/FINISH terminator. Canvas commands draw in
   their order: sprites and rects as A+D packets through Passthrough (so they stay ordered with the
   triangle batches on PATH1), their textures planned and committed by the texture cache (§1.5) and
-  changed palettes uploaded at the chain's start. Frames are pipelined (D-58): the next frame's kick shows this one
+  changed palettes uploaded at the chain's start. Sprites are clipped to the canvas first, their
+  texels cut in proportion (`renderer::clip_sprite`, `renderer/batching.hpp`): the GS window's
+  12.4 registers hold only 4096 pixels, and one wholly off the canvas is neither planned nor drawn. Frames are pipelined (D-58): the next frame's kick shows this one
   (double-buffered, or the 32/16 copy). Alpha-blended with `(Cs - Cd) * As + Cd`.
 - **PC** (`engine/pc/renderer/vk/backend.cpp`, on §1.8's types): the canvas triangles into the
   render target from the frame's upload buffer (`shaders/canvas.{vert,frag}`, the same blend

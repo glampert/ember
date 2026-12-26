@@ -7,8 +7,8 @@
 //        indexed sprite and its palette changed between frames; bilinear filtering after the
 //        palette lookup; six 512 x 512 textures, more than 32/32's texture VRAM holds, drawn twice
 //        each (the PS2's texture cache evicts and uploads mid-frame); a texture destroyed and its
-//        slot used again; descriptions refused. The PC runs headless and skips without a Vulkan
-//        device, as the PcBackend tests do.
+//        slot used again; sprites far past the GS's window, clipped; descriptions refused. The PC
+//        runs headless and skips without a Vulkan device, as the PcBackend tests do.
 // ================================================================================================
 
 #include "ember/engine/log.hpp"
@@ -446,4 +446,48 @@ EMBER_TEST(Textures, TextDrawsGlyphs)
     // column 0: a uv reaching the cell's end would put it in the last pixel column.
     EMBER_CHECK(near(capture, 64 + 3, 4, Rgb{ 0, 255, 0 }));
     EMBER_CHECK(near(capture, 64 + 17, 4, Rgb{ 0, 0, 255 }));
+}
+
+EMBER_TEST(Textures, SpritesPastTheWindowAreClipped)
+{
+    if (!available("Textures.SpritesPastTheWindowAreClipped"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+    const TextureId checker =
+        s_renderer.create_texture({ TextureFormat::Rgba32, 8, 8, { s_checker, sizeof(s_checker) } });
+    EMBER_REQUIRE(checker.is_valid());
+
+    // Far past the GS's 4096-pixel window, as a glow projected just in front of the camera is: the
+    // PS2 cuts them to the canvas (its registers would not hold them), the picture unchanged.
+    Image capture;
+    frame(capture,
+          [&](Canvas& canvas)
+          {
+              // Four pixels a texel (the PS2's texel_uv is exact there), repeating, from x -2048: the
+              // canvas shows texels 512 to 528, red 0-3 and blue 4-7 of the checker in turn.
+              canvas.sprite({ .texture = checker,
+                              .dst = { -2048, 0, 2112, 8 },
+                              .uv = { 0, 0, 528, 8 },
+                              .address_u = TextureAddress::Repeat });
+              canvas.rect({ -1.0e8f, 16, 2.0e8f, 8 }, Color::opaque(0, 255, 0));
+              canvas.rect({ 1.0e7f, 32, 64, 8 }, Color::opaque(255, 255, 255)); // nothing of it shows
+              canvas.rect({ 8, -1.0e7f, 8, 2.0e7f + 40 }, Color::opaque(255, 255, 0));
+          });
+    EMBER_REQUIRE(capture.valid());
+
+    EMBER_CHECK(near(capture, 6, 4, Rgb{ 255, 0, 0 }));
+    EMBER_CHECK(near(capture, 22, 4, Rgb{ 0, 0, 255 }));
+    EMBER_CHECK(near(capture, 38, 4, Rgb{ 255, 0, 0 }));
+    EMBER_CHECK(near(capture, 54, 4, Rgb{ 0, 0, 255 }));
+    EMBER_CHECK(near(capture, 70, 4, Rgb{ 0, 0, 0 })); // past its end
+    EMBER_CHECK(near(capture, 2, 20, Rgb{ 0, 255, 0 }));
+    EMBER_CHECK(near(capture, 600, 20, Rgb{ 0, 255, 0 }));
+    EMBER_CHECK(near(capture, 600, 36, Rgb{ 0, 0, 0 }));
+    EMBER_CHECK(near(capture, 12, 36, Rgb{ 255, 255, 0 }));
+    EMBER_CHECK(near(capture, 12, 440, Rgb{ 255, 255, 0 }));
+
+    s_renderer.destroy_texture(checker);
 }

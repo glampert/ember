@@ -45,6 +45,7 @@
       "options": [
         "bump-cube",
         "crash-test",
+        "displace-cube",
         "display-test",
         "font-test",
         "fs-soak",

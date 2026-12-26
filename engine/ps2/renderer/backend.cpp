@@ -142,6 +142,8 @@ struct State
 
     // Canvas pixels to window coordinates (the frame constants' canvas mapping, for sprites).
     f32 canvas_scale_y = 1.0f;
+    f32 canvas_width = 0.0f; // the canvas, in its pixels: sprites are clipped to it
+    f32 canvas_height = 0.0f;
     f32 origin_x = 0.0f;
     f32 origin_y = 0.0f;
     gs::DisplayMode pending_mode;
@@ -214,6 +216,8 @@ void init_frame_mapping(const gs::Device& device, u32 canvas_height)
     vu::set_canvas_mapping(frame, { 1.0f, y_scale },
                            { static_cast<f32>(device.origin_x()), static_cast<f32>(device.origin_y()) });
     s_state.canvas_scale_y = y_scale;
+    s_state.canvas_width = static_cast<f32>(device.width());
+    s_state.canvas_height = static_cast<f32>(canvas_height);
     s_state.origin_x = static_cast<f32>(device.origin_x());
     s_state.origin_y = static_cast<f32>(device.origin_y());
     vu::set_view_projection(frame, Mat4::identity(), vu::viewport(device));
@@ -457,8 +461,21 @@ TextureRegisters texture_registers(u32 index, u32 palette, vram::Placement at, T
     return { gs::tex0(tex0), gs::tex1(tex1), gs::clamp(to_wrap(address_u), to_wrap(address_v)) };
 }
 
-void draw_sprite(dma::DisplayList& list, SpriteBatch& batch, const DrawSprite& sprite)
+// A sprite cut to the canvas (the window's 12.4 registers hold only 4096 pixels): false when none
+// of it shows, so it is neither planned nor drawn and the texture cache's binds keep the plan's order.
+bool clip_to_canvas(DrawSprite& sprite)
 {
+    return clip_sprite(sprite.dst, sprite.uv, s_state.canvas_width, s_state.canvas_height);
+}
+
+void draw_sprite(dma::DisplayList& list, SpriteBatch& batch, const DrawSprite& drawn)
+{
+    DrawSprite sprite = drawn;
+    if (!clip_to_canvas(sprite))
+    {
+        return;
+    }
+
     // A texture the cache must upload first goes after the sprites gathered so far.
     const bool textured = sprite.texture != kNoTexture;
     if (textured && !s_state.cache.resident(sprite.texture))
@@ -569,7 +586,8 @@ void plan_textures(dma::DisplayList& list, const FrameData& frame)
         }
         for (u32 i = command.first; i < command.first + command.count; ++i)
         {
-            if (frame.sprites[i].texture != kNoTexture)
+            DrawSprite sprite = frame.sprites[i];
+            if (sprite.texture != kNoTexture && clip_to_canvas(sprite))
             {
                 cache.plan_use(frame.sprites[i].texture);
             }
