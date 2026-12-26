@@ -53,7 +53,10 @@ The git repo and these documents already exist.
 
 **Gate**
 - [ ] All 5 PS2 presets and the PC presets build in CI.
-  *Locally on macOS: all 12 presets build. The CI workflows haven't run yet (no remote).*
+  *`engine.yml` is green on `main` (run 51938823817): all 5 PS2 presets; `pc-debug`, `pc-asan`,
+  `pc-coverage` and `pc-release` on Linux, with their unit tests; `pc-debug` on macOS and Windows;
+  ember-lint. `tools.yml` is green too. `pc-profile`, `pc-profile-lto` and `pc-release-lto` are now
+  in the Linux matrix as well: the gate closes on their first green run.*
 - [x] A test ELF reports `EMBER_TESTS_DONE passed=N failed=0` in PCSX2, and on PC under `pc-asan`.
   *Done: 13/13 in PCSX2 via `ember-run test`, and 13/13 under `pc-asan`.*
 
@@ -276,19 +279,75 @@ both platforms. Each phase gets its own plan.
 
 ## M4: Assets v1
 
-- [ ] `ember-formats` with C++ header codegen and CI `--check`.
-- [ ] `ember-gs`, `ember-vif`, `ember-tex` (palettization, mips, fallback mips). *`ember-tex`'s
-      material subset starts in M3 (R4).*
-- [ ] More texture formats: `Indexed4` (PSMT4, 16-entry palettes) and `Rgba5551` (PSMCT16; the GS
-      has no 565, so RGB565 sources become 5551 at cook time); mipmaps (each level's TBP/TBW in
-      MIPTBP1/2). `renderer::Texture`'s format enum is laid out for them in R1.
-- [ ] `Renderer::update_texture`: rewriting a texture's pixels (the PS2 cache re-uploads it, after
-      the chains that REF the old ones).
-- [ ] `ember-mesh` (static and skinned meshes, VU batch partitioning, `.eanm` animations).
-- [ ] `ember-world` (graybox `.ewld`/`.ecol`, spawns from glTF `extras`).
-- [ ] `ember-pack` (with optional miniz); `ember-cook` (incremental cache).
-- [ ] C++: `AssetManager`, `Package`, loader tables, EE-side inflate, resident fallback mips.
-- [ ] PC conversion decoders (`gs_swizzle`, `vif_decode`, `adpcm`).
+Cooked assets replace the C++ that `ember_add_material`, `ember_add_displacement` and
+`ember_add_font` generate today, and bring the meshes and the level the slice needs
+([streaming.md](architecture/streaming.md), [tools.md](architecture/tools.md), D-8, D-15). M4
+loads whole packages and keeps them resident: section streaming and `mem::StreamingHeap` are
+M9's, so M4's loaders allocate with `mem::alloc` and a tag per asset type, behind an interface the
+streaming heap can take over. Each phase gets its own plan.
+
+- [ ] **A1. `ember-formats` and the generated headers.**
+  - `FileHeader` (magic, version, flags, payload bytes, payload hash), `AssetId` (FNV-1a 64 of
+    the normalized source path, matching `engine/hash`), `AssetType`, and the `.epk` header,
+    TOC and entry layouts, `#[repr(C)]` on bytemuck.
+  - Codegen of `engine/assets/formats/generated/*.hpp` with `static_assert`s on size and field
+    offsets, checked in; `ember-cook codegen --check` in `tools.yml`.
+  - Version policy: every layout change bumps its version; the engine refuses a mismatch with a
+    clear error.
+- [ ] **A2. Packages, the cooker driver and the C++ asset manager.**
+  - `ember-pack`: sorted TOC, 2048-B aligned entries in the manifest's access order, a per-entry
+    miniz decision (kept only when it saves enough; REF'd data stays raw unless the saving is
+    large).
+  - `ember-cook`: a JSON asset manifest, content-hash cache in `build/cache/`, dependencies
+    between assets, parallel and deterministic; a CMake step (`ember_add_package`) that cooks a
+    game's packages and stages them under `data/`.
+  - C++ `engine/assets/`: `Package` (open, binary-search `find`), `AssetManager` (`mount`,
+    `request`/`get`/`release`, `state`, `update`), `LoaderTable` per `AssetType` (no RTTI),
+    reads through `fs::AsyncReader`, EE-side inflate in 32 KiB steps under a frame budget;
+    `Mode::BlockingAtFence` for smoketests.
+  - First payload: `.json` and a raw blob type, so the pipeline is tested end to end before any
+    real format lands.
+- [ ] **A3. `ember-gs`, `.etex` and the texture formats.**
+  - `ember-gs`: the GS memory model (PSMCT32/16, PSMT8/4 swizzle, CSM1, block and page math,
+    far-corner footprints; port of doom3-bfg-ps2's `gs_memory.cpp`), tested against
+    `gs/texture_layout.hpp`'s sizes.
+  - `.etex` (GSTX v2 lineage): the footprint as PSMCT32 rectangles, all mips and the CLUT,
+    TEX0/MIPTBP cooked relative to block 0. `TextureCache` gains cooked images beside borrowed
+    pixels: one relocating add at placement, uploads REF'd from the asset.
+  - Formats: `Indexed4` (PSMT4, 16-entry palettes) and `Rgba5551` (PSMCT16; RGB565 sources become
+    5551); mipmaps (MIPTBP1/2); `ember-tex` palettization to 4 or 8 bits by quality, mips, CLUT
+    packing; each texture's fallback chain (≤ 32×32) as its own entry, resident while its
+    package is mounted.
+  - `Renderer::update_texture` (the PS2 cache re-uploads after the chains that REF the old
+    pixels).
+  - PC: `engine/assets/decode/gs_swizzle` (to R8 + palette, or RGBA8) for the loader, host tests
+    and capture comparison.
+  - bump-cube, material-test and displace-cube move from `ember_add_material` and
+    `ember_add_displacement` to packages, their references unchanged. If the M3 console run has
+    settled bump-cube's uploads (`SIZE 256` or 32/16), the cooked materials follow it.
+- [ ] **A4. `ember-vif` and static meshes.**
+  - `ember-vif`: a VIF packet builder and decoder mirroring `gfx::vif` bit for bit, checked
+    against packets the C++ encoders write in a shared fixture.
+  - `ember-mesh` (static): glTF 2.0 import, batches that fit StaticLit's VU1 buffers (sizes read
+    from the program's reflection JSON, tools.md §3), strip index streams, s16 positions and
+    4.12 UVs, bounds, material references to `.etex`; `.emdl`.
+  - The engine draws a `.emdl` through StaticLit with its cooked batches REF'd as they are;
+    the PC's `vif_decode` turns them into vertex and index buffers. A static sample model in a
+    smoketest scene.
+- [ ] **A5. Skinned meshes and animations.**
+  - `ember-mesh` (skinned): skin partitions of ≤ 24 joints a batch, joint indices and weights in
+    the batch layout a VU1 Skinned program will read; `.eanm`: sampled, quantized and
+    compressed tracks.
+  - The layout is designed with the Skinned program (as D-64 left displacement to R6): A5 writes
+    the program's input contract and a host reference (CPU skinning in a unit test); the VU1
+    program and drawing are M5's.
+  - A CC0 character glTF with idle, walk, run and jump (source and license under `assets/`).
+- [ ] **A6. `ember-world` and the graybox level.**
+  - glTF scene → `.ewld` (one section for slice v1, static batches through `ember-mesh`, entity
+    spawns from node `extras`) and `.ecol` (a quantized BVH over the collision triangles; the
+    queries are M6's).
+  - The graybox level for slice v1 (floors, ramps, stairs, platforms, obstacles) as a glTF under
+    `samples/third-person-game/assets/`, cooked into its package.
 
 **Gate**
 - The graybox level and the character glTF cook; a no-op re-cook takes under 1 s.
@@ -297,11 +356,15 @@ both platforms. Each phase gets its own plan.
 
 ## M5: Renderer v1
 
-- [ ] `renderer::Renderer`, `View`, `Canvas`; sort keys and radix sort; frustum culling (VU0).
-- [ ] Pipelines: Static (vertex colours), StaticLit (one directional + point lights), Skinned,
-      Sprite, Debug (`add_debug`).
-- [ ] Materials (pass tables); `TextureCache` with plan, repack and Belady eviction.
-- [ ] Bitmap fonts and HUD.
+- [x] `renderer::Renderer` and `Canvas` (M0.5, grown through M3).
+- [ ] `View`; sort keys and radix sort; frustum culling (VU0). *`vu0::frustum_cull` and its scalar
+      reference exist (M1); the renderer does not cull yet.*
+- [x] Pipelines StaticLit (vertex colours, sky/ground ambient, one directional + 4 point lights)
+      and Sprite (M3 R1, R3), plus Displace (R6).
+- [ ] Pipelines Static (unlit vertex colours), Skinned, Debug (`add_debug`).
+- [x] Materials (pass tables, D-63); `TextureCache` with plan, repack and Belady eviction (M3 R1,
+      D-61).
+- [x] Bitmap fonts and HUD: the debug font, `Canvas::text`, the `--stats` overlay (M3 R2, D-62).
 - [ ] `ember-mcp` v0 (moved from M2): an MCP server over `ember-run` and the logs, with VRAM
       captures (M3) so an agent can check a frame without a person looking.
 - [x] Frame log (D-54, pulled forward): binary rows through an `Appender` and its
@@ -343,6 +406,8 @@ Can start in parallel after M4; must finish before slice v1.
   - status DMA back to the EE.
 - [ ] `audio::AudioSystem` (EE), `protocol.h`, 3D attenuation and pan.
 - [ ] `ember-audio`: ADPCM encoder, banks, streams, loop points.
+- [ ] `engine/assets/decode/adpcm` for the PC loader and host tests (moved from M4: it decodes
+      what `ember-audio` encodes).
 - [ ] PC miniaudio backend.
 
 **Gate**
