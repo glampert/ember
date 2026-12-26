@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [pc-debug, pc-asan, pc-coverage, pc-release]
+        preset: [pc-debug, pc-asan, pc-coverage, pc-profile, pc-profile-lto, pc-release, pc-release-lto]
     steps:
       - name: Install dependencies
         run: |
