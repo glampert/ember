@@ -6,8 +6,9 @@
 //        (engine/ps2/renderer/backend.cpp: gfx::gs::Device, Ember's GIF/VIF/DMA encoders and VU1;
 //        engine/pc/renderer/vk/backend.cpp: Vulkan, D-45). Same class and members everywhere.
 //
-// The backends keep their state in their own .cpp, so neither the SDK headers nor Vulkan's leak
-// into code that includes the renderer. There is one renderer per process.
+// The backends keep their state in their own .cpp and a private backend.hpp beside it, so neither
+// the SDK headers nor Vulkan's leak into code that includes the renderer. There is one renderer
+// per process.
 // ================================================================================================
 #pragma once
 
