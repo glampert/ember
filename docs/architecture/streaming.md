@@ -23,13 +23,35 @@ converts it on load with shared decoders (decision D-8).
 | `.json` | configs, manifests | parsed | parsed |
 
 ```cpp
-namespace ember::assets {
-struct FileHeader { u32 magic; u16 version; u16 flags; u32 payload_bytes; u32 payload_hash; };  // generated
-struct AssetId { u64 value; };   // fnv1a64 of the normalized source path, computed by the cooker
+namespace ember::assets {   // engine/assets/formats/generated/common.hpp (generated, D-67)
+struct FileHeader { u32 magic; u16 version; u16 flags; u32 payload_bytes; u32 payload_hash; };  // 16 B
+struct AssetId { u64 value; };
 enum class AssetType : u8 { Texture, Model, Animation, World, Collision, SoundBank, Stream, Video,
-                            Font, Json, Count };
+                            Font, Json, Blob };
+}
+namespace ember::assets {   // engine/assets/asset_id.hpp, engine/assets/file_header.hpp
+constexpr AssetId asset_id(std::string_view path);                 // kNoAsset for an invalid path
+HeaderCheck check_header(std::span<const u8> file, u32 magic, u16 version, bool verify_hash,
+                         FileHeader& out);                          // Ok, TooSmall, Misaligned, ...
 }
 ```
+
+**Headers and versions.** Every cooked file starts with a `FileHeader`: the format's magic
+(`make_4cc`), its version, flags, and the size and FNV-1a 32 hash of the payload that follows.
+A loader runs `check_header` first. The engine loads only the version it was built with; a file of
+another version is re-cooked, never read in a compatibility mode. Size, alignment (8: the layouts
+hold `u64` fields), magic and version are checked in every build; the payload hash is a byte loop,
+so loaders verify it in Debug builds only (`kVerifyPayloadHashes`), and host tests always.
+
+**Asset IDs.** An `AssetId` is FNV-1a 64 of the asset's path relative to the asset root, with `\`
+read as `/` and ASCII letters lowercased (one content tree, one set of IDs on macOS and Linux). A
+path that could name its asset two ways (empty, absolute, a drive or device, an empty, `.` or `..`
+component, a trailing `/`) is refused by the cooker and gives `kNoAsset` in the engine. `asset_id`
+is `constexpr`, so games name assets by path at compile time; at run time it costs a libgcc 64-bit
+multiply a byte on the EE.
+
+The generated types live in `ember::assets` itself, not in a namespace for the `formats/generated/`
+folder: they are the module's vocabulary (`assets::AssetId` across the engine).
 
 **Textures.** The GSTX v2 approach from doom3-bfg-ps2: each file is the texture's exact GS
 memory footprint (all mips and the CLUT) as at most seven `PSMCT32` rectangles. Uploads are
@@ -53,7 +75,10 @@ namespace ember::assets {
 enum class State : u8 { Unloaded, Queued, Loading, Inflating, Converting, Resident, Failed };
 enum class Mode : u8 { Streaming, BlockingAtFence };    // BlockingAtFence: deterministic smoketests
 
-struct PackageEntry { AssetId id; AssetType type; u8 compression; u32 offset_sectors; u32 stored_bytes; u32 bytes; };
+// engine/assets/formats/generated/package.hpp (D-67). Entries are 24 B, 8-aligned, sorted by id.
+struct PackageHeader { FileHeader file; u32 entry_count; u32 toc_offset; u32 data_sector; u32 reserved; };
+struct PackageEntry { AssetId id; u32 offset_sectors; u32 stored_bytes; u32 bytes;
+                      AssetType asset_type; Compression compression; u16 reserved; };
 
 class Package {           // .epk: header, TOC sorted by AssetId (binary search), entries in access order
 public:
@@ -84,6 +109,8 @@ struct LoaderTable {                     // one per AssetType; no RTTI
 ```
 
 **Package layout.**
+- Sector 0 holds the `PackageHeader` (magic `EPKG`) and the TOC; the header's `FileHeader` covers
+  the TOC (`payload_bytes` is `entry_count * 24`). Each entry is a cooked file with its own header.
 - Entries are 2048-byte aligned (disc sector size) and written in expected access order, so a
   section loads as a few long sequential reads.
 - A texture's resident fallback mips (§3) are stored next to the section that first uses it.

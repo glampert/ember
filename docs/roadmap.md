@@ -285,7 +285,7 @@ loads whole packages and keeps them resident: section streaming and `mem::Stream
 M9's, so M4's loaders allocate with `mem::alloc` and a tag per asset type, behind an interface the
 streaming heap can take over. Each phase gets its own plan.
 
-- [ ] **A1. `ember-formats` and the generated headers.**
+- [x] **A1. `ember-formats` and the generated headers** (D-67).
   - `FileHeader` (magic, version, flags, payload bytes, payload hash), `AssetId` (FNV-1a 64 of
     the normalized source path, matching `engine/hash`), `AssetType`, and the `.epk` header,
     TOC and entry layouts, `#[repr(C)]` on bytemuck.
@@ -293,6 +293,9 @@ streaming heap can take over. Each phase gets its own plan.
     offsets, checked in; `ember-cook codegen --check` in `tools.yml`.
   - Version policy: every layout change bumps its version; the engine refuses a mismatch with a
     clear error.
+  *Done: `ember-formats`, its derives and `ember-cook codegen`; `common.hpp` and `package.hpp`
+  generated and checked; `asset_id` and `check_header` in the engine, tested against the Rust
+  side's own byte and ID vectors on PC (`pc-asan`) and in PCSX2 (`ps2-debug`, 521 tests).*
 - [ ] **A2. Packages, the cooker driver and the C++ asset manager.**
   - `ember-pack`: sorted TOC, 2048-B aligned entries in the manifest's access order, a per-entry
     miniz decision (kept only when it saves enough; REF'd data stays raw unless the saving is

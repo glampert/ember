@@ -7,6 +7,7 @@
 
 add_library(ember_engine STATIC
     assert.cpp
+    assets/file_header.cpp
     compression/compression.cpp
     containers/fixed_string.cpp
     debug/gpu_decode.cpp

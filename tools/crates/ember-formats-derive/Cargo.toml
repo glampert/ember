@@ -1,0 +1,19 @@
+[package]
+name = "ember-formats-derive"
+description = "Derives for ember-formats: the C++ description of a cooked format's #[repr(C)] layouts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+path = "src/lib.rs"
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
+
+[lints]
+workspace = true

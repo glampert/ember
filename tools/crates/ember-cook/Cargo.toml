@@ -1,0 +1,15 @@
+[package]
+name = "ember-cook"
+description = "Ember's asset cooker; for now `codegen`, the cooked formats' C++ headers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+ember-formats = { path = "../ember-formats" }
+
+[lints]
+workspace = true

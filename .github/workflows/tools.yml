@@ -1,12 +1,13 @@
-# The Rust tools workspace (tools/): formatting, clippy with warnings as errors, and tests.
+# The Rust tools workspace (tools/): formatting, clippy with warnings as errors, tests, and the check
+# that the cooked formats' generated C++ headers match ember-formats (D-67).
 
 name: Tools
 
 on:
   push:
-    paths: ['tools/**', '.github/workflows/tools.yml']
+    paths: ['tools/**', 'engine/assets/formats/generated/**', '.github/workflows/tools.yml']
   pull_request:
-    paths: ['tools/**', '.github/workflows/tools.yml']
+    paths: ['tools/**', 'engine/assets/formats/generated/**', '.github/workflows/tools.yml']
   workflow_dispatch:
 
 permissions:
@@ -26,3 +27,5 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: Generated format headers are current
+        run: cargo run --quiet -p ember-cook -- codegen --check

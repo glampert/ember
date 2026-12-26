@@ -1,0 +1,15 @@
+[package]
+name = "ember-formats"
+description = "Ember's cooked binary formats: #[repr(C)] layouts, versions and magics, generated into C++ headers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+ember-formats-derive = { path = "../ember-formats-derive" }
+thiserror.workspace = true
+
+[lints]
+workspace = true

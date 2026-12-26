@@ -35,7 +35,8 @@ cmake --workflow --preset ps2-debug          # configure + build: engine, tests,
 cmake --workflow --preset pc-debug           # same for PC
 cmake --workflow --preset pc-asan            # PC + ASan/UBSan at -O1, and runs the unit tests
 cmake --workflow --preset pc-coverage        # PC unit tests with coverage: core lines >= 90%
-cargo build --manifest-path tools/Cargo.toml # ember-run, ember-lint
+cargo build --manifest-path tools/Cargo.toml # ember-run, ember-lint, ember-cook
+cargo run --manifest-path tools/Cargo.toml -p ember-cook -- codegen  # regenerate engine/assets/formats/generated/ (D-67)
 
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf       # PCSX2 (Ctrl+C stops)
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 300  # stops at exit
@@ -135,7 +136,7 @@ cmake/          toolchains, EmberOptions/Warnings/Vu/Irx/Game/Tests helpers
 engine/         ember::engine: core at top level, ps2/ and pc/ platform code, tests/
 samples/        games built through ember_add_game_executable (hello-triangle, ...)
 assets/         engine source assets with their licenses (fonts/: the debug font's BDF and OFL.TXT)
-tools/          Rust workspace: ember-run, ember-lint, ember-prof, ember-tex, ember-font (more per docs/architecture/tools.md)
+tools/          Rust workspace: ember-run, ember-lint, ember-prof, ember-tex, ember-font, ember-formats, ember-cook (more per docs/architecture/tools.md)
 scripts/        PCSX2 test images: make_iso.py (disc), make_usb_image.py (FAT32), make_hdd_image.py (APA/PFS), make_memcard.py (blank card)
 external/       pinned submodules (oxide-vcl, glfw, imgui, miniaudio, miniz, volk, Vulkan-Headers, VMA, pl_mpeg)
 docs/           design, architecture, roadmap, decisions, reuse

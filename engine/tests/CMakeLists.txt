@@ -10,6 +10,8 @@
 
 ember_add_test_executable(ember-unit-tests
     SOURCES
+        unit/assets/asset_id_tests.cpp
+        unit/assets/formats_tests.cpp
         unit/bits_tests.cpp
         unit/compression/compression_tests.cpp
         unit/containers/array_tests.cpp
