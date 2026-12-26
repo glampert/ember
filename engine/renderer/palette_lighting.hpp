@@ -25,6 +25,9 @@
 //   const ModelLights lights = to_model_space(scene_lights, transform);
 //   light_relief_palette(lights, cube_face_frame(CubeFace::PosZ), { 0, 0, 1 }, eye_in_model, normals, {}, colors);
 //   renderer.update_palette(face_palette, colors);
+//
+// A displaced surface's relief (renderer/displacement_image.hpp) is made at one depth: a frame
+// drawing it at another height scales it first (scale_relief, renderer::relief_scale).
 // ================================================================================================
 #pragma once
 
@@ -49,5 +52,10 @@ struct ReliefLighting
 void light_relief_palette(const ModelLights& lights, const TangentFrame& frame, const Vec3& centre, const Vec3& eye,
                           std::span<const Vec3> normals, const ReliefLighting& params,
                           std::span<PaletteColor, kPaletteColors> out);
+
+// Unit tangent-space normals made at one depth (a DisplacementImage's relief) at `scale` times it:
+// each normal's slopes (x / z, y / z) times `scale`, renormalized; 0 gives +z, 1 the normals as
+// they are. `out` holds at least normals.size().
+void scale_relief(std::span<const Vec3> normals, f32 scale, std::span<Vec3> out);
 
 } // namespace ember::renderer

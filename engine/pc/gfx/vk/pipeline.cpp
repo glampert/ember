@@ -175,6 +175,7 @@ bool Pipeline::create(Device& device, const PipelineDesc& desc)
     VkPipelineInputAssemblyStateCreateInfo input_assembly = {};
     input_assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
     input_assembly.topology = desc.topology;
+    input_assembly.primitiveRestartEnable = desc.primitive_restart ? VK_TRUE : VK_FALSE;
 
     VkPipelineViewportStateCreateInfo viewport = {};
     viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;

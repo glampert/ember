@@ -82,7 +82,7 @@ Sources are always named as `repo: repo-relative path`, never as a path on a par
 
 | Source | Used in |
 |---|---|
-| ambientCG (ambientcg.com): Bricks113A, PavingStones138, DiamondPlate008C, the 1K-JPG downloads' `_Color.jpg` and `_NormalGL.jpg`, unmodified (R4); Bricks113A's Displacement (R6) | `samples/bump-cube/assets/` with its `ATTRIBUTION.md`; `samples/displace-cube/assets/` (R6) |
+| ambientCG (ambientcg.com): Bricks113A, PavingStones138, DiamondPlate008C, the 1K-JPG downloads' `_Color.jpg` and `_NormalGL.jpg`, unmodified (R4); Bricks113A's and PavingStones138's `_Displacement.jpg`, unmodified (R6) | `samples/bump-cube/assets/` and `samples/displace-cube/assets/`, each with its `ATTRIBUTION.md` |
 
 **Fonts** (the license's notice must travel with every copy):
 

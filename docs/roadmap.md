@@ -229,13 +229,28 @@ both platforms. Each phase gets its own plan.
   - Capture references on both platforms: `renderer::decode_png` and `compare_images`,
     `game::Smoketest` (`--smoketest`, `--bless`), `ember_add_game_references`, ember-run's
     reference staging and `--bless`. `EMBER_SMOKETEST` and `SmokeScene` follow with M4's scenes.
-- [ ] **R6. `samples/displace-cube`.**
-  - `ember-tex`'s height-map side (moved from R4, D-64): displacement points with gradients per
-    LOD level and the relief palette they leave out, in the format the Displace program reads.
-  - VU1 `Displace`: patches of height-map points moved out along the normal, the normal rebuilt
-    from the gradient, lit, projected, kicked once a pass; LOD 1/2/4/8 and a wire mode.
-  - Faces' heights fall to 0 at their edges; the fine relief through per-frame palettes; the PC
-    displaces in a vertex shader.
+- [x] **R6. `samples/displace-cube`** (D-66).
+  - `ember-tex displacement` (`ember_add_displacement`, `renderer::DisplacementImage`): a height
+    map's points at levels 1, 2, 4 and 8, box-filtered per level with that level's gradients, the
+    heights falling to 0 at the edges; the relief the finest level leaves out as 256 k-means
+    normals; ambientCG's Bricks113A and PavingStones138 height maps under
+    `samples/displace-cube/assets/`.
+  - `Renderer::create_displaced_surface` and `draw_displaced_surface` (height, level, wire), one
+    ordered list with the static meshes (`DrawMesh`); `renderer/displacement.hpp`'s reference;
+    `scale_relief` takes the relief to the height drawn.
+  - VU1 `Displace`: a patch's points displaced, renormalized, lit and projected a row at a time,
+    sent as strips with ADC restarts or as triangles judged and clipped (the EE judges each patch
+    on its bounds), kicked once a pass; StaticLit's header and lighting shared (`lit_draw.vush`).
+    The PC's `displaced.vert` (lighting shared with `static_mesh.vert`, `lighting.glsl`) draws the
+    same strips with primitive restart.
+  - `samples/displace-cube`: modes Both, Displaced, Bump and Wire, the level, maxsdk's height pulse,
+    a close eye whose near plane cuts patches; `--smoketest` on both platforms.
+  *In PCSX2 (ps2-profile, 600 frames of Both at level 8, three faces, 24,576 triangles) it holds 60
+  fps with the EE's render at 0.96 ms a frame (1.27 at most). The textures it draws (1056 KiB) stay
+  resident, with no uploads after the first frame. The chain averages 141 KiB and peaks at 188 KiB
+  of the ring's 256: each patch carries its 53-qword head. VU1's time is untimed there: from the
+  program's schedule (13 + 93 cycles a point, plus the strips) three faces at level 8 come to about
+  2 M cycles, near 7 ms of the frame; a console run decides. PCSX2 passes, not hardware.*
 - [x] PC: Vulkan device, swapchain, frame contexts, pipelines, uploads.
   *`vk::Device`, `Swapchain`, `FrameContext`, `Buffer`, `Image`, `UploadQueue`, `Pipeline` on VMA
   (rendering.md §1.8). Frames draw into an own target at the PS2 canvas size by default and are
@@ -245,7 +260,7 @@ both platforms. Each phase gets its own plan.
 **Gate**
 - A spinning lit cube with a 2D overlay runs at 60 fps NTSC / 50 PAL on hardware.
   *The cube is `samples/bump-cube` (R5): textured, lit per texel, with the debug overlay. The
-  displaced cube (R6) is the last M3 item, outside the gate. In PCSX2 (ps2-profile, 600 frames)
+  displaced cube (R6, done) is outside the gate. In PCSX2 (ps2-profile, 600 frames)
   it holds 60 fps with the EE's render at 0.8 ms a frame (palettes lit and the chain built), but
   the cache uploads 304 KiB of textures a frame on average (1 MiB at most): three faces in view
   need 192 pages of 32/32's 162. PCSX2 times neither the EE (1.56× slower on a console) nor the

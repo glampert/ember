@@ -153,4 +153,14 @@ void light_relief_palette(const ModelLights& lights, const TangentFrame& frame, 
     }
 }
 
+void scale_relief(std::span<const Vec3> normals, f32 scale, std::span<Vec3> out)
+{
+    EMBER_ASSERT(out.size() >= normals.size());
+    for (usize i = 0; i < normals.size(); ++i)
+    {
+        const Vec3& n = normals[i];
+        out[i] = normalize(Vec3{ n.x * scale, n.y * scale, n.z });
+    }
+}
+
 } // namespace ember::renderer

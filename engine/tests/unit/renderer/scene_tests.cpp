@@ -6,17 +6,20 @@
 //        captured and probed: a lit quad against renderer/lighting.hpp's reference; depth, the
 //        nearer quad winning in either order; each pass blend over what the first pass drew; a
 //        second pass landing only where the first did; the canvas over 3D; three two-texture
-//        draws needing more texture VRAM than 32/32 holds. The PC runs headless and skips without
-//        a Vulkan device.
+//        draws needing more texture VRAM than 32/32 holds. Displaced surfaces (R6, D-66): the
+//        refusals, and a surface lit as the reference and moved out by its height. The PC runs
+//        headless and skips without a Vulkan device.
 // ================================================================================================
 
 #include "ember/engine/log.hpp"
 #include "ember/engine/math/matrix.hpp"
 #include "ember/engine/mem/mem.hpp"
+#include "ember/engine/renderer/displacement_image.hpp"
 #include "ember/engine/renderer/lighting.hpp"
 #include "ember/engine/renderer/renderer.hpp"
 #include "ember/engine/sys/window.hpp"
 #include "ember/engine/test/test.hpp"
+#include "ember/engine/tests/unit/renderer/displacement_fixture.hpp"
 
 #if EMBER_PLATFORM_PC
     #include "ember/engine/pc/gfx/vk/device.hpp"
@@ -32,6 +35,7 @@ namespace
 
 static Renderer s_renderer;
 static sys::Window s_window;
+static test_fixtures::TestDisplacement s_displacement;
 
 constexpr Color kBackground = Color::opaque(20, 30, 40);
 
@@ -454,4 +458,92 @@ EMBER_TEST(Scene, TwoTextureDrawsKeepBothTextures)
         s_renderer.destroy_texture(texture);
     }
     s_renderer.destroy_palette(palette);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Displaced surfaces
+
+namespace
+{
+
+f32 level_height(f32 /*u*/, f32 /*v*/)
+{
+    return 1.0f;
+}
+
+// A square facing +z (the camera), `half_extent` either side of `centre`.
+DisplacedSurfaceDesc facing_camera(const Vec3& centre, f32 half_extent)
+{
+    const TangentFrame frame = { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+    return { &s_displacement.image, frame, centre, half_extent };
+}
+
+} // namespace
+
+EMBER_TEST(Scene, DisplacedSurfaceRefusesMalformedImages)
+{
+    if (!available("Scene.DisplacedSurfaceRefusesMalformedImages"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+    s_displacement.build(level_height, 0.0f, 0.0f, 1.0f);
+
+    DisplacedSurfaceDesc desc = facing_camera({ 0.0f, 0.0f, -3.0f }, 0.5f);
+    desc.image = nullptr;
+    EMBER_CHECK(!s_renderer.create_displaced_surface(desc).is_valid());
+
+    desc = facing_camera({ 0.0f, 0.0f, -3.0f }, 0.0f);
+    EMBER_CHECK(!s_renderer.create_displaced_surface(desc).is_valid());
+
+    DisplacementImage short_level = s_displacement.image;
+    short_level.levels[2] = short_level.levels[2].first(10);
+    desc = facing_camera({ 0.0f, 0.0f, -3.0f }, 0.5f);
+    desc.image = &short_level;
+    EMBER_CHECK(!s_renderer.create_displaced_surface(desc).is_valid());
+
+    const DisplacedSurfaceId good = s_renderer.create_displaced_surface(facing_camera({ 0.0f, 0.0f, -3.0f }, 0.5f));
+    EMBER_CHECK(good.is_valid());
+    s_renderer.destroy_displaced_surface(good);
+    EMBER_CHECK(!s_renderer.displaced_surface_valid(good));
+}
+
+EMBER_TEST(Scene, DisplacedSurfaceIsLitAndMovedOut)
+{
+    if (!available("Scene.DisplacedSurfaceIsLitAndMovedOut"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    // Every point at height 1, so the whole surface moves towards the camera by the draw's height.
+    s_displacement.build(level_height, 0.0f, 0.0f, 1.0f);
+    const DisplacedSurfaceId surface = s_renderer.create_displaced_surface(facing_camera({ 0.0f, 0.0f, -3.0f }, 0.5f));
+    EMBER_REQUIRE(surface.is_valid());
+
+    const Color material = Color::opaque(200, 150, 100);
+    const f32 level = 0.6f;
+    const Rgb background = { kBackground.r, kBackground.g, kBackground.b };
+
+    // A point just outside the surface at its own depth: at 2.5 its picture is 3 / 2.5 times larger,
+    // so the same pixel is inside it once it is moved out by 0.5.
+    const Vec3 outside = { 0.55f, 0.0f, -3.0f };
+    for (const f32 height : { 0.0f, 0.5f })
+    {
+        Displacement displacement;
+        displacement.height = height;
+        displacement.quads = 4;
+
+        Image capture;
+        frame(capture, even_light(level), [&]
+              { s_renderer.draw_displaced_surface(surface, Mat4::identity(), untextured(material), displacement); });
+        EMBER_REQUIRE(capture.valid());
+
+        EMBER_CHECK(near(capture, pixel_of({ 0.0f, 0.0f, -3.0f }, capture), lit(level, material)));
+        EMBER_CHECK(near(capture, pixel_of(outside, capture), height > 0.0f ? lit(level, material) : background));
+    }
+
+    s_renderer.destroy_displaced_surface(surface);
 }

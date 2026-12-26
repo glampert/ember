@@ -25,6 +25,7 @@ ember_add_test_executable(ember-unit-tests
         unit/debug/mips_unwind_tests.cpp
         unit/float_conv_tests.cpp
         unit/game/game_tests.cpp
+        unit/gfx/displace_tests.cpp
         unit/gfx/display_list_tests.cpp
         unit/gfx/display_mode_tests.cpp
         unit/gfx/gif_vif_dma_tests.cpp
@@ -51,6 +52,7 @@ ember_add_test_executable(ember-unit-tests
         unit/profile/frame_profiler_tests.cpp
         unit/qword_tests.cpp
         unit/renderer/canvas_tests.cpp
+        unit/renderer/displacement_tests.cpp
         unit/renderer/display_tests.cpp
         unit/renderer/font_tests.cpp
         unit/renderer/frame_stats_tests.cpp

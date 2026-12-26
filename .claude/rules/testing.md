@@ -246,9 +246,21 @@ proofs are in performance.md.
   (it adds `--smoketest --bless`; a PC run gets a run folder through `--user-root`), then look at
   every new picture and say why it changed in the commit. ember-run stages `<bin>/references/<stem>/`
   into every PCSX2 run.
+- **Displacement** (R6, D-66): `cargo test -p ember-tex` adds `ember-tex displacement`'s unit
+  tests (borders 0 at every level, a ramp's gradient, the relief of a ripple the points miss) and a
+  golden of a 32x32 bricks fixture baked at 128. `Displacement.*` tests the reference
+  (`renderer/displacement.hpp`: the shape, a ramp's tilt on two faces, the patch lookup, the white
+  vertex in the material scale), `DisplaceHead.*` the EE's patch qwords and judgement and the PRIMs,
+  `Scene.Displaced*` the refusals and a surface lit and moved out on both platforms; the fixture
+  is `engine/tests/unit/renderer/displacement_fixture.hpp`. In PCSX2, `VuDisplace.*` runs the
+  program: strips with ADC, triangles on the strip's diagonal, a level-8 patch over four windows, a
+  patch across the near plane against the clipper's reference fans (a seeded ADC defect failed the
+  two strip tests). `samples/displace-cube --smoketest` compares frames 60 (Both, level 8), 120
+  (Displaced, 4), 180 (Bump), 240 (Wire, 2) and 300 (Both, 8, close: the near plane cuts patches)
+  with `samples/displace-cube/references/{pc,ps2}/`; reruns match exactly on both platforms.
 - **VU1 programs** (D-59): `VuPrograms.*` and `VuFrameConstants.*` test the program manager and
   the frame constants on both platforms with fake programs (the REF + MPG uploads a bind writes,
-  evictions, init's fit checks). In PCSX2, `VuStaticLit.*`, `VuCanvasTriangles.*` and
+  evictions, init's fit checks). In PCSX2, `VuStaticLit.*`, `VuDisplace.*`, `VuCanvasTriangles.*` and
   `VuPassthrough.*` run the real programs and read VU1 data memory (`0x1100C000`) or VRAM back:
   StaticLit's clipped fans against an EE copy of the clipper's algorithm, its lit colours against
   `renderer/lighting.hpp`, each window kicked once a pass (VRAM), canvas batches in both

@@ -38,6 +38,7 @@
 #include "ember/engine/pc/gfx/vk/pixels.hpp"
 #include "ember/engine/pc/gfx/vk/swapchain.hpp"
 #include "ember/engine/pc/gfx/vk/upload.hpp"
+#include "ember/engine/renderer/displacement.hpp"
 #include "ember/engine/renderer/display.hpp"
 #include "ember/engine/renderer/lighting.hpp"
 #include "ember/engine/renderer/splash.hpp"
@@ -84,6 +85,9 @@ constexpr u32 kStaticMeshVertexShader[] = {
 };
 constexpr u32 kStaticMeshFragmentShader[] = {
 #include "shaders/static_mesh.frag.spv.inc"
+};
+constexpr u32 kDisplacedVertexShader[] = {
+#include "shaders/displaced.vert.spv.inc"
 };
 
 // ---- Constants / Uniform buffers --------------------------------------------------------------
@@ -136,6 +140,23 @@ struct StaticMeshUniforms
 
 static_assert(sizeof(StaticMeshUniforms) == 288, "static_mesh.vert's Draw block");
 
+// displaced.vert's Draw block (std140): static_mesh.vert's, then the surface's shape at the draw's
+// height and level (renderer::DisplacedShape).
+struct DisplacedUniforms
+{
+    StaticMeshUniforms lit;
+    Vec4 origin;
+    Vec4 step_u;
+    Vec4 step_v;
+    Vec4 displace;
+    Vec4 slope_u;
+    Vec4 slope_v;
+    Vec4 normal;
+    Vec4 grid; // x: points a row; y: ST from a point to the next
+};
+
+static_assert(sizeof(DisplacedUniforms) == 288 + 8 * 16, "displaced.vert's Draw block");
+
 // static_mesh.frag's push constants: one pass.
 struct StaticMeshPassConstants
 {
@@ -164,6 +185,25 @@ struct StaticMesh
     u32 index_count = 0;
     bool live = false;
 };
+
+// A displaced surface: its description, and each level's points in grid order (renderer::
+// DisplacementPoint as baked, (n + 1)^2 of them), which displaced.vert reads by vertex index.
+struct DisplacedSurface
+{
+    DisplacedSurfaceDesc desc;
+    vk::Buffer points[kDisplacementLevels];
+    bool live = false;
+};
+
+// A level's index buffer, the same for every surface: each patch's rows of quads as triangle
+// strips (top and bottom points alternating, as VU1's Displace sends them), restarted between rows.
+struct DisplacedLevel
+{
+    vk::Buffer indices;
+    u32 index_count = 0;
+};
+
+constexpr u16 kRestartIndex = 0xFFFF;
 
 // A palette: a 256 x 1 RGBA8 image in the GS scale, and its colours until the next frame uploads them.
 struct Palette
@@ -196,9 +236,15 @@ struct State
     // Static mesh passes into the target: by PassBlend, then depth written (a first pass) or not.
     vk::Pipeline static_mesh[kPassBlends][2];
 
+    // Displaced surface passes the same way (triangle strips), and wire mode's line strips.
+    vk::Pipeline displaced[kPassBlends][2];
+    vk::Pipeline displaced_wire;
+
     Array<Texture> textures;
     Array<Palette> palettes;
     Array<StaticMesh> meshes;
+    Array<DisplacedSurface> surfaces;
+    DisplacedLevel levels[kDisplacementLevels];
 
     // Bound where a sprite has no texture, or no texture of a kind: the descriptors are always full.
     vk::Image unused_rgba;
@@ -326,6 +372,11 @@ bool create_scene_pipelines(VkFormat depth_format)
                       static_cast<u32>(PassBlend::MultiplyDest) == 2 && static_cast<u32>(PassBlend::Add) == 3,
                   "kBlends follows PassBlend");
 
+    // DisplacementPoint as baked: four s16 lanes, read as integers (displaced.vert scales them).
+    const vk::VertexAttribute displaced_attributes[] = {
+        { 0, VK_FORMAT_R16G16B16A16_SINT, 0 },
+    };
+
     for (u32 blend = 0; blend < kPassBlends; ++blend)
     {
         for (u32 write = 0; write < 2; ++write)
@@ -348,6 +399,28 @@ bool create_scene_pipelines(VkFormat depth_format)
             {
                 return false;
             }
+
+            vk::PipelineDesc displaced = mesh;
+            displaced.name = "displaced surface";
+            displaced.vertex_shader = kDisplacedVertexShader;
+            displaced.vertex_stride = sizeof(DisplacementPoint);
+            displaced.attributes = displaced_attributes;
+            displaced.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+            displaced.primitive_restart = true;
+            if (!s_state.displaced[blend][write].create(s_state.device, displaced))
+            {
+                return false;
+            }
+
+            if (blend == static_cast<u32>(PassBlend::Opaque) && write != 0)
+            {
+                displaced.name = "displaced wire";
+                displaced.topology = VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
+                if (!s_state.displaced_wire.create(s_state.device, displaced))
+                {
+                    return false;
+                }
+            }
         }
     }
     return true;
@@ -366,20 +439,26 @@ void release_scene_pipelines(vk::DeletionQueue* retired)
         s_state.canvas.destroy(s_state.device);
         s_state.sprite.destroy(s_state.device);
     }
-    for (auto& blends : s_state.static_mesh)
+    const auto release = [retired](vk::Pipeline& pipeline)
     {
-        for (vk::Pipeline& pipeline : blends)
+        if (retired != nullptr)
         {
-            if (retired != nullptr)
-            {
-                pipeline.retire(*retired);
-            }
-            else
-            {
-                pipeline.destroy(s_state.device);
-            }
+            pipeline.retire(*retired);
+        }
+        else
+        {
+            pipeline.destroy(s_state.device);
+        }
+    };
+    for (u32 blend = 0; blend < kPassBlends; ++blend)
+    {
+        for (u32 write = 0; write < 2; ++write)
+        {
+            release(s_state.static_mesh[blend][write]);
+            release(s_state.displaced[blend][write]);
         }
     }
+    release(s_state.displaced_wire);
 }
 
 bool create_present_pipeline(VkFormat format)
@@ -752,7 +831,7 @@ Vec4 vec4(const Vec3& v, f32 w)
     return { v.x, v.y, v.z, w };
 }
 
-StaticMeshUniforms static_mesh_uniforms(const DrawStaticMesh& draw, const FrameData& data)
+StaticMeshUniforms static_mesh_uniforms(const DrawMesh& draw, const FrameData& data)
 {
     const ModelLights lights = to_model_space(*data.lights, draw.transform);
 
@@ -772,9 +851,68 @@ StaticMeshUniforms static_mesh_uniforms(const DrawStaticMesh& draw, const FrameD
     return uniforms;
 }
 
-// The frame's static mesh draws, in order, each pass with its pipeline (the first pass writes
-// depth, the others test it equal: static_mesh.frag).
-void record_static_meshes(vk::FrameContext& frame, const FrameData& data)
+DisplacedUniforms displaced_uniforms(const DrawMesh& draw, const FrameData& data)
+{
+    const DisplacedSurface& surface = s_state.surfaces[draw.mesh];
+    const DisplacedShape shape = displaced_shape(surface.desc, draw.displacement.height, draw.displacement.quads);
+
+    DisplacedUniforms uniforms = {};
+    uniforms.lit = static_mesh_uniforms(draw, data);
+    uniforms.lit.material = displaced_material_scale(draw.color);
+    uniforms.origin = vec4(shape.origin, 0.0f);
+    uniforms.step_u = vec4(shape.step_u, 0.0f);
+    uniforms.step_v = vec4(shape.step_v, 0.0f);
+    uniforms.displace = vec4(shape.displace, 0.0f);
+    uniforms.slope_u = vec4(shape.slope_u, 0.0f);
+    uniforms.slope_v = vec4(shape.slope_v, 0.0f);
+    uniforms.normal = vec4(shape.normal, 0.0f);
+    uniforms.grid = { static_cast<f32>(shape.points), shape.st_step, 0.0f, 0.0f };
+    return uniforms;
+}
+
+// One pass of a 3D draw: its pipeline, its images and uniforms, its constants, the indexed draw.
+void record_pass(vk::FrameContext& frame, const vk::Pipeline& pipeline, const DrawPass& pass,
+                 const vk::UploadSpan& uniforms, VkDeviceSize uniform_bytes, u32 index_count)
+{
+    const VkCommandBuffer command_buffer = frame.command_buffer();
+    const VkSampler sampler = s_state.device.nearest_sampler(); // texels are fetched, never filtered
+    vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
+
+    const Texture* texture = pass.texture != kNoTexture ? &s_state.textures[pass.texture] : nullptr;
+    const vk::Image& rgba = texture != nullptr && !texture->indexed ? texture->image : s_state.unused_rgba;
+    const vk::Image& indices = texture != nullptr && texture->indexed ? texture->image : s_state.unused_indices;
+    const vk::Image& palette =
+        texture != nullptr && texture->indexed ? s_state.palettes[pass.palette].image : s_state.unused_rgba;
+
+    const VkDescriptorSet set = frame.allocate_set(s_state.device, pipeline.set_layout());
+    write_image_descriptor(set, 0, rgba, sampler);
+    write_image_descriptor(set, 1, indices, sampler);
+    write_image_descriptor(set, 2, palette, sampler);
+    write_buffer_descriptor(set, 3, uniforms, uniform_bytes);
+    vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.layout(), 0, 1, &set, 0, nullptr);
+
+    StaticMeshPassConstants constants = {};
+    constants.texture_mode[0] = texture == nullptr ? kSpriteUntextured
+                                : texture->indexed ? kSpriteIndexed
+                                                   : kSpriteRgba;
+    constants.texture_mode[1] = pass.filter == TextureFilter::Bilinear ? 1 : 0;
+    constants.texture_mode[2] = pass.address_u == TextureAddress::Clamp ? 1 : 0;
+    constants.texture_mode[3] = pass.address_v == TextureAddress::Clamp ? 1 : 0;
+    constants.pass_mode[0] = pass.function == TextureFunction::Decal ? 1 : 0;
+    constants.pass_mode[1] = static_cast<s32>(pass.blend);
+    constants.texture_size_fix[0] = texture != nullptr ? static_cast<f32>(texture->image.width()) : 1.0f;
+    constants.texture_size_fix[1] = texture != nullptr ? static_cast<f32>(texture->image.height()) : 1.0f;
+    constants.texture_size_fix[2] = static_cast<f32>(pass.fix) / 128.0f;
+    vkCmdPushConstants(command_buffer, pipeline.layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants),
+                       &constants);
+
+    vkCmdDrawIndexed(command_buffer, index_count, 1, 0, 0, 0);
+}
+
+// The frame's 3D draws, in order, each pass with its pipeline (the first pass writes depth, the
+// others test it equal: static_mesh.frag). A displaced surface draws its level's strips over its
+// points (displaced.vert); in wire mode, its first pass as line strips.
+void record_meshes(vk::FrameContext& frame, const FrameData& data)
 {
     if (data.draws.empty())
     {
@@ -783,63 +921,61 @@ void record_static_meshes(vk::FrameContext& frame, const FrameData& data)
 
     const VkCommandBuffer command_buffer = frame.command_buffer();
     const VkDeviceSize alignment = s_state.device.limits().minUniformBufferOffsetAlignment;
-    const VkSampler sampler = s_state.device.nearest_sampler(); // texels are fetched, never filtered
+    const VkDeviceSize uniform_alignment = alignment > 16 ? alignment : 16;
 
-    for (const DrawStaticMesh& draw : data.draws)
+    for (const DrawMesh& draw : data.draws)
     {
-        const StaticMesh& mesh = s_state.meshes[draw.mesh];
-        EMBER_ASSERT(mesh.live && !draw.passes.empty());
+        EMBER_ASSERT(!draw.passes.empty());
+        const bool displaced = draw.kind == MeshKind::Displaced;
+        const VkDeviceSize uniform_bytes = displaced ? sizeof(DisplacedUniforms) : sizeof(StaticMeshUniforms);
 
-        const vk::UploadSpan uniforms = frame.allocate(sizeof(StaticMeshUniforms), alignment > 16 ? alignment : 16);
+        const vk::UploadSpan uniforms = frame.allocate(uniform_bytes, uniform_alignment);
         if (!uniforms.valid())
         {
-            log::warning(log::Channel::Renderer, "Frame upload buffer full: static mesh draws dropped");
+            log::warning(log::Channel::Renderer, "Frame upload buffer full: 3D draws dropped");
             return;
         }
-        const StaticMeshUniforms values = static_mesh_uniforms(draw, data);
-        std::memcpy(uniforms.bytes.data(), &values, sizeof(values));
 
         const VkDeviceSize vertex_offset = 0;
-        const VkBuffer vertex_buffer = mesh.vertices.handle();
-        vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertex_buffer, &vertex_offset);
-        vkCmdBindIndexBuffer(command_buffer, mesh.indices.handle(), 0, VK_INDEX_TYPE_UINT16);
+        if (!displaced)
+        {
+            const StaticMesh& mesh = s_state.meshes[draw.mesh];
+            EMBER_ASSERT(mesh.live);
+            const StaticMeshUniforms values = static_mesh_uniforms(draw, data);
+            std::memcpy(uniforms.bytes.data(), &values, sizeof(values));
 
+            const VkBuffer vertex_buffer = mesh.vertices.handle();
+            vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertex_buffer, &vertex_offset);
+            vkCmdBindIndexBuffer(command_buffer, mesh.indices.handle(), 0, VK_INDEX_TYPE_UINT16);
+            for (u32 p = 0; p < draw.passes.size(); ++p)
+            {
+                const DrawPass& pass = draw.passes[p];
+                record_pass(frame, s_state.static_mesh[static_cast<u32>(pass.blend)][p == 0 ? 1 : 0], pass, uniforms,
+                            uniform_bytes, mesh.index_count);
+            }
+            continue;
+        }
+
+        const DisplacedSurface& surface = s_state.surfaces[draw.mesh];
+        EMBER_ASSERT(surface.live);
+        const DisplacedUniforms values = displaced_uniforms(draw, data);
+        std::memcpy(uniforms.bytes.data(), &values, sizeof(values));
+
+        const u32 level = displacement_level(draw.displacement.quads);
+        const VkBuffer vertex_buffer = surface.points[level].handle();
+        vkCmdBindVertexBuffers(command_buffer, 0, 1, &vertex_buffer, &vertex_offset);
+        vkCmdBindIndexBuffer(command_buffer, s_state.levels[level].indices.handle(), 0, VK_INDEX_TYPE_UINT16);
+        const u32 index_count = s_state.levels[level].index_count;
+        if (draw.displacement.wire)
+        {
+            record_pass(frame, s_state.displaced_wire, draw.passes[0], uniforms, uniform_bytes, index_count);
+            continue;
+        }
         for (u32 p = 0; p < draw.passes.size(); ++p)
         {
             const DrawPass& pass = draw.passes[p];
-            const vk::Pipeline& pipeline = s_state.static_mesh[static_cast<u32>(pass.blend)][p == 0 ? 1 : 0];
-            vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
-
-            const Texture* texture = pass.texture != kNoTexture ? &s_state.textures[pass.texture] : nullptr;
-            const vk::Image& rgba = texture != nullptr && !texture->indexed ? texture->image : s_state.unused_rgba;
-            const vk::Image& indices = texture != nullptr && texture->indexed ? texture->image : s_state.unused_indices;
-            const vk::Image& palette =
-                texture != nullptr && texture->indexed ? s_state.palettes[pass.palette].image : s_state.unused_rgba;
-
-            const VkDescriptorSet set = frame.allocate_set(s_state.device, pipeline.set_layout());
-            write_image_descriptor(set, 0, rgba, sampler);
-            write_image_descriptor(set, 1, indices, sampler);
-            write_image_descriptor(set, 2, palette, sampler);
-            write_buffer_descriptor(set, 3, uniforms, sizeof(StaticMeshUniforms));
-            vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.layout(), 0, 1, &set, 0,
-                                    nullptr);
-
-            StaticMeshPassConstants constants = {};
-            constants.texture_mode[0] = texture == nullptr ? kSpriteUntextured
-                                        : texture->indexed ? kSpriteIndexed
-                                                           : kSpriteRgba;
-            constants.texture_mode[1] = pass.filter == TextureFilter::Bilinear ? 1 : 0;
-            constants.texture_mode[2] = pass.address_u == TextureAddress::Clamp ? 1 : 0;
-            constants.texture_mode[3] = pass.address_v == TextureAddress::Clamp ? 1 : 0;
-            constants.pass_mode[0] = pass.function == TextureFunction::Decal ? 1 : 0;
-            constants.pass_mode[1] = static_cast<s32>(pass.blend);
-            constants.texture_size_fix[0] = texture != nullptr ? static_cast<f32>(texture->image.width()) : 1.0f;
-            constants.texture_size_fix[1] = texture != nullptr ? static_cast<f32>(texture->image.height()) : 1.0f;
-            constants.texture_size_fix[2] = static_cast<f32>(pass.fix) / 128.0f;
-            vkCmdPushConstants(command_buffer, pipeline.layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants),
-                               &constants);
-
-            vkCmdDrawIndexed(command_buffer, mesh.index_count, 1, 0, 0, 0);
+            record_pass(frame, s_state.displaced[static_cast<u32>(pass.blend)][p == 0 ? 1 : 0], pass, uniforms,
+                        uniform_bytes, index_count);
         }
     }
 
@@ -991,7 +1127,7 @@ void render_frame(const FrameData* data, const SplashTextures* splash, Color cle
         begin_scene(command_buffer, clear);
         if (data != nullptr)
         {
-            record_static_meshes(frame, *data); // 3D first, then the canvas over it, never depth tested
+            record_meshes(frame, *data); // 3D first, then the canvas over it, never depth tested
             record_canvas(frame, *data);
         }
         if (splash != nullptr)
@@ -1057,18 +1193,72 @@ void render_frame(const FrameData* data, const SplashTextures* splash, Color cle
     }
 }
 
+// Each level's strips over a surface's grid of points: every patch's rows, top and bottom points
+// alternating (the diagonal VU1's strips have), a restart after each row.
+bool create_displaced_levels()
+{
+    for (u32 level = 0; level < kDisplacementLevels; ++level)
+    {
+        const u32 quads = 1u << level;
+        const u32 points = kDisplacementPatches * quads + 1;
+        const u32 count = kDisplacementPatches * kDisplacementPatches * quads * (2 * (quads + 1) + 1);
+
+        Array<u16> indices;
+        if (!indices.init(count, mem::Tag::Renderer))
+        {
+            return false;
+        }
+        for (u32 py = 0; py < kDisplacementPatches; ++py)
+        {
+            for (u32 px = 0; px < kDisplacementPatches; ++px)
+            {
+                for (u32 row = 0; row < quads; ++row)
+                {
+                    const u32 top = (py * quads + row) * points + px * quads;
+                    for (u32 i = 0; i <= quads; ++i)
+                    {
+                        indices.push_back(static_cast<u16>(top + i));
+                        indices.push_back(static_cast<u16>(top + points + i));
+                    }
+                    indices.push_back(kRestartIndex);
+                }
+            }
+        }
+
+        DisplacedLevel& out = s_state.levels[level];
+        const std::span<const u8> bytes{ static_cast<const u8*>(static_cast<const void*>(indices.data())),
+                                         indices.size() * sizeof(u16) };
+        if (!out.indices.create(s_state.device, bytes.size(),
+                                VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                vk::MemoryUsage::Gpu) ||
+            !s_state.uploads.upload_buffer(out.indices, 0, bytes))
+        {
+            log::error(log::Channel::Renderer, "Displaced surfaces' index buffers could not be created");
+            return false;
+        }
+        out.index_count = static_cast<u32>(indices.size());
+    }
+    return true;
+}
+
 // The textures' and palettes' slots, and the placeholders bound for what a sprite does not use.
 bool create_texture_storage(const Config& config)
 {
     if (!s_state.textures.init(config.max_textures, mem::Tag::Textures) ||
         !s_state.palettes.init(config.max_palettes, mem::Tag::Textures) ||
-        !s_state.meshes.init(config.max_static_meshes, mem::Tag::Renderer))
+        !s_state.meshes.init(config.max_static_meshes, mem::Tag::Renderer) ||
+        !s_state.surfaces.init(config.max_displaced_surfaces, mem::Tag::Renderer))
     {
         return false;
     }
     s_state.textures.resize(config.max_textures);
     s_state.palettes.resize(config.max_palettes);
     s_state.meshes.resize(config.max_static_meshes);
+    s_state.surfaces.resize(config.max_displaced_surfaces);
+    if (!create_displaced_levels())
+    {
+        return false;
+    }
 
     vk::ImageDesc rgba;
     rgba.width = 1;
@@ -1162,6 +1352,19 @@ void Backend::shutdown()
         mesh.indices.destroy(device);
     }
     s_state.meshes.shutdown();
+    for (DisplacedSurface& surface : s_state.surfaces)
+    {
+        for (vk::Buffer& points : surface.points)
+        {
+            points.destroy(device);
+        }
+    }
+    s_state.surfaces.shutdown();
+    for (DisplacedLevel& level : s_state.levels)
+    {
+        level.indices.destroy(device);
+        level.index_count = 0;
+    }
     for (Texture& texture : s_state.textures)
     {
         texture.image.destroy(device);
@@ -1328,6 +1531,65 @@ void Backend::destroy_static_mesh(u32 index)
     mesh.vertices.destroy(s_state.device);
     mesh.indices.destroy(s_state.device);
     mesh.live = false;
+}
+
+bool Backend::create_displaced_surface(u32 index, const DisplacedSurfaceDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.surfaces.size() && !s_state.surfaces[index].live);
+
+    // Each level's points from the image's patches into grid order (a patch's edge points are its
+    // neighbours' too: either copy, they are the same).
+    DisplacedSurface& surface = s_state.surfaces[index];
+    bool ok = true;
+    for (u32 level = 0; level < kDisplacementLevels && ok; ++level)
+    {
+        const u32 quads = 1u << level;
+        const u32 points = kDisplacementPatches * quads + 1;
+        Array<DisplacementPoint> grid;
+        ok = grid.init(points * points, mem::Tag::Renderer);
+        for (u32 j = 0; j < points && ok; ++j)
+        {
+            for (u32 i = 0; i < points; ++i)
+            {
+                grid.push_back(displacement_point_at(*desc.image, quads, i, j));
+            }
+        }
+
+        const std::span<const u8> bytes{ static_cast<const u8*>(static_cast<const void*>(grid.data())),
+                                         grid.size() * sizeof(DisplacementPoint) };
+        ok = ok &&
+             surface.points[level].create(s_state.device, bytes.size(),
+                                          VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                          vk::MemoryUsage::Gpu) &&
+             s_state.uploads.upload_buffer(surface.points[level], 0, bytes);
+    }
+    if (!ok)
+    {
+        log::error(log::Channel::Renderer, "Displaced surface of %s could not be created", desc.image->name);
+        for (vk::Buffer& points : surface.points)
+        {
+            points.destroy(s_state.device);
+        }
+        return false;
+    }
+
+    surface.desc = desc;
+    surface.live = true;
+    return true;
+}
+
+void Backend::destroy_displaced_surface(u32 index)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.surfaces.size() && s_state.surfaces[index].live);
+
+    // Frames in flight may still draw it: rare enough to wait for them.
+    s_state.device.wait_idle();
+    DisplacedSurface& surface = s_state.surfaces[index];
+    for (vk::Buffer& points : surface.points)
+    {
+        points.destroy(s_state.device);
+    }
+    surface.live = false;
 }
 
 void Backend::create_palette(u32 index)

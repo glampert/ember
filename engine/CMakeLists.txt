@@ -17,6 +17,7 @@ add_library(ember_engine STATIC
     math/matrix.cpp
     # Host-safe PS2 graphics code, built everywhere for the unit tests.
     ps2/gfx/dma/display_list.cpp
+    ps2/gfx/vu/displace.cpp
     ps2/gfx/vu/frame_constants.cpp
     ps2/gfx/vu/program_manager.cpp
     ps2/gfx/vu/static_lit.cpp
@@ -53,6 +54,7 @@ add_library(ember_engine STATIC
     json/document.cpp
     json/reader.cpp
     json/writer.cpp
+    renderer/displacement.cpp
     renderer/display.cpp
     renderer/image.cpp
     renderer/frame_stats.cpp
@@ -102,10 +104,12 @@ if(EMBER_PLATFORM_PS2)
         SOURCES
             ps2/gfx/vu1progs/canvas_triangles.vusl
             ps2/gfx/vu1progs/clipper.vusl
+            ps2/gfx/vu1progs/displace.vusl
             ps2/gfx/vu1progs/passthrough.vusl
             ps2/gfx/vu1progs/static_lit.vusl
         DEPENDS
             ps2/gfx/vu1progs/clipper.vush
+            ps2/gfx/vu1progs/lit_draw.vush
             ps2/gfx/vu1progs/vu_memory.vush
             ps2/gfx/vu1progs/windows.vush)
     target_link_libraries(ember_engine PUBLIC fileXio cdvd mc pad kbd patches)
@@ -164,7 +168,9 @@ else()
                 pc/renderer/vk/shaders/present.frag
                 pc/renderer/vk/shaders/static_mesh.vert
                 pc/renderer/vk/shaders/static_mesh.frag
+                pc/renderer/vk/shaders/displaced.vert
             INCLUDES
+                pc/renderer/vk/shaders/lighting.glsl
                 pc/renderer/vk/shaders/texel.glsl)
         target_link_libraries(ember_engine PRIVATE ember_volk ember_vma)
     else()

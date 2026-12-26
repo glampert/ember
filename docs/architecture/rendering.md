@@ -272,7 +272,7 @@ tests decode cooked packets with the C++ decoder.
 
 ```cpp
 namespace ember::gfx::vu {
-enum class Program : u8 { Passthrough, CanvasTriangles, StaticLit, Count };    // grows per pipeline
+enum class Program : u8 { Passthrough, CanvasTriangles, StaticLit, Displace, Count }; // grows per pipeline
 enum class Residency : u8 { Resident, Swappable };
 struct ProgramCode { const char* name; std::span<const Qword> code; Residency residency; bool calls_clipper; };
 class ProgramManager {
@@ -298,6 +298,7 @@ as whole qwords, so nothing else names the link symbols.
 | `Passthrough` | resident | 5 | kicks the GIF packet at XTOP, then the null tag |
 | `CanvasTriangles` | resident | 36 | `renderer::Canvas` triangles: maps pixels with the frame's canvas mapping, kicks its packet from its own half, then the null tag; 75 vertices a batch |
 | `StaticLit` | swappable | 459 | a static mesh's batch (R3, D-63): transformed, lit per vertex (renderer/lighting.hpp) and projected once, each triangle sent, rejected or clipped, every output window kicked once per material pass behind that pass's A+D block |
+| `Displace` | swappable | 657 | a displaced surface's patch (R6, D-66): its points moved out along the normal, their normals rebuilt from their gradients, lit and projected a row at a time, sent as triangle strips (ADC restarts) or as triangles judged and clipped, every window kicked once per pass |
 | `Clipper` (library) | at 1464 | 579 | `clip_triangle`: near plane and guard band, a fan into the window |
 
 **Micro memory** (2048 instructions; D-59):
@@ -311,8 +312,9 @@ as whole qwords, so nothing else names the link symbols.
   the GPU; chains run in order, so the residency tracked while building a chain is what micro
   memory holds when VIF1 runs it, pipelined frames and ring restarts included. A device restart,
   and anything that uploads behind the manager's back, calls `invalidate`.
-- The init log gives the layout: `VU1 programs: 3, resident 42 instructions, swap region 1422,
-  clipper 580 at 1464`.
+- The init log gives the layout: `VU1 programs: 4, resident 42 instructions, swap region 1422,
+  clipper 580 at 1464`. StaticLit and Displace fit the swap region together (1116 of 1422,
+  asserted in `programs.cpp`), so a frame of both uploads each once.
 
 **Data memory** (1024 qwords; the layout lives in `vu_memory.vush`, the EE's side in
 `layout.hpp`):
@@ -356,6 +358,33 @@ qw 957..1023 the clipper's ping-pong buffers, saved registers and spills
 - A draw's textures are planned in pass order and bound before its batches, each pinned while the
   next binds (`TextureCache::bind`'s `also_pinned`), so a material's colour map is never evicted
   for its normal map mid-draw.
+
+**Displace** (R6, D-66; `vu1progs/displace.vusl`, the EE's side in `vu/displace.hpp`):
+- A displaced surface (renderer/displacement_image.hpp) is 8 x 8 patches; at a level of L quads a
+  patch side a patch is (L + 1)² baked points (height, gradient along u, gradient along v; V4_16,
+  read with itof15), its edge points repeated so it is one REF. Nothing is built per surface or
+  copied per frame: the frames REF the image's arrays where they were linked.
+- Each patch's batch is a 53-qword head unpacked at the half's start (StaticLit's draw header,
+  `lit_draw.vush`; the surface's shape: the displacement, the slopes, the steps in model space and
+  ST; the patch: its first point, side, count and how it is sent), then the points REF'd behind it
+  with an UNPACK V4_16 (a patch's padding point reads as two VIF NOPs), then MSCAL. The head is
+  written into the chain with every patch, as StaticLit's is (D-63): 848 bytes a patch, so a frame of
+  three faces at level 8 (192 patches) builds 140-190 KiB of chain.
+- The EE judges each patch on its bounds (the quad and the quad moved out to height 1, in clip
+  space with the frame's guard band scale): wholly outside one plane, culled; wholly inside the
+  band, strips; else triangles.
+- The program walks the patch a row at a time: the row's points displaced and normalized into a
+  ring of two rows of `Projected` after the points (a loop of 13 cycles a point), then lit and
+  projected in place (StaticLit's phase 1, 93 a point, pipelined). Two loops, because the lights'
+  and the displacement's vectors together do not fit VU1's registers (one loop fell back to
+  oxide-vcl's unscheduled mode). The last write is the second row: 53 + 81 + 72 = 206 of the half's
+  306 qwords at level 8 (asserted).
+- A strip patch sends each row of quads as one strip, top and bottom points alternating, its first
+  two vertices with ADC set (XYZ3: no drawing kick), so the next strip starts in the same packet;
+  the passes' PRIM is TRISTRIP, LINESTRIP in wire mode. A row's 2(L + 1) vertices go in whole, two
+  rows of level 8 to a window. A triangle patch walks the same strip as triangles, each the corner
+  and the two before it (the strip's diagonal), sent, rejected or clipped as StaticLit's are; the EE
+  writes its passes' PRIM as TRIANGLE so the clipper's fans draw.
 
 **Clipping.**
 - The screen maps to ±(width/4096, height/4096) of clip space, so the GS's 4096-pixel window
@@ -614,6 +643,12 @@ public:
     void draw_static_mesh(StaticMeshId mesh, const Mat4& transform, const Material& material);
     f32 display_aspect() const;                                    // 4:3 on PS2, the drawing size's on PC
 
+    // Displaced surfaces (R6, D-66): a baked DisplacementImage over a flat square, its points
+    // moved out by the draw's height at 1, 2, 4 or 8 quads a patch side; drawn with the 3D draws.
+    DisplacedSurfaceId create_displaced_surface(const DisplacedSurfaceDesc& desc); // image borrowed
+    void draw_displaced_surface(DisplacedSurfaceId surface, const Mat4& transform, const Material& material,
+                                const Displacement& displacement);          // height, quads, wire
+
     // Textures and palettes (R1, D-61): outside frames, the pixels borrowed until destroy.
     TextureId create_texture(const TextureDesc& desc);       // Rgba32 or Indexed8, powers of two
     void destroy_texture(TextureId texture);
@@ -769,11 +804,21 @@ The rest of M3 builds two samples (roadmap R1-R6); each phase's plan fills in it
   lights are moved into the face's tangent space once (`cube_face_frame`, `TangentFrame`), so a
   palette normal costs a few dot products. Bilinear filtering of the looked-up colours makes the
   light move smoothly over the relief.
-- **Displacement** (`samples/displace-cube`). VU1's `Displace` program takes patches of height-map
-  points (height and its two gradients, V4_16), moves each out along the normal by this frame's
-  scale, rebuilds the normal from the gradient, lights and projects it, and kicks the strips once a
-  pass. The normal map carries the relief the points leave out, lit as above. The PC displaces in a
-  vertex shader from the same data.
+- **Displacement** (`samples/displace-cube`, built in R6, D-66). `ember-tex displacement` bakes a
+  height map into a `renderer::DisplacementImage`: a square surface of 8 x 8 patches, each level (1,
+  2, 4 or 8 quads a patch side) its own points, the map box-filtered over the level's spacing with
+  that level's central-difference gradients, the heights fading to 0 at the borders so cube faces
+  meet; and the relief the finest level leaves out (the map minus its bilinear surface) as 256
+  normals made at a depth. A displaced surface at height H, half extent e and frame (T, B, N) puts
+  its point (i, j) at `base + N H h` with the normal `normalize(N - T (H / 2e) gs gu + B (H / 2e) gs
+  gv)` (renderer/displacement.hpp, the reference both backends match). VU1's `Displace` (§1.4) sends
+  each patch as strips or as clipped triangles; the PC's `displaced.vert` reads the same points by
+  vertex index and draws each patch's rows as strips with primitive restart, the same diagonals, and
+  wire mode as line strips over the same indices. Each frame the relief's normals are scaled to the
+  height drawn (`renderer::scale_relief`, `relief_scale`) and lit into the face's palette as above;
+  the passes are bump-cube's, over the displaced points' lit colour. The relief is taken against the
+  surface's own normal, not the displaced one: an approximation that holds for the fine relief,
+  as bump-cube's holds for a face.
 - **Blends** (`PassBlend`, built in R3) are the subset the GS's `(A - B) * C + D` expresses with C
   a scalar alpha. GS alpha 0x80 is 1.0 and palette alphas go to about 2. The PC rescales in
   `static_mesh.frag`, so its render target stays RGBA8:

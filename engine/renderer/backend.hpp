@@ -64,6 +64,12 @@ public:
     bool create_static_mesh(u32 index, const StaticMeshDesc& desc);
     void destroy_static_mesh(u32 index); // outside a frame
 
+    // Displaced surfaces at the renderer's indices, validated by the renderer (a well-formed image,
+    // a positive extent). The image stays the caller's and alive until destroy. false when the
+    // platform cannot hold the surface (logged).
+    bool create_displaced_surface(u32 index, const DisplacedSurfaceDesc& desc);
+    void destroy_displaced_surface(u32 index); // outside a frame
+
     // The drawing size in pixels: the canvas's coordinate space (PC: from PcResolution, updated at
     // begin_frame).
     u16 width() const { return m_width; }

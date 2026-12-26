@@ -40,12 +40,14 @@
 #include "ember/engine/ps2/gfx/gs/texture_layout.hpp"
 #include "ember/engine/ps2/gfx/vif/vif.hpp"
 #include "ember/engine/ps2/gfx/vram/texture_cache.hpp"
+#include "ember/engine/ps2/gfx/vu/displace.hpp"
 #include "ember/engine/ps2/gfx/vu/layout.hpp"
 #include "ember/engine/ps2/gfx/vu/program_code.hpp"
 #include "ember/engine/ps2/gfx/vu/programs.hpp"
 #include "ember/engine/ps2/gfx/vu/static_lit.hpp"
 #include "ember/engine/ps2/sys/sync.hpp"
 #include "ember/engine/renderer/batching.hpp"
+#include "ember/engine/renderer/displacement.hpp"
 #include "ember/engine/renderer/lighting.hpp"
 #include "ember/engine/renderer/splash.hpp"
 #include "ember/engine/time/time.hpp"
@@ -107,6 +109,13 @@ struct StaticMesh
     bool live = false;
 };
 
+// A displaced surface: its description; the frames REF its image's points in place (Displace, D-66).
+struct DisplacedSurface
+{
+    DisplacedSurfaceDesc desc;
+    bool live = false;
+};
+
 // A palette: its CLUT (16 x 16 PSMCT32 in CSM1 order) as the frame uploads it.
 constexpr u32 kClutQwords = 64;
 constexpr u32 kClutBlocks = 4;
@@ -129,6 +138,7 @@ struct State
     u32 clut_base = 0; // the first palette's CLUT block
 
     Array<StaticMesh> meshes;
+    Array<DisplacedSurface> surfaces;
 
     // Canvas pixels to window coordinates (the frame constants' canvas mapping, for sprites).
     f32 canvas_scale_y = 1.0f;
@@ -535,14 +545,14 @@ void draw_sprite(dma::DisplayList& list, SpriteBatch& batch, const DrawSprite& s
     put(batch, gs::Reg::Xyz2, gs::xyz(x1, y1, 0));
 }
 
-u32 draw_textures(const DrawStaticMesh& draw, u32 (&out)[kMaxMaterialPasses]);
+u32 draw_textures(const DrawMesh& draw, u32 (&out)[kMaxMaterialPasses]);
 
 // The frame's textures, planned in the order its draws and sprites use them, then committed.
 void plan_textures(dma::DisplayList& list, const FrameData& frame)
 {
     vram::TextureCache& cache = s_state.cache;
     cache.begin_frame();
-    for (const DrawStaticMesh& draw : frame.draws)
+    for (const DrawMesh& draw : frame.draws)
     {
         u32 textures[kMaxMaterialPasses];
         const u32 count = draw_textures(draw, textures);
@@ -743,12 +753,21 @@ void set_dump_context()
 // The draw being sent: written once a draw, unpacked in front of each of its batches.
 alignas(16) static vu::StaticLitDraw s_draw_header;
 
+// The passes a draw draws: a displaced surface in wire mode, its first alone.
+u32 drawn_passes(const DrawMesh& draw)
+{
+    const bool wire = draw.kind == MeshKind::Displaced && draw.displacement.wire;
+    return wire ? 1u : static_cast<u32>(draw.passes.size());
+}
+
 // A draw's distinct textures in pass order, as they are planned and bound.
-u32 draw_textures(const DrawStaticMesh& draw, u32 (&out)[kMaxMaterialPasses])
+u32 draw_textures(const DrawMesh& draw, u32 (&out)[kMaxMaterialPasses])
 {
     u32 count = 0;
-    for (const DrawPass& pass : draw.passes)
+    const u32 passes = drawn_passes(draw);
+    for (u32 p = 0; p < passes; ++p)
     {
+        const DrawPass& pass = draw.passes[p];
         bool seen = pass.texture == kNoTexture;
         for (u32 i = 0; i < count; ++i)
         {
@@ -786,74 +805,183 @@ vu::StaticLitPassRegisters pass_registers(const DrawPass& pass, u32 index, vram:
     return registers;
 }
 
-// The frame's static mesh draws, in order, through StaticLit. Each binds its textures (each
-// pinned while the next binds), then sends its header and REFs its batches behind it.
-void draw_static_meshes(dma::DisplayList& list, const FrameData& frame)
+// A draw's textures bound in pass order, each pinned while the next binds, and each pass's
+// registers written into `header` (vu::StaticLitDraw: StaticLit's, and the start of Displace's).
+// Returns the passes' PRIM as StaticLit sends them.
+void bind_draw_passes(dma::DisplayList& list, const DrawMesh& draw, vu::StaticLitDraw& header,
+                      vu::StaticLitPassRegisters (&registers)[kMaxMaterialPasses])
 {
-    if (frame.draws.empty())
+    u32 textures[kMaxMaterialPasses];
+    vram::Placement placements[kMaxMaterialPasses];
+    const u32 texture_count = draw_textures(draw, textures);
+    for (u32 i = 0; i < texture_count; ++i)
     {
-        return;
+        placements[i] = s_state.cache.bind(list, textures[i], std::span<const u32>{ textures, i });
     }
 
-    const u32 entry = s_state.programs.bind(list, vu::Program::StaticLit);
-#if EMBER_ENABLE_GPU_DUMP
-    s_last_program = s_last_program == kLoopAddress ? s_last_program : entry;
-#endif // EMBER_ENABLE_GPU_DUMP
-
-    for (const DrawStaticMesh& draw : frame.draws)
+    const u32 passes = drawn_passes(draw);
+    for (u32 p = 0; p < passes; ++p)
     {
-        const StaticMesh& mesh = s_state.meshes[draw.mesh];
-        EMBER_ASSERT(mesh.live && !draw.passes.empty());
-
-        u32 textures[kMaxMaterialPasses];
-        vram::Placement placements[kMaxMaterialPasses];
-        const u32 texture_count = draw_textures(draw, textures);
+        const DrawPass& pass = draw.passes[p];
+        vram::Placement at;
         for (u32 i = 0; i < texture_count; ++i)
         {
-            placements[i] = s_state.cache.bind(list, textures[i], std::span<const u32>{ textures, i });
+            at = textures[i] == pass.texture ? placements[i] : at;
         }
+        registers[p] = pass_registers(pass, p, at);
+        vu::set_static_lit_pass(header, p, registers[p]);
+    }
+}
 
-        const Mat4 model_view_projection = draw.transform * s_state.frame_constants.view_projection;
-        vu::set_static_lit_draw(s_draw_header, model_view_projection, to_model_space(*frame.lights, draw.transform),
-                                material_scale(draw.color));
-        for (u32 p = 0; p < draw.passes.size(); ++p)
+// A static mesh draw through StaticLit: its header, then its batches REF'd behind it.
+void draw_static_mesh(dma::DisplayList& list, u32 entry, const DrawMesh& draw, const FrameData& frame)
+{
+    const StaticMesh& mesh = s_state.meshes[draw.mesh];
+    EMBER_ASSERT(mesh.live && !draw.passes.empty());
+
+    const Mat4 model_view_projection = draw.transform * s_state.frame_constants.view_projection;
+    vu::set_static_lit_draw(s_draw_header, model_view_projection, to_model_space(*frame.lights, draw.transform),
+                            material_scale(draw.color));
+    vu::StaticLitPassRegisters registers[kMaxMaterialPasses];
+    bind_draw_passes(list, draw, s_draw_header, registers);
+
+    for (u32 b = 0; b < mesh.batch_count; ++b)
+    {
+        const vu::StaticLitBatch& batch = mesh.batches[b];
+        const std::span<Qword> header =
+            list.unpack(vif::UnpackFormat::V4_32, vu::kStaticLitDrawQwords, 0, vif::kNop, vif::UnpackAddress::AddTops);
+        std::memcpy(static_cast<void*>(header.data()), &s_draw_header, sizeof(s_draw_header));
+
+        list.ref(
+            mesh.buffer.get() + batch.first_qword, batch.qwords, vif::kNop,
+            vif::unpack(vif::UnpackFormat::V4_32, batch.qwords, vu::kStaticLitDrawQwords, vif::UnpackAddress::AddTops));
+        list.mscal(entry);
+    }
+}
+
+// PRIM's TME bit alone (POINT, flat, STQ: every other field 0).
+constexpr u64 kPrimTextured = gs::prim({ .type = gs::PrimType::Point, .textured = true });
+
+// The patch head being sent: written once a draw, its patch qwords and PRIMs per patch.
+alignas(16) static vu::DisplaceHead s_displace_head;
+
+// A displaced surface draw through Displace (D-66): each patch judged on its bounds (culled, sent
+// as strips, or as triangles the program clips), its head unpacked at TOPS, its baked points REF'd
+// behind it (V4_16, a qword each in VU memory), MSCAL.
+void draw_displaced_surface(dma::DisplayList& list, u32 entry, const DrawMesh& draw, const FrameData& frame)
+{
+    const DisplacedSurface& surface = s_state.surfaces[draw.mesh];
+    EMBER_ASSERT(surface.live && !draw.passes.empty());
+
+    const DisplacementImage& image = *surface.desc.image;
+    const Displacement& displacement = draw.displacement;
+    const u32 quads = displacement.quads;
+    const DisplacedShape shape = displaced_shape(surface.desc, displacement.height, quads);
+
+    const Mat4 model_view_projection = draw.transform * s_state.frame_constants.view_projection;
+    vu::set_static_lit_draw(s_displace_head.draw, model_view_projection, to_model_space(*frame.lights, draw.transform),
+                            displaced_material_scale(draw.color));
+    vu::StaticLitPassRegisters registers[kMaxMaterialPasses];
+    bind_draw_passes(list, draw, s_displace_head.draw, registers);
+    vu::set_displace_shape(s_displace_head.shape, shape);
+
+    // The passes' PRIM for strips and for triangles, rewritten in the head when a patch changes.
+    const u32 passes = drawn_passes(draw);
+    u64 prims[2][kMaxMaterialPasses] = {};
+    for (u32 p = 0; p < passes; ++p)
+    {
+        const bool textured = (registers[p].prim & kPrimTextured) != 0; // as pass_registers chose
+        const PassBlend blend = draw.passes[p].blend;
+        prims[0][p] = vu::displace_prim(textured, blend, vu::PatchSend::Strips, displacement.wire);
+        prims[1][p] = vu::displace_prim(textured, blend, vu::PatchSend::Triangles, displacement.wire);
+    }
+
+    const std::span<const DisplacementPoint> points = image.levels[displacement_level(quads)];
+    const u32 patch_points = displacement_patch_points(quads);
+    const u32 patch_qwords = displacement_patch_stride(quads) / 2; // two points a qword
+    const u32 unpack =
+        vif::unpack(vif::UnpackFormat::V4_16, patch_points, vu::kDisplaceHeadQwords, vif::UnpackAddress::AddTops);
+
+    u32 current = 2; // neither: the first patch writes its PRIMs
+    for (u32 py = 0; py < kDisplacementPatches; ++py)
+    {
+        for (u32 px = 0; px < kDisplacementPatches; ++px)
         {
-            const DrawPass& pass = draw.passes[p];
-            vram::Placement at;
-            for (u32 i = 0; i < texture_count; ++i)
+            const vu::PatchSend send =
+                vu::classify_patch(model_view_projection, s_state.frame_constants.clip_scale, shape, px, py);
+            if (send == vu::PatchSend::Culled)
             {
-                at = textures[i] == pass.texture ? placements[i] : at;
+                continue;
             }
-            vu::set_static_lit_pass(s_draw_header, p, pass_registers(pass, p, at));
+
+            const u32 list_patch = send == vu::PatchSend::Triangles ? 1u : 0u;
+            if (list_patch != current)
+            {
+                for (u32 p = 0; p < passes; ++p)
+                {
+                    s_displace_head.draw.passes[p].regs[6].dw[0] = prims[list_patch][p];
+                }
+                current = list_patch;
+            }
+            vu::set_displace_patch(s_displace_head.patch, shape, px, py, list_patch != 0);
+
+            const std::span<Qword> head = list.unpack(vif::UnpackFormat::V4_32, vu::kDisplaceHeadQwords, 0, vif::kNop,
+                                                      vif::UnpackAddress::AddTops);
+            std::memcpy(static_cast<void*>(head.data()), &s_displace_head, sizeof(s_displace_head));
+
+            const u32 patch = py * kDisplacementPatches + px;
+            list.ref(points.data() + patch * displacement_patch_stride(quads), patch_qwords, vif::kNop, unpack);
+            list.mscal(entry);
+        }
+    }
+}
+
+// The frame's 3D draws, in order: static meshes through StaticLit, displaced surfaces through
+// Displace, each program bound when the kind changes (both fit the swap region together).
+void draw_meshes(dma::DisplayList& list, const FrameData& frame)
+{
+    u32 entry = 0;
+    bool bound = false;
+    MeshKind kind = MeshKind::Static;
+    for (const DrawMesh& draw : frame.draws)
+    {
+        if (!bound || draw.kind != kind)
+        {
+            const vu::Program program = draw.kind == MeshKind::Static ? vu::Program::StaticLit : vu::Program::Displace;
+            entry = s_state.programs.bind(list, program);
+            kind = draw.kind;
+            bound = true;
+#if EMBER_ENABLE_GPU_DUMP
+            s_last_program = s_last_program == kLoopAddress ? s_last_program : entry;
+#endif // EMBER_ENABLE_GPU_DUMP
         }
 
-        for (u32 b = 0; b < mesh.batch_count; ++b)
+        if (draw.kind == MeshKind::Static)
         {
-            const vu::StaticLitBatch& batch = mesh.batches[b];
-            const std::span<Qword> header = list.unpack(vif::UnpackFormat::V4_32, vu::kStaticLitDrawQwords, 0,
-                                                        vif::kNop, vif::UnpackAddress::AddTops);
-            std::memcpy(static_cast<void*>(header.data()), &s_draw_header, sizeof(s_draw_header));
-
-            list.ref(mesh.buffer.get() + batch.first_qword, batch.qwords, vif::kNop,
-                     vif::unpack(vif::UnpackFormat::V4_32, batch.qwords, vu::kStaticLitDrawQwords,
-                                 vif::UnpackAddress::AddTops));
-            list.mscal(entry);
+            draw_static_mesh(list, entry, draw, frame);
+        }
+        else
+        {
+            draw_displaced_surface(list, entry, draw, frame);
         }
     }
 }
 
 bool init_meshes(const Config& config)
 {
-    if (!s_state.meshes.init(config.max_static_meshes, mem::Tag::Renderer))
+    if (!s_state.meshes.init(config.max_static_meshes, mem::Tag::Renderer) ||
+        !s_state.surfaces.init(config.max_displaced_surfaces, mem::Tag::Renderer))
     {
         return false;
     }
     s_state.meshes.resize(config.max_static_meshes);
+    s_state.surfaces.resize(config.max_displaced_surfaces);
     return true;
 }
 
 void shutdown_meshes()
 {
+    s_state.surfaces.shutdown();
     s_state.meshes.shutdown();
 }
 
@@ -862,8 +990,7 @@ bool init_textures(const Config& config)
     const u32 max_textures = config.max_textures;
     const u32 max_palettes = config.max_palettes;
     if (!s_state.textures.init(max_textures, mem::Tag::Textures) ||
-        !s_state.cache.init(max_textures, kMaxCanvasSprites + kMaxStaticMeshDraws * kMaxMaterialPasses,
-                            mem::Tag::Textures) ||
+        !s_state.cache.init(max_textures, kMaxCanvasSprites + kMaxMeshDraws * kMaxMaterialPasses, mem::Tag::Textures) ||
         !s_state.palette_live.init(max_palettes, mem::Tag::Textures) ||
         !s_state.palette_dirty.init(max_palettes, mem::Tag::Textures))
     {
@@ -1030,7 +1157,7 @@ void Backend::submit(const FrameData& frame, Image* capture)
     plan_textures(list, frame);
 
     // 3D first, depth tested.
-    draw_static_meshes(list, frame);
+    draw_meshes(list, frame);
 
     // The canvas, in its order: triangle batches through CanvasTriangles, sprites through
     // Passthrough. After 3D it is never depth tested, and blends as the frame's state says: the
@@ -1228,6 +1355,31 @@ void Backend::destroy_static_mesh(u32 index)
         drain_frames();
     }
     s_state.meshes[index] = {};
+}
+
+bool Backend::create_displaced_surface(u32 index, const DisplacedSurfaceDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.surfaces.size() && !s_state.surfaces[index].live);
+
+    // The frames REF the image's points where they are: what the D-cache holds of them goes out.
+    for (const std::span<const DisplacementPoint>& level : desc.image->levels)
+    {
+        sys::write_back(level);
+    }
+    s_state.surfaces[index] = { desc, true };
+    return true;
+}
+
+void Backend::destroy_displaced_surface(u32 index)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.surfaces.size() && s_state.surfaces[index].live);
+
+    // A chain in flight may still REF the image's points.
+    if (s_state.frames.in_flight())
+    {
+        drain_frames();
+    }
+    s_state.surfaces[index] = {};
 }
 
 void Backend::create_palette(u32 index)

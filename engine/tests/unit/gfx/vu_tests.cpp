@@ -129,7 +129,8 @@ u32 read_uploads(const Qword* chain, Upload* out, u32 capacity)
     return uploads;
 }
 
-// A table of three programs over s_code: `qwords` each, with the residencies given.
+// A table of the programs over s_code: `qwords` each, with the residencies given; Displace shares
+// StaticLit's code and residency, so it fits wherever StaticLit does and changes no layout.
 struct Table
 {
     vu::ProgramCode programs[vu::kProgramCount];
@@ -146,7 +147,9 @@ Table make_table(u32 passthrough_qwords, vu::Residency passthrough, u32 canvas_q
     table.programs[1] = { "CanvasTriangles", { s_code + at, canvas_qwords }, canvas, false };
     at += canvas_qwords;
     table.programs[2] = { "StaticLit", { s_code + at, static_qwords }, static_residency, true };
+    table.programs[3] = { "Displace", { s_code + at, static_qwords }, static_residency, true };
     at += static_qwords;
+    static_assert(vu::kProgramCount == 4, "a Program was added: give it its entry here");
     table.clipper = { "Clipper", { s_code + at, clipper_qwords }, vu::Residency::Resident, false };
     return table;
 }

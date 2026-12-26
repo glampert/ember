@@ -11,6 +11,7 @@
 #include "ember/engine/assert.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/math/matrix.hpp"
+#include "ember/engine/renderer/displacement_image.hpp"
 #include "ember/engine/sys/thread.hpp"
 #include "ember/engine/sys/window.hpp"
 #include "ember/engine/time/time.hpp"
@@ -197,11 +198,13 @@ bool Renderer::init(const Config& config, sys::Window& window)
 
     if (!m_textures.init(config.max_textures, mem::Tag::Renderer) ||
         !m_palettes.init(config.max_palettes, mem::Tag::Renderer) ||
-        !m_static_meshes.init(config.max_static_meshes, mem::Tag::Renderer))
+        !m_static_meshes.init(config.max_static_meshes, mem::Tag::Renderer) ||
+        !m_displaced_surfaces.init(config.max_displaced_surfaces, mem::Tag::Renderer))
     {
         m_textures.shutdown();
         m_palettes.shutdown();
         m_static_meshes.shutdown();
+        m_displaced_surfaces.shutdown();
         return false;
     }
 
@@ -211,6 +214,7 @@ bool Renderer::init(const Config& config, sys::Window& window)
         m_textures.shutdown();
         m_palettes.shutdown();
         m_static_meshes.shutdown();
+        m_displaced_surfaces.shutdown();
         return false;
     }
 
@@ -287,6 +291,7 @@ void Renderer::shutdown()
     m_textures.shutdown();
     m_palettes.shutdown();
     m_static_meshes.shutdown();
+    m_displaced_surfaces.shutdown();
     m_initialized = false;
 }
 
@@ -603,21 +608,28 @@ void Renderer::draw_static_mesh(StaticMeshId mesh, const Mat4& transform, const 
     {
         return;
     }
+    add_draw(MeshKind::Static, mesh.index(), transform, material, {});
+}
+
+bool Renderer::add_draw(MeshKind kind, u32 mesh, const Mat4& transform, const Material& material,
+                        const Displacement& displacement)
+{
     if (m_draws.size() == m_draws.capacity()) [[unlikely]]
     {
         if (!m_draws_overflowed)
         {
-            log::warning(log::Channel::Renderer, "More than %u static mesh draws this frame: dropped",
-                         kMaxStaticMeshDraws);
+            log::warning(log::Channel::Renderer, "More than %u 3D draws this frame: dropped", kMaxMeshDraws);
             m_draws_overflowed = true;
         }
-        return;
+        return false;
     }
 
-    DrawStaticMesh draw;
-    draw.mesh = mesh.index();
+    DrawMesh draw;
+    draw.kind = kind;
+    draw.mesh = mesh;
     draw.transform = transform;
     draw.color = material.color;
+    draw.displacement = displacement;
 
     for (const MaterialPass& pass : material.passes)
     {
@@ -646,6 +658,87 @@ void Renderer::draw_static_mesh(StaticMeshId mesh, const Mat4& transform, const 
     }
 
     m_draws.push_back(draw);
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Displaced surfaces
+
+DisplacedSurfaceId Renderer::create_displaced_surface(const DisplacedSurfaceDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && !m_in_frame);
+
+    const char* problem = nullptr;
+    const DisplacementImage* image = desc.image;
+    if (image == nullptr)
+    {
+        problem = "no image";
+    }
+    else if (!(desc.half_extent > 0.0f))
+    {
+        problem = "an extent that is not positive";
+    }
+    else if (!(image->gradient_scale > 0.0f) || !(image->depth > 0.0f))
+    {
+        problem = "a gradient scale or depth that is not positive";
+    }
+    else
+    {
+        for (u32 level = 0; level < kDisplacementLevels; ++level)
+        {
+            if (image->levels[level].size() != displacement_level_points(1u << level))
+            {
+                problem = "a level of the wrong size";
+                break;
+            }
+        }
+    }
+    if (problem != nullptr) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Displaced surface of %s refused: %s",
+                   image != nullptr && image->name != nullptr ? image->name : "?", problem);
+        return {};
+    }
+
+    const DisplacedSurfaceId surface = m_displaced_surfaces.try_create(DisplacedSurfaceRecord{ desc });
+    if (!surface.is_valid()) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Displaced surface refused: all %u surfaces are taken",
+                   m_displaced_surfaces.capacity());
+        return {};
+    }
+
+    if (!m_backend.create_displaced_surface(surface.index(), desc)) [[unlikely]]
+    {
+        m_displaced_surfaces.destroy(surface);
+        return {};
+    }
+    return surface;
+}
+
+void Renderer::destroy_displaced_surface(DisplacedSurfaceId surface)
+{
+    EMBER_ASSERT(m_initialized && !m_in_frame);
+    if (!m_displaced_surfaces.contains(surface))
+    {
+        return;
+    }
+    m_backend.destroy_displaced_surface(surface.index());
+    m_displaced_surfaces.destroy(surface);
+}
+
+void Renderer::draw_displaced_surface(DisplacedSurfaceId surface, const Mat4& transform, const Material& material,
+                                      const Displacement& displacement)
+{
+    EMBER_ASSERT(m_initialized && m_in_frame);
+    EMBER_ASSERT_MSG(displacement_level(displacement.quads) < kDisplacementLevels,
+                     "a displaced surface's level is 1, 2, 4 or 8 quads a patch side, not %u",
+                     static_cast<u32>(displacement.quads));
+    if (!m_displaced_surfaces.contains(surface) || displacement_level(displacement.quads) >= kDisplacementLevels)
+    {
+        return;
+    }
+    add_draw(MeshKind::Displaced, surface.index(), transform, material, displacement);
 }
 
 f32 Renderer::display_aspect() const

@@ -1,0 +1,279 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: displace.vusl
+// Brief: Displace (R6, D-66): one patch of a displaced surface (renderer::DisplacementImage), its
+//        points moved out along the surface's normal, the normal rebuilt from their gradients, lit
+//        per vertex and projected once, then drawn in each of the material's passes (up to three)
+//        by kicking every output window again behind that pass's GS state.
+//
+// A batch is the draw's header (lit_draw.vush's Draw, then the surface's Shape: the same for every
+// patch of the draw), the patch's head (its first point's position and ST, its side, its count,
+// whether it is a list), then the patch's points as ember-tex baked them, side x side of them row
+// by row, each four s16 lanes UNPACKed V4_16 (height, gradient along u, gradient along v, 0),
+// which itof15 reads as value / 32768. A point at grid (i, j) of the patch is
+//
+//   base   = origin + step_u * i + step_v * j
+//   pos    = base + displace * height                       displace = normal * the draw's height
+//   normal = normalize(normal + slope_u * gu + slope_v * gv) slope_u = -tangent * height / side
+//                                                                       * gradient_scale, ...
+//
+// (renderer/displacement.hpp's reference, which the PC's displaced.vert computes too), then lit
+// (lit_draw.vush) and projected as StaticLit projects. Rows are projected one at a time into two
+// rows of Projected after the points, so a point is projected once and each row of quads goes out
+// from the row before and its own.
+//
+// A strip patch (every point inside the guard band, judged by the EE on the patch's bounds) sends
+// each row of quads as one triangle strip, top and bottom points alternating, its first two
+// vertices with ADC set (XYZ3: no drawing kick), which starts the next strip in the same packet
+// without a GIF tag of its own; the passes' PRIM is TRISTRIP (LINESTRIP in wire mode). A list patch
+// splits each quad into StaticLit's two triangles, the same diagonal, sent, rejected or clipped
+// by their corners' clip flags; its passes' PRIM is TRIANGLE (the EE writes it), so the clipper's
+// fans draw as they do in StaticLit. A window that closes is kicked once a pass behind that pass's
+// A+D block (lit_draw.vush), and the null tag kicked last holds the program until the last kick
+// has left VU memory.
+// ================================================================================================
+
+#pragma program(Displace)
+#include "windows.vush"
+#include "clipper.vush"
+#include "lit_draw.vush"
+
+// The surface, in the draw's model space: the same for every patch of the draw.
+struct Shape
+{
+    vec4 displace;  // xyz: the normal times the draw's height (a point moves this times its height)
+    vec4 slope_u;   // xyz: added to the normal per unit of the gradient along u
+    vec4 slope_v;   // xyz: ...along v
+    vec4 normal;    // xyz: the surface's unit normal
+    vec4 step_u;    // xyz: from a point to the next along u (towards +tangent)
+    vec4 step_v;    // xyz: ...along v (down the image: towards -bitangent)
+    vec4 st_step_u; // xy: ST from a point to the next along u
+    vec4 st_step_v; // xy: ...along v
+};
+
+// A point of the row moved out, before it is lit and projected in its place (a Projected's four
+// qwords).
+struct Shaped
+{
+    vec3 pos;
+    float pad0;
+    vec3 normal;
+    float pad1;
+    vec2 st;
+    vec2 pad2;
+    qword pad3;
+};
+
+// A point as ember-tex bakes it: height, gradient along u, gradient along v, 0.
+struct Point
+{
+    layout(unpack = v4_16) ivec4 value;
+};
+
+// The batch at XTOP: the draw's header, the surface, the patch's two qwords (where its first point
+// is, its size and how it is sent), its points, then room for two rows of projected points
+// (2 x side, 4 qwords each; the EE sizes the half for it).
+struct Batch
+{
+    Draw draw;
+    Shape shape;
+    vec3 origin;                  // the patch's first point before displacement
+    layout(lane = w) int16 list;  // 0: strips; else triangles, judged and clipped
+    vec2 st;                      // its first point's ST
+    layout(lane = z) int16 side;  // points along each side: quads + 1, 2 to 9
+    layout(lane = w) int16 count; // side x side
+    Point points[count];
+    Projected rows[];
+};
+
+// The free qwords between the frame constants and the double buffer, where the program keeps
+// values that do not fit in its registers.
+struct WorkArea
+{
+    qword q[24];
+};
+
+// A strip vertex from its projected point: ST with Q, the colour, XYZ2 with `adc` (0x8000: no
+// drawing kick, the first two of a strip).
+void strip_corner(ref<WindowVertex> to, ref<Projected> point, int16 adc)
+{
+    ref<Sent> sent           = ref<Sent>(point);
+    ref<WindowCorner> corner = ref<WindowCorner>(to);
+    corner.st                = sent.stq;
+    corner.rgbaq             = sent.rgba;
+    corner.xyz               = point.xyz;
+    corner.adc               = adc;
+}
+
+// Closes the window and opens the next when fewer than `need` vertices are left in it.
+void make_room(inout Frame frame, inout Windows windows, inout Draw draw, inout ref<WindowVertex> cursor,
+               inout int16 room, qword tag, int16 need)
+{
+    if (room < need)
+    {
+        close_window_passes(frame, windows, draw, room);
+        cursor = open_window(frame, windows, tag);
+        room   = kWindowVertices;
+    }
+}
+
+// A triangle of a list patch: sent whole when inside, dropped when every corner is outside one
+// plane, else clipped. Room for the most a clipped triangle fans out to: five planes leave at most
+// eight corners, six triangles.
+void list_triangle(inout Frame frame, inout Windows windows, inout Draw draw, inout ref<WindowVertex> cursor,
+                   inout int16 room, qword tag, ref<Projected> a, ref<Projected> b, ref<Projected> c)
+{
+    make_room(frame, windows, draw, cursor, room, tag, 18);
+
+    int16 fa = a.flags;
+    int16 fb = b.flags;
+    int16 fc = c.flags;
+
+    if ((fa | fb | fc) == 0)
+    {
+        list_corner(cursor[0], a);
+        list_corner(cursor[1], b);
+        list_corner(cursor[2], c);
+        cursor += 3;
+        room -= 3;
+    }
+    else if ((fa & fb & fc) == 0)
+    {
+        clip_triangle(cursor, room, a, b, c);
+    }
+}
+
+void main(layout(address = 0) inout Frame frame,
+          layout(xtop, vif_base = 40, vif_offset = 306) inout Batch batch,
+          layout(address = 652) inout Windows windows,
+          layout(address = 16, spill) inout WorkArea work)
+{
+    // Few VI values live through the rows: the clipper's calls leave VI02-VI09 to its callers, and
+    // the lit loop needs its own. The patch's sizes are read again where they are used, the rows
+    // and the points walk by address, and the previous row is the other of the two.
+    qword tag                = frame.window_tag;
+    ref<WindowVertex> cursor = open_window(frame, windows, tag);
+    int16 room               = kWindowVertices;
+
+    ref<Point> point = ref<Point>(batch.points);
+    int16 current    = int16(ref<Projected>(batch.rows));
+    vec3 row_base    = batch.origin;
+    vec2 row_st      = batch.st;
+
+    do
+    {
+        // A row of projected points is 4 x side qwords; the two rows' addresses sum to this.
+        int16 side       = batch.side;
+        int16 strip      = side + side; // a strip's vertices
+        int16 row_qwords = strip + strip;
+        int16 row_end    = current + row_qwords;
+
+        // The row's points moved out and their normals rebuilt, into the row...
+        ref<Shaped> shaped = ref<Shaped>(batch.rows, current);
+        vec3 base          = row_base;
+        vec2 st            = row_st;
+        do
+        {
+            vec4 lanes    = itof15(point.value);
+            shaped.pos    = base + batch.shape.displace.xyz * lanes.x;
+            shaped.normal = normalize(batch.shape.normal.xyz + batch.shape.slope_u.xyz * lanes.y +
+                                      batch.shape.slope_v.xyz * lanes.z);
+            shaped.st     = st;
+
+            shaped += 1;
+            point += 1;
+            base = base + batch.shape.step_u.xyz;
+            st   = st + batch.shape.st_step_u.xy;
+        } while (int16(shaped) < row_end);
+
+        // ...then lit and projected in place, as StaticLit's phase 1 does: two loops, so neither
+        // needs more registers than VU1 has (the displacement's vectors and the lights' together
+        // do not fit).
+        ref<Projected> projected_point = ref<Projected>(batch.rows, current);
+        do
+        {
+            ref<Shaped> in_point = ref<Shaped>(projected_point);
+            vec3 pos             = in_point.pos;
+            vec3 normal          = in_point.normal;
+            vec2 point_st        = in_point.st;
+            vec3 lit             = light_vertex(batch.draw, pos, normal);
+
+            // 1e-20 in w: a w of any real size absorbs it, but one that cancels to exactly 0 (a
+            // point in the eye's plane) keeps Q = 1 / w finite.
+            vec4 clip_pos = vec4(pos, 1.0) * batch.draw.model_view_projection;
+            clip_pos.w    = clip_pos.w + 1.0e-20;
+
+            // Clamped, then rounded to the nearest by ftoi0's truncation (lighting.hpp); the
+            // material scale holds the white vertex colour.
+            vec4 shaded = clamp(vec4(lit, 1.0) * batch.draw.material, 0.0, 255.0) + 0.5;
+
+            clipflags judged = clipw(clip_pos.xyz * frame.clip_scale, clip_pos.w);
+            float q          = 1.0 / clip_pos.w;
+            vec3 projected   = frame.gs_offset + clip_pos.xyz * q * frame.gs_scale;
+
+            projected_point.clip  = clip_pos;
+            projected_point.xyz   = ftoi4(projected);
+            projected_point.flags = clipbits(judged);
+            projected_point.rgba  = ftoi0(shaded);
+            projected_point.stq   = vec4(point_st * q, q, 0.0);
+            projected_point += 1;
+        } while (int16(projected_point) < row_end);
+
+        // The first row only fills the ring; each after sends the row of quads between the row
+        // before (top) and this one (bottom).
+        int16 first_row = int16(ref<Projected>(batch.rows));
+        int16 previous  = first_row + first_row + row_qwords - current;
+        if (int16(point) != int16(ref<Point>(batch.points)) + side)
+        {
+            ref<Projected> top    = ref<Projected>(batch.rows, previous);
+            ref<Projected> bottom = ref<Projected>(batch.rows, current);
+
+            if (batch.list == 0)
+            {
+                make_room(frame, windows, batch.draw, cursor, room, tag, strip);
+
+                strip_corner(cursor, top, 0x8000);
+                strip_corner(cursor + 1, bottom, 0x8000);
+                cursor += 2;
+                ref<Projected> top_end = ref<Projected>(batch.rows, previous + row_qwords);
+                top += 1;
+                while (top < top_end)
+                {
+                    bottom += 1;
+                    strip_corner(cursor, top, 0);
+                    strip_corner(cursor + 1, bottom, 0);
+                    cursor += 2;
+                    top += 1;
+                }
+                room -= strip;
+            }
+            else
+            {
+                // The row's triangles are the strip's: each the next corner and the two before it,
+                // so a walk of (a, b) with c = a + 1 gives top, bottom, next top, then bottom, next
+                // top, next bottom: the diagonal the strip has. The last triangle's a is the
+                // bottom row's second last point; the walk ends when a reaches the top row's last.
+                ref<Projected> a     = top;
+                ref<Projected> b     = bottom;
+                ref<Projected> a_end = ref<Projected>(batch.rows, previous + row_qwords - 4);
+                do
+                {
+                    ref<Projected> c = a + 1;
+                    list_triangle(frame, windows, batch.draw, cursor, room, tag, a, b, c);
+                    a = b;
+                    b = c;
+                } while (a != a_end);
+            }
+        }
+
+        current  = previous;
+        row_base = row_base + batch.shape.step_v.xyz;
+        row_st   = row_st + batch.shape.st_step_v.xy;
+    } while (int16(point) < int16(ref<Point>(batch.points)) + batch.count);
+
+    close_window_passes(frame, windows, batch.draw, room);
+
+    // A patch may kick no window: the null tag still ends the program only once the last kick is out.
+    xgkick(frame.null_tag);
+}

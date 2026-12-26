@@ -219,6 +219,15 @@ texel, and 256 k-means normals with an index a texel, written as
 `<bin>/material/bricks.material.{cpp,hpp}` defining `ember::material::kBricks`, a
 `renderer::MaterialImage` (D-64). About 1.8 MB of generated C++ a 512 x 512 material.
 
+**Displacement maps.** `ember_add_displacement(<target> NAME Bricks HEIGHT <file> [SIZE 512]
+[DEPTH 0.06] [EDGE_FADE 0.0625] [PUBLIC])` (`cmake/EmberTex.cmake`) runs `ember-tex displacement`
+when the height map or the tool changes: a surface's height-map points at four levels (1, 2, 4 and 8
+quads a patch side, 8 x 8 patches), each point its height and two gradients as V4_16, the heights
+fading to 0 over EDGE_FADE of the side; and the relief those points leave out at SIZE x SIZE, as 256
+k-means normals made at DEPTH (the displacement at height 1 over the side) with an index a texel.
+It writes `<bin>/displacement/bricks.displacement.{cpp,hpp}` defining `ember::displacement::kBricks`,
+a `renderer::DisplacementImage` (D-66): about 1.1 MB of generated C++ at 512.
+
 **Asset cooking.** `ember_cook_assets(TARGET game SOURCE assets/ OUTPUT build/cooked/)` runs
 `ember-cook` incrementally ([tools.md](tools.md)).
 

@@ -2,19 +2,19 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: main.rs
-// Brief: ember-tex's command line: `splash` (cmake/EmberSplash.cmake) and `material`
-//        (cmake/EmberTex.cmake), each baking C++ sources the build compiles in.
+// Brief: ember-tex's command line: `splash` (cmake/EmberSplash.cmake), `material` and
+//        `displacement` (cmake/EmberTex.cmake), each baking C++ sources the build compiles in.
 // ================================================================================================
 
 use anyhow::{Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
-use ember_tex::{decode, material, splash};
+use ember_tex::{decode, displacement, material, splash};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
     name = "ember-tex",
-    about = "Ember's image baker: the boot splash and materials"
+    about = "Ember's image baker: the boot splash, materials and displacement maps"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -27,6 +27,8 @@ enum Command {
     Splash(SplashArgs),
     /// A colour map and a NormalGL map into a material source file.
     Material(MaterialArgs),
+    /// A height map into a displacement source file (points at four levels, and the relief).
+    Displacement(DisplacementArgs),
 }
 
 #[derive(Args)]
@@ -72,6 +74,34 @@ struct MaterialArgs {
     #[arg(long, default_value_t = 512)]
     size: usize,
     /// Also write <stem>.color.png and <stem>.normals.png here.
+    #[arg(long)]
+    preview_dir: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct DisplacementArgs {
+    /// The height map (PNG, JPEG or TGA; its first channel, black low).
+    #[arg(long)]
+    height: PathBuf,
+    /// The map's name, PascalCase: the symbol is ember::displacement::k<Name>.
+    #[arg(long)]
+    name: String,
+    /// Where <stem>.displacement.cpp and .hpp go.
+    #[arg(long)]
+    output_dir: PathBuf,
+    /// The generated files' name, snake_case.
+    #[arg(long)]
+    stem: String,
+    /// The relief map's width and height: a power of two from 128 to 1024.
+    #[arg(long, default_value_t = 512)]
+    size: usize,
+    /// The displacement at height 1 over the surface's side, for the relief's normals.
+    #[arg(long, default_value_t = 0.06)]
+    depth: f64,
+    /// The share of the side over which heights fade to 0 at the borders (0 to 0.5).
+    #[arg(long, default_value_t = 0.0625)]
+    edge_fade: f64,
+    /// Also write <stem>.relief.png and <stem>.heights.png here.
     #[arg(long)]
     preview_dir: Option<PathBuf>,
 }
@@ -167,11 +197,32 @@ fn run_material(args: &MaterialArgs) -> Result<()> {
     Ok(())
 }
 
+fn run_displacement(args: &DisplacementArgs) -> Result<()> {
+    check_names(&args.name, &args.stem)?;
+    let height = decode::read(&args.height)?;
+
+    let baked = displacement::bake(&height, args.size, args.depth, args.edge_fade)?;
+    displacement::write_sources(
+        &args.output_dir,
+        &displacement::DisplacementOut {
+            name: &args.name,
+            stem: &args.stem,
+            height_file: &file_name(&args.height),
+            displacement: &baked,
+        },
+    )?;
+    if let Some(dir) = &args.preview_dir {
+        displacement::write_previews(dir, &args.stem, &baked)?;
+    }
+    Ok(())
+}
+
 fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     let result = match &cli.command {
         Command::Splash(args) => run_splash(args),
         Command::Material(args) => run_material(args),
+        Command::Displacement(args) => run_displacement(args),
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

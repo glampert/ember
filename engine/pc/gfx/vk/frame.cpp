@@ -17,7 +17,7 @@ namespace
 {
 
 // A frame's descriptors: the present pass's, the sprites' (a set per change of images), and one
-// a static mesh pass (three images and the draw's uniforms): renderer::kMaxStaticMeshDraws draws
+// a static mesh pass (three images and the draw's uniforms): renderer::kMaxMeshDraws draws
 // of three passes, and the 2D on top.
 constexpr u32 kFrameDescriptorSets = 1024;
 constexpr u32 kFrameCombinedSamplers = 3 * kFrameDescriptorSets;

@@ -103,6 +103,7 @@ struct Config
     u16 max_textures = 128;
     u16 max_palettes = 32;
     u16 max_static_meshes = 64;
+    u16 max_displaced_surfaces = 16;
 };
 
 // ---- 2D Canvas  --------------------------------------------------------------------------------
@@ -265,6 +266,36 @@ struct StaticMeshDesc
 struct StaticMeshRecord;
 using StaticMeshId = Handle<StaticMeshRecord>;
 
+// ---- 3D: displaced surfaces (R6, D-66; rendering.md §2.6) --------------------------------------
+
+struct DisplacementImage; // renderer/displacement_image.hpp
+
+// A flat square surface moved out along its normal by a baked height map (VU1's Displace on the
+// PS2, displaced.vert on the PC): `frame` its axes (u along the tangent, v down the image, towards
+// -bitangent), `centre` its middle, `half_extent` from the centre to each edge, all in model
+// space; its texture coordinates go from 0 to 1 across it, as make_cube_face's do. The image is
+// borrowed until destroy_displaced_surface returns.
+struct DisplacedSurfaceDesc
+{
+    const DisplacementImage* image = nullptr;
+    TangentFrame frame = {};
+    Vec3 centre = {};
+    f32 half_extent = 1.0f;
+};
+
+struct DisplacedSurfaceRecord;
+using DisplacedSurfaceId = Handle<DisplacedSurfaceRecord>;
+
+// How a displaced surface is drawn: `height` in model units at a point's height 1 (0: flat),
+// `quads` along each side of a patch (the level: 1, 2, 4 or 8), and `wire` for the triangle strips'
+// edges as lines in the material's first pass alone.
+struct Displacement
+{
+    f32 height = 0.0f;
+    u8 quads = 8;
+    bool wire = false;
+};
+
 // A camera: its view matrix (math::look_at) and projection. An aspect of 0 takes
 // Renderer::display_aspect(). The near plane is at least kMinNear (the PS2 clipper's limit,
 // gfx::vu::kClipMinNear), on both platforms alike.
@@ -336,8 +367,8 @@ struct Material
     Color color = Color::opaque(255, 255, 255);          // modulates the light (native scale)
 };
 
-// The static mesh draws a frame holds.
-constexpr u32 kMaxStaticMeshDraws = 256;
+// The 3D draws a frame holds: static meshes and displaced surfaces together.
+constexpr u32 kMaxMeshDraws = 256;
 
 // ---- A frame, as the backend consumes it (engine-internal) -------------------------------------
 
@@ -382,12 +413,21 @@ struct DrawPass
     u8 fix = 128;
 };
 
-struct DrawStaticMesh
+enum class MeshKind : u8
 {
+    Static,    // a static mesh (StaticLit)
+    Displaced, // a displaced surface (Displace)
+};
+
+// A 3D draw: a static mesh or a displaced surface (its index in the backend), in call order.
+struct DrawMesh
+{
+    MeshKind kind = MeshKind::Static;
     u32 mesh = 0;
     Mat4 transform;
     FixedArray<DrawPass, kMaxMaterialPasses> passes; // at least one
     Color color;
+    Displacement displacement; // MeshKind::Displaced
 };
 
 struct FrameData
@@ -398,7 +438,7 @@ struct FrameData
     // convention, D-39), the lights, the draws.
     Mat4 view_projection = Mat4::identity();
     const Lights* lights = nullptr;
-    std::span<const DrawStaticMesh> draws;
+    std::span<const DrawMesh> draws;
 
     // 2D, drawn over the 3D, never depth tested.
     std::span<const CanvasVertex> vertices; // triangle lists: multiples of 3

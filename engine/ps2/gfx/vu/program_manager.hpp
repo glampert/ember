@@ -34,6 +34,7 @@ enum class Program : u8
     Passthrough,     // passthrough.vusl: a GIF packet kicked as it is
     CanvasTriangles, // canvas_triangles.vusl: renderer::Canvas's triangles
     StaticLit,       // static_lit.vusl: a static mesh's batch, lit per vertex, clipped, up to 3 passes
+    Displace,        // displace.vusl: a displaced surface's patch, displaced, lit, strips or clipped, up to 3 passes
     Count
 };
 

@@ -54,6 +54,7 @@ struct PipelineDesc
     u32 vertex_stride = 0;
     std::span<const VertexAttribute> attributes;
     VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    bool primitive_restart = false; // a strip topology's indexed draws restart at the all-ones index
 
     Blend blend = Blend::Opaque;
 

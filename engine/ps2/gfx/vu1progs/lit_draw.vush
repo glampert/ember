@@ -1,0 +1,99 @@
+// ================================================================================================
+// Ember Engine: A PlayStation 2 Game Engine
+// License: MIT OR Apache-2.0
+// File: lit_draw.vush
+// Brief: What the lit 3D programs share (StaticLit, Displace): a draw's header (the transform, the
+//        lights in its model space, the material's colour scale and the passes' A+D blocks; the
+//        EE's vu::StaticLitDraw), renderer/lighting.hpp's per-vertex formula, which the PC's
+//        lighting.glsl computes too, and the output windows kicked once a pass:
+//
+//   lit = ground + sky_delta * (dot(n, up) * 0.5 + 0.5) + directional * max(0, dot(n, to_light))
+//       + sum of point colour * max(0, dot(n, d)) * rsqrt(|d|²) * max(0, 1 - |d|² / r²)
+//   rgba = clamp(vec4(lit, 1) * colour * material, 0, 255), rounded to the nearest
+// ================================================================================================
+#pragma once
+
+#include "windows.vush"
+
+// A point light in the draw's model space; a light that is not there is black.
+struct PointLight
+{
+    vec4 position; // xyz; w: 1 / r²
+    vec4 color;    // xyz, 1.0 = full
+};
+
+// A pass's GS state: an A+D packet (its tag NLOOP 7 with EOP, then seven register writes: TEX0,
+// TEX1, CLAMP, ALPHA, TEST, ZBUF, PRIM).
+struct PassState
+{
+    qword tag;
+    qword regs[7];
+};
+
+// The draw's header, the same for every batch of the draw (vu::LitDraw on the EE).
+struct Draw
+{
+    layout(row_major) mat4 model_view_projection; // the rows, the guard band's screen scale applied
+    vec4 up;                                      // world +y in model space (xyz)
+    vec4 ground;                                  // the hemisphere's colours (xyz, 1.0 = full)
+    vec4 sky_delta;                               // sky - ground
+    vec4 to_light;                                // towards the directional light (xyz, unit)
+    vec4 directional;                             // its colour
+    PointLight points[4];
+    vec4 material; // lit * colour * this = the GS colour: material * 128 / 255², alpha / opaque²
+    layout(lane = w) int16 pass_count; // 1 to 3
+    PassState passes[3];
+};
+
+// The light a vertex at `pos` with unit normal `normal` (model space) gets, 1.0 = full.
+vec3 light_vertex(in Draw draw, vec3 pos, vec3 normal)
+{
+    float facing_up = dot(normal, draw.up.xyz) * 0.5 + 0.5;
+    vec3 lit        = draw.ground.xyz + draw.sky_delta.xyz * facing_up;
+    lit             = lit + draw.directional.xyz * max(dot(normal, draw.to_light.xyz), 0.0);
+
+#pragma unroll
+    for (PointLight light : draw.points)
+    {
+        vec3 d            = light.position.xyz - pos;
+        float distance_sq = dot(d, d);
+        float falloff     = max(1.0 - distance_sq * light.position.w, 0.0);
+        float facing      = max(dot(normal, d), 0.0) * rsqrt(distance_sq);
+        lit               = lit + light.color.xyz * (facing * falloff);
+    }
+    return lit;
+}
+
+// A corner of a triangle wholly inside: its phase 1 qwords as they are (XYZ2's w, the clip flags,
+// is 0).
+void list_corner(out WindowVertex to, ref<Projected> vertex)
+{
+    ref<Sent> sent = ref<Sent>(vertex);
+    to.st          = sent.stq;
+    to.rgbaq       = sent.rgba;
+    to.xyz         = sent.xyz;
+}
+
+// Closes the window: kicked once a pass, each kick behind the pass's GS state. An empty window is
+// not sent.
+void close_window_passes(inout Frame frame, inout Windows windows, inout Draw draw, int16 room)
+{
+    int16 written = kWindowVertices - room;
+    if (written != 0)
+    {
+        ref<Window> window = finish_window(frame, windows, written);
+        int16 passes       = draw.pass_count;
+        xgkick(draw.passes[0]);
+        xgkick(window);
+        if (passes > 1)
+        {
+            xgkick(draw.passes[1]);
+            xgkick(window);
+        }
+        if (passes > 2)
+        {
+            xgkick(draw.passes[2]);
+            xgkick(window);
+        }
+    }
+}

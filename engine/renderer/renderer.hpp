@@ -49,6 +49,11 @@ struct StaticMeshRecord
     u32 index_count = 0;
 };
 
+struct DisplacedSurfaceRecord
+{
+    DisplacedSurfaceDesc desc;
+};
+
 // 2D drawing in pixels, in the order it is recorded. Records into fixed storage until the frame
 // ends; past a capacity (kMaxCanvasVertices, kMaxCanvasSprites, kMaxCanvasCommands) drawing is
 // dropped with one warning per frame.
@@ -182,8 +187,24 @@ public:
 
     // Draws a static mesh in the frame (3D draws go before the canvas, in call order). A pass whose
     // texture is gone, or indexed without a live palette, draws the lit colour. Up to
-    // kMaxStaticMeshDraws a frame; past that, dropped with one warning a frame.
+    // kMaxMeshDraws a frame; past that, dropped with one warning a frame.
     void draw_static_mesh(StaticMeshId mesh, const Mat4& transform, const Material& material);
+
+    // ---- 3D: displaced surfaces (R6, D-66; rendering.md §2.6) ----
+
+    // A displaced surface: a baked DisplacementImage (borrowed until destroy_displaced_surface
+    // returns) over a flat square in model space. Invalid (logged) when the image is missing or
+    // malformed, the extent is not positive, or the surfaces are all taken. Outside a frame.
+    DisplacedSurfaceId create_displaced_surface(const DisplacedSurfaceDesc& desc);
+    void destroy_displaced_surface(DisplacedSurfaceId surface); // outside a frame
+    bool displaced_surface_valid(DisplacedSurfaceId surface) const { return m_displaced_surfaces.contains(surface); }
+
+    // Draws a displaced surface in the frame, with the 3D draws in call order: its points moved out
+    // by `displacement.height` at `displacement.quads` quads a patch side (1, 2, 4 or 8), lit per
+    // point as a static mesh's vertices are, the material's passes as a static mesh's (wire: the
+    // first pass's strips as lines). Shares draw_static_mesh's kMaxMeshDraws.
+    void draw_displaced_surface(DisplacedSurfaceId surface, const Mat4& transform, const Material& material,
+                                const Displacement& displacement);
 
     // The camera and lights the frame's draws use; both keep their values across frames.
     void set_camera(const Camera& camera);
@@ -207,6 +228,10 @@ private:
     // The canvas's sprites with their handles resolved, for the backend.
     void resolve_sprites();
 
+    // A 3D draw with its material's handles resolved; false when the frame's draws are full.
+    bool add_draw(MeshKind kind, u32 mesh, const Mat4& transform, const Material& material,
+                  const Displacement& displacement);
+
     Backend m_backend;
     Canvas m_canvas;
     FixedArray<DrawSprite, kMaxCanvasSprites> m_draw_sprites;
@@ -214,10 +239,11 @@ private:
     Pool<TextureRecord> m_textures;
     Pool<PaletteRecord> m_palettes;
     Pool<StaticMeshRecord> m_static_meshes;
+    Pool<DisplacedSurfaceRecord> m_displaced_surfaces;
 
     Camera m_camera;
     Lights m_lights;
-    FixedArray<DrawStaticMesh, kMaxStaticMeshDraws> m_draws;
+    FixedArray<DrawMesh, kMaxMeshDraws> m_draws;
     bool m_draws_overflowed = false;
 
     bool m_font_live[kMaxFonts] = {};

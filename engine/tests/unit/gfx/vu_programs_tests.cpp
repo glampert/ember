@@ -10,6 +10,9 @@
 //          behind the eye sends nothing; one across the near plane and one across the guard band
 //          come out as the fan an EE copy of the clipper's algorithm gives, every corner inside the
 //          band; and the guard band one draws where it should (VRAM probes).
+//        - Displace: a patch sent as strips (ADC on each strip's first two vertices) and as triangles
+//          is the reference's points, projected; a finest patch fills windows in turn; a patch
+//          across the near plane comes out as the clipper's fans of its two triangles.
 //        - CanvasTriangles: two batches back to back with no FLUSH land in the two double-buffer
 //          halves, each mapped by the frame's canvas mapping.
 //        - Passthrough: a SPRITE in an A+D packet reaches the GS (VRAM probes).
@@ -26,11 +29,15 @@
     #include "ember/engine/ps2/gfx/gs/gif.hpp"
     #include "ember/engine/ps2/gfx/gs/registers.hpp"
     #include "ember/engine/ps2/gfx/vif/vif.hpp"
+    #include "ember/engine/ps2/gfx/vu/displace.hpp"
     #include "ember/engine/ps2/gfx/vu/frame_constants.hpp"
     #include "ember/engine/ps2/gfx/vu/layout.hpp"
     #include "ember/engine/ps2/gfx/vu/programs.hpp"
     #include "ember/engine/ps2/gfx/vu/static_lit.hpp"
+    #include "ember/engine/ps2/sys/sync.hpp"
+    #include "ember/engine/renderer/displacement.hpp"
     #include "ember/engine/renderer/lighting.hpp"
+    #include "ember/engine/tests/unit/renderer/displacement_fixture.hpp"
 
     #include <bit>
     #include <cstring>
@@ -386,6 +393,76 @@ void check_static_triangle(test::Context& ember_ctx, const TestVertex* triangle,
     EMBER_CHECK_EQ(vu1_int16(7, 1), -static_cast<s32>(vu::kWindowQwords));
 }
 
+// ---- Displace's input and the EE reference -----------------------------------------------------
+
+static test_fixtures::TestDisplacement s_displacement;
+
+f32 half_height(f32 /*u*/, f32 /*v*/)
+{
+    return 0.5f;
+}
+
+f32 ramp_height(f32 u, f32 /*v*/)
+{
+    return u;
+}
+
+// A surface facing the camera (+z), half extent 1, at `centre`.
+renderer::DisplacedSurfaceDesc facing_camera(const Vec3& centre)
+{
+    const renderer::TangentFrame frame = { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+    return { &s_displacement.image, frame, centre, 1.0f };
+}
+
+// A head lit to exactly 1.0 (ground 1, nothing else) with a material scale that makes the white
+// point white (255, alpha 128: Color::opaque's), one opaque untextured pass with the PRIM `send`
+// takes.
+void displace_head(const Rig& rig, vu::DisplaceHead& head, const renderer::DisplacedShape& shape, vu::PatchSend send,
+                   u32 px, u32 py)
+{
+    renderer::ModelLights lights;
+    lights.up = { 0.0f, 1.0f, 0.0f };
+    lights.ground = { 1.0f, 1.0f, 1.0f };
+    vu::set_static_lit_draw(head.draw, rig.frame.view_projection, lights, { 255.0f, 255.0f, 255.0f, 128.0f });
+
+    vu::StaticLitPassRegisters pass;
+    pass.alpha = vu::static_lit_alpha(renderer::PassBlend::Opaque, 128);
+    pass.test = gs::test({ .depth = gs::ZTest::GEqual });
+    pass.zbuf = rig.device.depth_register(true);
+    pass.prim = vu::displace_prim(false, renderer::PassBlend::Opaque, send, false);
+    vu::set_static_lit_pass(head.draw, 0, pass);
+
+    vu::set_displace_shape(head.shape, shape);
+    vu::set_displace_patch(head.patch, shape, px, py, send == vu::PatchSend::Triangles);
+}
+
+// The patch behind its head: the head unpacked at TOPS, the points REF'd as the backend sends them.
+void draw_patch(dma::DisplayList& list, u32 entry, const vu::DisplaceHead& head, const renderer::DisplacedShape& shape,
+                u32 px, u32 py)
+{
+    const std::span<Qword> out =
+        list.unpack(vif::UnpackFormat::V4_32, vu::kDisplaceHeadQwords, 0, vif::kNop, vif::UnpackAddress::AddTops);
+    std::memcpy(static_cast<void*>(out.data()), &head, sizeof(head));
+
+    const u32 quads = shape.quads;
+    const u32 stride = renderer::displacement_patch_stride(quads);
+    const std::span<const renderer::DisplacementPoint> points =
+        s_displacement.image.levels[renderer::displacement_level(quads)];
+    sys::write_back(points);
+    list.ref(points.data() + (py * renderer::kDisplacementPatches + px) * stride, stride / 2, vif::kNop,
+             vif::unpack(vif::UnpackFormat::V4_16, renderer::displacement_patch_points(quads), vu::kDisplaceHeadQwords,
+                         vif::UnpackAddress::AddTops));
+    list.mscal(entry);
+}
+
+// The patch's point at (i, j) of it (0 to quads), as the reference has it, white.
+TestVertex patch_point(const renderer::DisplacedShape& shape, u32 px, u32 py, u32 i, u32 j)
+{
+    const renderer::DisplacedVertex v =
+        renderer::displace_point(shape, s_displacement.image, px * shape.quads + i, py * shape.quads + j);
+    return { v.position, v.st.x, v.st.y };
+}
+
 // ---- VRAM probes -------------------------------------------------------------------------------
 
 struct Capture
@@ -570,6 +647,138 @@ EMBER_TEST(VuStaticLit, EachPassKicksTheWindowAgain)
         EMBER_CHECK(capture.is(320, 260, static_cast<u8>(60 * times), static_cast<u8>(30 * times),
                                static_cast<u8>(10 * times)));
         EMBER_CHECK(capture.is(100, 100, 0, 0, 0));
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Displace
+
+EMBER_TEST(VuDisplace, StripPatchIsProjected)
+{
+    Rig rig;
+    EMBER_REQUIRE(rig.ok);
+    vu::set_view_projection(rig.frame, test_view_projection(), vu::viewport(rig.device));
+
+    // A level 1 patch: one row of one quad, sent as one strip of four vertices.
+    s_displacement.build(half_height, 0.0f, 0.0f, 1.0f);
+    const renderer::DisplacedShape shape = renderer::displaced_shape(facing_camera({ 0.0f, 0.0f, -4.0f }), 0.4f, 1);
+    vu::DisplaceHead head;
+    displace_head(rig, head, shape, vu::PatchSend::Strips, 2, 5);
+
+    dma::DisplayList& list = rig.begin();
+    const u32 entry = rig.programs.bind(list, vu::Program::Displace);
+    draw_patch(list, entry, head, shape, 2, 5);
+    rig.send();
+
+    GsVertex got[8];
+    EMBER_REQUIRE(read_window(vu::kWindowsAddress, got, 8) == 4);
+    const u32 order[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 } }; // (i, j): top, bottom, top, bottom
+    for (u32 k = 0; k < 4; ++k)
+    {
+        check_vertex(ember_ctx, got[k],
+                     project(rig.frame, seed(rig.frame, patch_point(shape, 2, 5, order[k][0], order[k][1]))));
+        EMBER_CHECK_EQ(got[k].adc, k < 2);
+    }
+}
+
+EMBER_TEST(VuDisplace, TrianglePatchSendsTheStripsTriangles)
+{
+    Rig rig;
+    EMBER_REQUIRE(rig.ok);
+    vu::set_view_projection(rig.frame, test_view_projection(), vu::viewport(rig.device));
+
+    s_displacement.build(half_height, 0.0f, 0.0f, 1.0f);
+    const renderer::DisplacedShape shape = renderer::displaced_shape(facing_camera({ 0.0f, 0.0f, -4.0f }), 0.4f, 1);
+    vu::DisplaceHead head;
+    displace_head(rig, head, shape, vu::PatchSend::Triangles, 6, 1);
+
+    dma::DisplayList& list = rig.begin();
+    const u32 entry = rig.programs.bind(list, vu::Program::Displace);
+    draw_patch(list, entry, head, shape, 6, 1);
+    rig.send();
+
+    // The strip's diagonal: (top 0, bottom 0, top 1), then (bottom 0, top 1, bottom 1).
+    GsVertex got[8];
+    EMBER_REQUIRE(read_window(vu::kWindowsAddress, got, 8) == 6);
+    const u32 order[6][2] = { { 0, 0 }, { 0, 1 }, { 1, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 } };
+    for (u32 k = 0; k < 6; ++k)
+    {
+        check_vertex(ember_ctx, got[k],
+                     project(rig.frame, seed(rig.frame, patch_point(shape, 6, 1, order[k][0], order[k][1]))));
+        EMBER_CHECK(!got[k].adc);
+    }
+}
+
+EMBER_TEST(VuDisplace, FinestPatchFillsWindowsInTurn)
+{
+    Rig rig;
+    EMBER_REQUIRE(rig.ok);
+    vu::set_view_projection(rig.frame, test_view_projection(), vu::viewport(rig.device));
+
+    // Level 8: eight strips of 18 vertices, two to a 50-vertex window, so four windows: A, B, A, B.
+    s_displacement.build(ramp_height, 1.0f, 0.0f, 2.0f);
+    const renderer::DisplacedShape shape = renderer::displaced_shape(facing_camera({ 0.0f, 0.0f, -5.0f }), 0.3f, 8);
+    vu::DisplaceHead head;
+    displace_head(rig, head, shape, vu::PatchSend::Strips, 4, 4);
+
+    dma::DisplayList& list = rig.begin();
+    const u32 entry = rig.programs.bind(list, vu::Program::Displace);
+    draw_patch(list, entry, head, shape, 4, 4);
+    rig.send();
+
+    // The window state is back at A; B holds the last two strips, rows 6-7 and 7-8.
+    EMBER_CHECK_EQ(vu1_int16(7, 0), static_cast<s32>(vu::kWindowsAddress));
+    GsVertex got[50];
+    EMBER_REQUIRE(read_window(vu::kWindowsAddress + vu::kWindowQwords, got, 50) == 36);
+    for (u32 strip = 0; strip < 2; ++strip)
+    {
+        for (u32 i = 0; i <= 8; ++i)
+        {
+            for (u32 bottom = 0; bottom < 2; ++bottom)
+            {
+                const GsVertex& v = got[strip * 18 + i * 2 + bottom];
+                check_vertex(ember_ctx, v,
+                             project(rig.frame, seed(rig.frame, patch_point(shape, 4, 4, i, 6 + strip + bottom))));
+                EMBER_CHECK_EQ(v.adc, i == 0);
+            }
+        }
+    }
+}
+
+EMBER_TEST(VuDisplace, PatchAcrossTheNearPlaneIsClipped)
+{
+    Rig rig;
+    EMBER_REQUIRE(rig.ok);
+    vu::set_view_projection(rig.frame, test_view_projection(), vu::viewport(rig.device));
+
+    // Height u, moved out by 0.4 from z = -1.175: the patch from u = 0.375 to 0.5 runs from z =
+    // -1.025 (inside) to -0.975 (nearer than the near plane, 1), so both its triangles are cut.
+    s_displacement.build(ramp_height, 1.0f, 0.0f, 2.0f);
+    const renderer::DisplacedShape shape = renderer::displaced_shape(facing_camera({ 0.0f, 0.0f, -1.175f }), 0.4f, 1);
+    vu::DisplaceHead head;
+    displace_head(rig, head, shape, vu::PatchSend::Triangles, 3, 3);
+
+    dma::DisplayList& list = rig.begin();
+    const u32 entry = rig.programs.bind(list, vu::Program::Displace);
+    draw_patch(list, entry, head, shape, 3, 3);
+    rig.send();
+
+    const TestVertex first[3] = { patch_point(shape, 3, 3, 0, 0), patch_point(shape, 3, 3, 0, 1),
+                                  patch_point(shape, 3, 3, 1, 0) };
+    const TestVertex second[3] = { patch_point(shape, 3, 3, 0, 1), patch_point(shape, 3, 3, 1, 0),
+                                   patch_point(shape, 3, 3, 1, 1) };
+    GsVertex want[48];
+    u32 wanted = reference_fan(rig.frame, first, want);
+    wanted += reference_fan(rig.frame, second, want + wanted);
+    EMBER_CHECK(wanted > 6); // the near plane added corners
+
+    GsVertex got[50];
+    const u32 count = read_window(vu::kWindowsAddress, got, 50);
+    EMBER_REQUIRE(count == wanted);
+    for (u32 i = 0; i < count; ++i)
+    {
+        check_vertex(ember_ctx, got[i], want[i]);
+        EMBER_CHECK(!got[i].adc);
     }
 }
 
