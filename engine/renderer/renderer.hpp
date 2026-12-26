@@ -171,6 +171,7 @@ public:
     // image is borrowed, as a texture's pixels are. Outside a frame.
     FontId create_font(const FontImage& image);
     void destroy_font(FontId font);
+    bool font_valid(FontId font) const { return font.is_valid() && m_font_live[font.index]; }
 
     // The engine's own font (Terminus 16 Bold with a shadow), made at init: for overlays and
     // debug text in any game.
@@ -190,7 +191,7 @@ public:
     // kMaxMeshDraws a frame; past that, dropped with one warning a frame.
     void draw_static_mesh(StaticMeshId mesh, const Mat4& transform, const Material& material);
 
-    // ---- 3D: displaced surfaces (R6, D-66; rendering.md §2.6) ----
+    // ---- 3D: displaced surfaces (rendering.md §2.6) ----
 
     // A displaced surface: a baked DisplacementImage (borrowed until destroy_displaced_surface
     // returns) over a flat square in model space. Invalid (logged) when the image is missing or
@@ -205,6 +206,8 @@ public:
     // first pass's strips as lines). Shares draw_static_mesh's kMaxMeshDraws.
     void draw_displaced_surface(DisplacedSurfaceId surface, const Mat4& transform, const Material& material,
                                 const Displacement& displacement);
+
+    // ---- Camera/lighting ----
 
     // The camera and lights the frame's draws use; both keep their values across frames.
     void set_camera(const Camera& camera);
