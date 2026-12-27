@@ -220,4 +220,12 @@ private:
     Thread m_thread;
 };
 
+// The engine's own reader (D-68): game::run starts it when game::Config::async_reader or assets
+// ask for it, after fs::init, and stops it after the game's shutdown. Games, the asset manager and
+// fs-soak read through it; tests make readers of their own.
+bool init_async_reader(u32 max_requests, u32 max_files);
+void shutdown_async_reader();
+bool async_reader_initialized();
+AsyncReader& async_reader(); // started: an assert
+
 } // namespace ember::sys::fs

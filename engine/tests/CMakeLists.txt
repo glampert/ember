@@ -11,7 +11,10 @@
 ember_add_test_executable(ember-unit-tests
     SOURCES
         unit/assets/asset_id_tests.cpp
+        unit/assets/asset_manager_tests.cpp
         unit/assets/formats_tests.cpp
+        unit/assets/package_tests.cpp
+        unit/assets/read_plan_tests.cpp
         unit/bits_tests.cpp
         unit/compression/compression_tests.cpp
         unit/containers/array_tests.cpp
@@ -97,3 +100,7 @@ if(EMBER_PC_RENDERER_VK)
     target_sources(ember-unit-tests PRIVATE unit/gfx/vk_tests.cpp unit/renderer/pc_backend_tests.cpp)
     target_link_libraries(ember-unit-tests PRIVATE ember_vma)
 endif()
+
+# The asset tests' packages (unit/assets/, engine/tests/data/assets/README.md).
+ember_add_package(ember-unit-tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/a.package.json")
+ember_add_package(ember-unit-tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/b.package.json")

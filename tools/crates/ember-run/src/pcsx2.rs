@@ -87,6 +87,11 @@ pub fn run(executable: &Path, options: &Options, interrupted: Arc<AtomicBool>) -
     if references > 0 {
         println!("ember-run: staged {references} smoketest reference(s)");
     }
+    // The program's asset packages (data/packages/<stem>/ is the run folder's in PCSX2).
+    let packages = crate::packages::stage(executable, &run_dir)?;
+    if packages > 0 {
+        println!("ember-run: staged {packages} package(s)");
+    }
     let staged = run_dir.join(executable.file_name().context("path has no file name")?);
     let log_path = run_dir.join("emulog.txt");
     let stdout_log = File::create(run_dir.join("stdout.txt"))?;

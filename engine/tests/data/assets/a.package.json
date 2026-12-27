@@ -1,0 +1,8 @@
+{
+  "root": "a",
+  "assets": [
+    { "path": "config.json", "type": "json" },
+    { "path": "pattern.bin", "type": "blob" },
+    { "path": "bytes.bin", "type": "blob" }
+  ]
+}

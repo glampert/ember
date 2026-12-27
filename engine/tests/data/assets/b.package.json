@@ -1,0 +1,6 @@
+{
+  "root": "b",
+  "assets": [
+    { "path": "config.json", "type": "json" }
+  ]
+}

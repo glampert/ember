@@ -2,10 +2,12 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: main.rs
-// Brief: ember-cook's command line. Today `codegen`: the cooked formats' C++ headers from
-//        ember-formats (D-67), written, or with --check compared (CI fails on stale headers).
-//        The cooking commands arrive with M4's packages (A2).
+// Brief: ember-cook's command line: `cook` (a manifest into an .epk package, D-68; the build runs
+//        it through cmake/EmberCook.cmake), `list` (a package's TOC) and `codegen` (the cooked
+//        formats' C++ headers from ember-formats, D-67; CI runs it with --check).
 //
+//   ember-cook cook <manifest.json> --out <x.epk> [--cache <dir>] [--depfile <file>]
+//   ember-cook list <x.epk> [--manifest <manifest.json>]   names each id with its path
 //   ember-cook codegen                 write engine/assets/formats/generated/*.hpp
 //   ember-cook codegen --check         fail, naming each stale or extra header
 //   ember-cook codegen --out <dir>     write (or check) another folder
@@ -13,7 +15,10 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
+use ember_cook::{Manifest, cook, depfile};
 use ember_formats::codegen::{self, GeneratedFile};
+use ember_formats::package::SECTOR_BYTES;
+use ember_pack::read_package;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -26,8 +31,36 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// A package manifest into an .epk package.
+    Cook(CookArgs),
+    /// A package's TOC.
+    List(ListArgs),
     /// The cooked formats' C++ headers, from ember-formats.
     Codegen(CodegenArgs),
+}
+
+#[derive(Args)]
+struct CookArgs {
+    /// The package manifest (JSON).
+    manifest: PathBuf,
+    /// The package to write. Rewritten only when its bytes change.
+    #[arg(long)]
+    out: PathBuf,
+    /// A folder of cooked assets kept between cooks.
+    #[arg(long)]
+    cache: Option<PathBuf>,
+    /// A Makefile-style depfile naming every input, for the build.
+    #[arg(long)]
+    depfile: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct ListArgs {
+    /// The package.
+    package: PathBuf,
+    /// The manifest it was cooked from, to name each entry's path.
+    #[arg(long)]
+    manifest: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -124,9 +157,84 @@ fn write(dir: &Path, files: &[GeneratedFile]) -> Result<()> {
     Ok(())
 }
 
+fn run_cook(args: &CookArgs) -> Result<()> {
+    let manifest = Manifest::load(&args.manifest)?;
+    let output = cook(&manifest, args.cache.as_deref())?;
+
+    if fs::read(&args.out).is_ok_and(|bytes| bytes == output.package) {
+        // The same bytes: left as they are, but marked newer than the inputs that changed, or the
+        // build would cook it again every time.
+        fs::File::options()
+            .append(true)
+            .open(&args.out)
+            .and_then(|file| file.set_modified(std::time::SystemTime::now()))
+            .with_context(|| format!("touching {}", args.out.display()))?;
+        println!("ember-cook: {} up to date", args.out.display());
+    } else {
+        if let Some(dir) = args.out.parent() {
+            fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        fs::write(&args.out, &output.package)
+            .with_context(|| format!("writing {}", args.out.display()))?;
+        println!(
+            "ember-cook: wrote {} ({} assets, {} KiB, {} from the cache)",
+            args.out.display(),
+            manifest.assets.len(),
+            output.package.len().div_ceil(1024),
+            output.cache_hits
+        );
+    }
+
+    if let Some(path) = &args.depfile {
+        fs::write(path, depfile(&args.out, &output.inputs))
+            .with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn run_list(args: &ListArgs) -> Result<()> {
+    let bytes =
+        fs::read(&args.package).with_context(|| format!("reading {}", args.package.display()))?;
+    let view = read_package(&bytes).with_context(|| format!("{}", args.package.display()))?;
+    let manifest = args.manifest.as_deref().map(Manifest::load).transpose()?;
+
+    println!(
+        "{}: {} entries, data from sector {}, {} bytes",
+        args.package.display(),
+        view.entries.len(),
+        view.header.data_sector,
+        bytes.len()
+    );
+    println!(
+        "  {:<18}  {:<10}  {:>6}  {:>9}  {:>9}  {:<8}  path",
+        "id", "type", "sector", "stored", "bytes", "storage"
+    );
+    let mut entries = view.entries.clone();
+    entries.sort_by_key(|entry| entry.offset_sectors);
+    for entry in entries {
+        let path = manifest
+            .as_ref()
+            .and_then(|m| m.assets.iter().find(|(_, id)| *id == entry.id))
+            .map_or("", |(spec, _)| spec.path.as_str());
+        println!(
+            "  {:#018x}  {:<10}  {:>6}  {:>9}  {:>9}  {:<8}  {path}",
+            entry.id.value,
+            format!("{:?}", entry.asset_type),
+            entry.offset_sectors,
+            entry.stored_bytes,
+            entry.bytes,
+            format!("{:?}", entry.compression)
+        );
+    }
+    debug_assert_eq!(bytes.len() % SECTOR_BYTES as usize, 0);
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Command::Cook(args) => run_cook(&args),
+        Command::List(args) => run_list(&args),
         Command::Codegen(args) => {
             let dir = args
                 .out

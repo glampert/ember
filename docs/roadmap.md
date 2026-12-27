@@ -296,7 +296,7 @@ streaming heap can take over. Each phase gets its own plan.
   *Done: `ember-formats`, its derives and `ember-cook codegen`; `common.hpp` and `package.hpp`
   generated and checked; `asset_id` and `check_header` in the engine, tested against the Rust
   side's own byte and ID vectors on PC (`pc-asan`) and in PCSX2 (`ps2-debug`, 521 tests).*
-- [ ] **A2. Packages, the cooker driver and the C++ asset manager.**
+- [x] **A2. Packages, the cooker driver and the C++ asset manager** (D-68).
   - `ember-pack`: sorted TOC, 2048-B aligned entries in the manifest's access order, a per-entry
     miniz decision (kept only when it saves enough; REF'd data stays raw unless the saving is
     large).
@@ -309,6 +309,11 @@ streaming heap can take over. Each phase gets its own plan.
     `Mode::BlockingAtFence` for smoketests.
   - First payload: `.json` and a raw blob type, so the pipeline is tested end to end before any
     real format lands.
+  *Done, with gathered reads (moved up from M9) and the engine's own `AsyncReader`, which
+  fs-soak now uses. `samples/asset-test --verify` passes on PC and in PCSX2 (ps2-debug), streaming
+  and blocking: one gathered read of three entries, one plain read, 181 KiB inflated; the unit tests
+  (542 in PCSX2) mount packages the build cooks. Dependencies between assets wait for A3's
+  materials. PCSX2 times no drive: USB and disc latency, what gathering is for, is a console run.*
 - [ ] **A3. `ember-gs`, `.etex` and the texture formats.**
   - `ember-gs`: the GS memory model (PSMCT32/16, PSMT8/4 swizzle, CSM1, block and page math,
     far-corner footprints; port of doom3-bfg-ps2's `gs_memory.cpp`), tested against

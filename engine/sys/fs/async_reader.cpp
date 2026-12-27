@@ -687,4 +687,32 @@ void AsyncReader::scatter(Slot& slot, u64 chunk_offset, u32 chunk_bytes) const
     }
 }
 
+// ---- The engine's reader ----------------------------------------------------------------------
+
+// A plain static, as game::run's renderer is: its constructor allocates nothing, init() does.
+static AsyncReader s_engine_reader;
+
+bool init_async_reader(u32 max_requests, u32 max_files)
+{
+    EMBER_ASSERT_MSG(!s_engine_reader.initialized(), "fs: the engine's reader is already started");
+    return s_engine_reader.init(max_requests, max_files);
+}
+
+void shutdown_async_reader()
+{
+    s_engine_reader.shutdown();
+}
+
+bool async_reader_initialized()
+{
+    return s_engine_reader.initialized();
+}
+
+AsyncReader& async_reader()
+{
+    EMBER_ASSERT_MSG(s_engine_reader.initialized(),
+                     "fs: the engine's reader is not started (game::Config::async_reader.enabled)");
+    return s_engine_reader;
+}
+
 } // namespace ember::sys::fs

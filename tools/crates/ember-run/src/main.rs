@@ -23,6 +23,7 @@
 
 mod markers;
 mod native;
+mod packages;
 mod pcsx2;
 mod references;
 mod symbolize;

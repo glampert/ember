@@ -70,6 +70,10 @@ Byte order is little-endian everywhere.
 
 ## 2. Packages and the asset manager
 
+Built in M4 A2 (D-68): `engine/assets/package.hpp`, `read_plan.hpp`, `asset_manager.hpp`.
+`game::run` owns one manager, opted into with `game::Config::assets` and reached through
+`Game::assets()` (game.md); it reads through the engine's `AsyncReader` (system.md §3.3).
+
 ```cpp
 namespace ember::assets {
 enum class State : u8 { Unloaded, Queued, Loading, Inflating, Converting, Resident, Failed };
@@ -82,47 +86,73 @@ struct PackageEntry { AssetId id; u32 offset_sectors; u32 stored_bytes; u32 byte
 
 class Package {           // .epk: header, TOC sorted by AssetId (binary search), entries in access order
 public:
-    bool open(const char* path, sys::fs::AsyncReader& reader);
+    bool open(const char* path, sys::fs::AsyncReader& reader);   // header and TOC read and checked
     const PackageEntry* find(AssetId id) const;
 };
 
+struct Config { bool enabled; u32 max_packages, max_assets, max_reads, inflate_budget_us; };
+template <typename T> struct Asset { AssetHandle handle; };       // one reference
+
 class AssetManager {
 public:
-    bool init(const Config& config);         // budgets per type, streaming heap size
-    bool mount(const char* package_path);
-    void unmount(const char* package_path);
-    template <typename T> Handle<T> request(AssetId id, sys::fs::Priority priority);  // refcounted
-    template <typename T> const T* get(Handle<T> handle) const;   // nullptr until Resident
+    bool init(const Config& config, sys::fs::AsyncReader& reader);
+    bool mount(const char* package_path);         // a later mount wins for an id both hold
+    bool unmount(const char* package_path);       // refused while its assets are referenced
+    void register_loader(AssetType type, const LoaderTable& table);
+    template <typename T> Asset<T> request(AssetId id, sys::fs::Priority priority);  // refcounted
+    template <typename T> const T* get(Asset<T> asset) const;     // nullptr until Resident
+    template <typename T> void release(Asset<T>& asset);           // the last one frees it
     State state(AssetId id) const;
-    void release(AssetId id);
     void set_mode(Mode mode);
-    void update(u32 completed_frame);   // issue reads, inflate, run loaders, enforce budgets, compact heap
+    void update();       // reads landed, inflate under the budget, loaders, new (gathered) reads
+    void wait_all();     // finish every request: a loading screen
 };
 
-struct LoadContext { std::span<const u8> data; mem::StreamHandle block; /* ... */ };
+struct LoadContext { AssetId id; AssetType type; std::span<const u8> file, payload; };
 struct LoaderTable {                     // one per AssetType; no RTTI
-    bool (*load)(LoadContext& context);
+    u32 magic; u16 version; mem::Tag tag;  // the cooked file's FileHeader is checked against them
+    void* (*load)(const LoadContext& context);
     void (*unload)(void* asset);
-    void (*relocate)(void* asset, isize delta);   // patch cached addresses after compaction
+    // M9: void (*relocate)(void* asset, isize delta), when the streaming heap compacts.
 };
+struct BlobAsset { std::span<const u8> bytes; };                 // built in, AssetType::Blob
+struct JsonAsset { mem::LinearArena arena; json::Document document; };   // AssetType::Json
 }
 ```
 
+- **Requests** of one id share a record and count references. An id no mounted package holds, an
+  entry of another type than asked, or a type with no loader gives an invalid `Asset` (logged).
+  A failed read, header check or loader leaves the record `Failed` until released.
+- **Reads.** Each update plans the queued entries (`plan_reads`): per package, by offset,
+  neighbours join one `submit_gather` while the span stays within 128 KiB and each gap within
+  16 KiB (16 pieces at most); a lone entry is a plain read into an `Align64` buffer. A group takes
+  its most urgent priority. Reads in flight are at most `Config::max_reads`.
+- **Buffers.** Each entry's cooked file (`Align64`, whole 64-byte units, the loader's tag) lives as
+  long as the asset: a loader's object may point into it, as PS2 data is used in place. A record
+  released while its read is in flight is freed when the read lands.
+- **M4 keeps what is requested resident.** Budgets per type, eviction, the frame fence on frees
+  (`chain_done`) and the streaming heap come with M9; A3's textures free through
+  `Renderer::destroy_texture`, which waits for the chains that REF them.
+
 **Package layout.**
 - Sector 0 holds the `PackageHeader` (magic `EPKG`) and the TOC; the header's `FileHeader` covers
-  the TOC (`payload_bytes` is `entry_count * 24`). Each entry is a cooked file with its own header.
+  what follows it, as every cooked file's does: the rest of the header and the TOC
+  (`payload_bytes` is `16 + entry_count * 24`). Each entry is a cooked file with its own header.
 - Entries are 2048-byte aligned (disc sector size) and written in expected access order, so a
   section loads as a few long sequential reads.
 - A texture's resident fallback mips (§3) are stored next to the section that first uses it.
 
-**Compression.** Each entry is stored raw or miniz-deflated; the cooker chooses per asset.
+**Compression.** Each entry is stored raw or miniz-deflated (raw deflate, a fixed level); the
+cooker chooses per asset: `auto` (the default) keeps the deflated bytes when they save at least a
+sector and an eighth of the entry, `never` and `always` override it.
 - Compression pays off when it saves enough bandwidth on slow devices (USB, disc) to outweigh
   the EE inflate time.
 - Data that is REF'd in place (cooked VIF batches, texture images) usually stays raw unless the
   saving is large.
 - Inflate runs on the main thread in 32 KiB steps with restart points, as in quake2-ps2's
-  `pkz_pack`. It works under a per-frame time budget and writes straight into the destination
-  block in the streaming heap.
+  `pkz_pack`. It works under a per-frame time budget (`Config::inflate_budget_us`, ignored in
+  BlockingAtFence and `wait_all`) and writes straight into the entry's buffer (the streaming
+  heap's block from M9).
 
 ## 3. Streaming model
 

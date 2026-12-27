@@ -59,6 +59,8 @@ tools/target/debug/ember-run run  build/ps2-debug/bin/material-test.elf -- --ver
 tools/target/debug/ember-run run  build/ps2-debug/bin/bump-cube.elf -- --smoketest  # the gate scene against its PS2 references
 tools/target/debug/ember-run run  build/pc-debug/bin/bump-cube --bless samples/bump-cube/references/pc  # new references (explain why)
 tools/target/debug/ember-run run  build/ps2-debug/bin/displace-cube.elf -- --smoketest  # VU1 Displace: displaced faces, 5 frames
+tools/target/debug/ember-run run  build/ps2-debug/bin/asset-test.elf -- --verify   # a cooked package mounted, gathered, inflated, checked
+build/pc-debug/tools/ember/release/ember-cook list build/pc-debug/bin/packages/asset-test/asset-test.epk  # a package's TOC
 tools/target/debug/ember-run run  build/pc-debug/bin/hello-triangle -- --stats  # any game: fps and frame times at the top left
 tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --serial-frames --frame-log user/serial.eflg --frames 600  # PS2 frames serial, not pipelined
 tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --frames 130 --capture 120 --capture-splash  # user/captures/capture-*.png

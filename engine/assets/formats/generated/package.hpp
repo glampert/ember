@@ -35,7 +35,7 @@ static_assert(sizeof(Compression) == 1);
 // The start of a package file.
 struct PackageHeader
 {
-    // Its payload is the TOC.
+    // Its payload is the rest of this header and the TOC.
     FileHeader file;
     u32 entry_count;
     // From the start of the file to the first PackageEntry.

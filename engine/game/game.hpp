@@ -17,12 +17,22 @@
 #pragma once
 
 #include "ember/engine/assert.hpp"
+#include "ember/engine/assets/asset_manager.hpp"
 #include "ember/engine/game/input_hook.hpp"
 #include "ember/engine/renderer/renderer.hpp"
 #include "ember/engine/types.hpp"
 
 namespace ember::game
 {
+
+// The engine's background loader (sys::fs::async_reader(), D-68): started for a game that reads
+// asynchronously itself, and always when assets are on.
+struct AsyncReaderConfig
+{
+    bool enabled = false;
+    u32 max_requests = 32;
+    u32 max_files = 8;
+};
 
 struct Config
 {
@@ -44,6 +54,12 @@ struct Config
     // Memory cards (engine/sys/fs/memory_card.hpp): starts the card drivers in the boot sequence
     // and mounts mc0/ and mc1/. Opt-in: a game that never saves loads no card drivers.
     bool memory_cards = false;
+
+    // The asset manager (engine/assets/asset_manager.hpp, D-68): packages mounted and assets
+    // requested through Game::assets(), updated every frame before Game::update. Opt-in. A
+    // --smoketest run loads in Mode::BlockingAtFence, so loading times never change its frames.
+    assets::Config assets;
+    AsyncReaderConfig async_reader;
 
     // The display (renderer/types.hpp, rendering.md §1.1): output, standard, interlace, frame
     // and depth formats, and the PC's drawing size. Command-line overrides: --video
@@ -125,10 +141,18 @@ public:
         return *m_renderer;
     }
 
+    // The asset manager, from init() through shutdown(), when Config::assets.enabled.
+    assets::AssetManager& assets() const
+    {
+        EMBER_ASSERT_MSG(m_assets != nullptr, "the asset manager needs game::Config::assets.enabled");
+        return *m_assets;
+    }
+
 private:
     friend int run(Game& game, int argc, char** argv);
 
     renderer::Renderer* m_renderer = nullptr;
+    assets::AssetManager* m_assets = nullptr;
     bool m_quit_requested = false;
     int m_exit_code = 0;
 };

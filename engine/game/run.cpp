@@ -25,6 +25,7 @@
 #include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/fs.hpp"
+#include "ember/engine/sys/fs/async_reader.hpp"
 #include "ember/engine/sys/fs/memory_card.hpp"
 #include "ember/engine/sys/window.hpp"
 
@@ -40,6 +41,7 @@ constexpr f32 kFixedFrameSeconds = 1.0f / 60.0f;
 
 static sys::Window s_window;
 static renderer::Renderer s_renderer;
+static assets::AssetManager s_assets;
 
 // Game::input_hook's default: no input.
 static InputHook s_no_input;
@@ -316,6 +318,23 @@ int run(Game& game, int argc, char** argv)
         }
     }
 
+    // The engine's loader, then the asset manager that reads through it (D-68).
+    if (config.async_reader.enabled || config.assets.enabled)
+    {
+        EMBER_VERIFY_MSG(sys::fs::init_async_reader(config.async_reader.max_requests, config.async_reader.max_files),
+                         "The engine's background loader did not start");
+    }
+
+    if (config.assets.enabled)
+    {
+        EMBER_VERIFY_MSG(s_assets.init(config.assets, sys::fs::async_reader()), "The asset manager did not start");
+        if (sys::cmdline::has_flag("--smoketest"))
+        {
+            s_assets.set_mode(assets::Mode::BlockingAtFence);
+        }
+        game.m_assets = &s_assets;
+    }
+
     const CaptureList captures = parse_capture_frames(sys::cmdline::flag_value("--capture"));
     const bool show_stats = config.show_stats || sys::cmdline::has_flag("--stats");
     renderer::Image frame_capture;
@@ -364,6 +383,12 @@ int run(Game& game, int argc, char** argv)
                 EMBER_PROFILE_SCOPE("update");
                 mem::check_stack();
                 s_window.poll_events();
+
+                if (s_assets.initialized())
+                {
+                    EMBER_PROFILE_SCOPE("assets");
+                    s_assets.update();
+                }
 
                 // The game's input: its devices updated, recorded or played back.
                 playback_ended = !input.begin_frame(frame_index);
@@ -441,6 +466,11 @@ int run(Game& game, int argc, char** argv)
     // Tools rely on this line (game.md); the profiler report follows it in profiler builds.
     log::info(log::Channel::Game, "Ran %u frames", frame_index);
     profile::log_report(profiler);
+
+    // Assets before the renderer: loaders of GPU assets free through it (A3's textures).
+    s_assets.shutdown();
+    game.m_assets = nullptr;
+    sys::fs::shutdown_async_reader();
 
     s_renderer.shutdown();
     s_window.shutdown();

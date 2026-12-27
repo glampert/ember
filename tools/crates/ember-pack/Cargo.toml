@@ -1,0 +1,16 @@
+[package]
+name = "ember-pack"
+description = "Ember's .epk packages: built from cooked entries in access order, deflated where it pays, and read back with the engine's checks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+ember-formats = { path = "../ember-formats" }
+miniz_oxide.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

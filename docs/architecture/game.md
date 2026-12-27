@@ -93,6 +93,13 @@ frame log stop ─▶ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::sh
   mounts `mc0/` and `mc1/` (system.md §3.5); a game saves through `sys::save::SaveStorage`
   (§4). Before `Goodbye`, `run` waits until no card has been written for 6.5 s, since PCSX2 holds
   a written card busy for 300 vsyncs and asks before shutting down.
+- **Assets** (streaming.md §2, D-68). `Config::assets.enabled` starts an `assets::AssetManager`
+  after `fs::init`, reached through `Game::assets()` from `init()` through `shutdown()`: the game
+  mounts packages (`data/packages/<target>/<name>.epk`, cooked by `ember_add_package`) and
+  requests assets by id. `run` updates it every frame before `Game::update` and shuts it down after
+  `Game::shutdown`, before the renderer. `--smoketest` runs load in `Mode::BlockingAtFence`.
+  `Config::async_reader` (on whenever assets are) starts the engine's background loader,
+  `sys::fs::async_reader()` (system.md §3.3), sized by `max_requests` and `max_files`.
 - **Crash reports.** `run` calls `debug::install_crash_handlers()` first (PS2, D-51): CPU
   exceptions, fatal errors and failed asserts then log the registers and call stack and show on
   the debug screen (core.md §2). `samples/crash-test` exercises them.

@@ -422,6 +422,11 @@ On PC the data root is the executable's folder, else (with a probe) the working 
 
 ### 3.3 The background loader (`AsyncReader`)
 
+The engine owns one (D-68): `game::run` starts it with `sys::fs::init_async_reader(max_requests,
+max_files)` when `game::Config::async_reader.enabled` or assets are on, and stops it after the
+game's shutdown; games, the asset manager and `samples/fs-soak` reach it with
+`sys::fs::async_reader()`. Tests make readers of their own.
+
 Ported from doom3-bfg-ps2's `aio`. One loader thread per reader at `ThreadPriority::Loader`, a
 16 KiB stack and a 32 KiB staging buffer, all allocated by `init` (`Tag::Fs`).
 - **Chunks.** A request is read a chunk at a time, each at most 32 KiB and ending on a 32 KiB

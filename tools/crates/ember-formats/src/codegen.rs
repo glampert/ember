@@ -23,7 +23,11 @@ pub const OUTPUT_DIR: &str = "engine/assets/formats/generated";
 
 /// Every module, in an order where a module comes after those it uses.
 pub fn modules() -> Vec<Module> {
-    vec![crate::common::module(), crate::package::module()]
+    vec![
+        crate::common::module(),
+        crate::package::module(),
+        crate::raw::module(),
+    ]
 }
 
 /// One generated file: its name in OUTPUT_DIR and its text.
@@ -354,7 +358,11 @@ mod tests {
 
     /// A format's version and layout hash together. When a layout changes, this test fails: bump
     /// the format's version in its `#[cpp(...)]`, then put the new version and hash here.
-    const STAMPS: &[(&str, u16, u32)] = &[("Package", 1, 0x3d99_dd80)];
+    const STAMPS: &[(&str, u16, u32)] = &[
+        ("Package", 1, 0x3d99_dd80),
+        ("Blob", 1, 0x7430_3271),
+        ("Json", 1, 0x7430_3271),
+    ];
 
     #[test]
     fn a_changed_layout_bumps_its_version() {

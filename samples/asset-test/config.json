@@ -1,0 +1,8 @@
+{
+  "comment": "The blobs asset-test loads, with their sizes and FNV-1a 32 hashes computed apart from the engine and the cooker.",
+  "blobs": [
+    { "path": "assets/fonts/terminus/OFL.TXT", "bytes": 4480, "fnv1a32": 2846741267 },
+    { "path": "assets/fonts/terminus/ter-u16b.bdf", "bytes": 181009, "fnv1a32": 187438613 },
+    { "path": "samples/bump-cube/assets/Bricks113A/Bricks113A_1K-JPG_Color.jpg", "bytes": 1101164, "fnv1a32": 1328390976 }
+  ]
+}

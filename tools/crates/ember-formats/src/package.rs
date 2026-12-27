@@ -9,8 +9,9 @@
 //   sector 0   PackageHeader (32 B), then entry_count PackageEntry (24 B each, sorted by id)
 //   sector N   the entries, each sector aligned, raw or deflated; padding is zeros
 //
-// The header's FileHeader covers the TOC: payload_bytes is entry_count * 24 and payload_hash its
-// FNV-1a 32. Each entry is itself a cooked file with a FileHeader of its own.
+// The header's FileHeader covers what follows it, as in every cooked file: the rest of the header
+// and the TOC (payload_bytes is 16 + entry_count * 24). Each entry is itself a cooked file with a
+// FileHeader of its own.
 // ================================================================================================
 
 use crate::common::{AssetId, AssetType, FileHeader};
@@ -35,7 +36,7 @@ pub enum Compression {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, NoUninit, CheckedBitPattern, CppLayout)]
 #[cpp(format = "Package", magic = "EPKG", version = 1)]
 pub struct PackageHeader {
-    /// Its payload is the TOC.
+    /// Its payload is the rest of this header and the TOC.
     pub file: FileHeader,
     pub entry_count: u32,
     /// From the start of the file to the first PackageEntry.

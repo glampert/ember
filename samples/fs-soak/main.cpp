@@ -82,6 +82,10 @@ public:
         game::Config config;
         config.title = "Ember: fs-soak";
         config.user_folder = "fs-soak"; // PC: the pattern file stays there for the next run
+        // The engine's loader (sys::fs::async_reader()), sized for the soak's requests.
+        config.async_reader.enabled = true;
+        config.async_reader.max_requests = kInFlight;
+        config.async_reader.max_files = 1;
         return config;
     }
 
@@ -107,12 +111,7 @@ public:
             return false;
         }
 
-        if (!m_reader.init(kInFlight, 1))
-        {
-            return false;
-        }
-
-        m_file = m_reader.open(m_pattern_path);
+        m_file = reader().open(m_pattern_path);
         if (m_file.generation == 0)
         {
             log::error(log::Channel::Game, "fs-soak: %s did not open", m_pattern_path);
@@ -147,14 +146,14 @@ public:
         {
             if (request.ticket.valid())
             {
-                const sys::fs::Status status = m_reader.poll(request.ticket);
+                const sys::fs::Status status = reader().poll(request.ticket);
                 if (status == sys::fs::Status::Pending || status == sys::fs::Status::InFlight)
                 {
                     continue;
                 }
 
                 check(request, status);
-                m_reader.release(request.ticket);
+                reader().release(request.ticket);
                 request.ticket = {};
             }
 
@@ -164,7 +163,7 @@ public:
             }
         }
 
-        if (m_issued >= m_target_bytes && !m_reader.busy() && !m_reported)
+        if (m_issued >= m_target_bytes && !reader().busy() && !m_reported)
         {
             report();
         }
@@ -172,7 +171,7 @@ public:
         {
             m_heartbeat = time::now();
             log::info(log::Channel::Game, "fs-soak: %llu of %llu MiB checked, %u KiB/s from the device, %u failures",
-                      m_landed >> 20, m_target_bytes >> 20, kib_per_second(m_reader.stats().bytes, ms_since(m_start)),
+                      m_landed >> 20, m_target_bytes >> 20, kib_per_second(reader().stats().bytes, ms_since(m_start)),
                       m_failures);
         }
     }
@@ -185,14 +184,14 @@ public:
 
     void shutdown() override
     {
-        if (m_reader.initialized())
+        if (m_file.is_open())
         {
             for (Request& request : m_requests)
             {
-                m_reader.cancel(request.ticket);
+                reader().cancel(request.ticket);
             }
-            m_reader.close(m_file);
-            m_reader.shutdown();
+            reader().close(m_file);
+            m_file = {};
         }
 
         for (Request& request : m_requests)
@@ -291,7 +290,7 @@ private:
             request.bytes = 1 + random() % kMaxRequestBytes;
             request.offset = random() % (m_file_bytes - request.bytes + 1);
             request.piece_count = 0;
-            request.ticket = m_reader.submit({ m_file, request.offset, request.bytes, request.buffer, priority });
+            request.ticket = reader().submit({ m_file, request.offset, request.bytes, request.buffer, priority });
             m_issued += request.bytes;
             return;
         }
@@ -319,7 +318,7 @@ private:
             }
         }
 
-        request.ticket = m_reader.submit_gather(
+        request.ticket = reader().submit_gather(
             m_file, std::span<const sys::fs::Piece>{ request.pieces, request.piece_count }, priority);
     }
 
@@ -357,7 +356,7 @@ private:
         m_reported = true;
 
         const u32 ms = ms_since(m_start);
-        const sys::fs::AsyncReaderStats stats = m_reader.stats();
+        const sys::fs::AsyncReaderStats stats = reader().stats();
 
         log::info(log::Channel::Game,
                   "fs-soak: %llu MiB checked, %llu MiB read from the device in %u ms (%u KiB/s), %u chunks, "
@@ -368,7 +367,8 @@ private:
         request_quit();
     }
 
-    sys::fs::AsyncReader m_reader;
+    static sys::fs::AsyncReader& reader() { return sys::fs::async_reader(); }
+
     sys::fs::FileId m_file;
     Request m_requests[kInFlight];
 

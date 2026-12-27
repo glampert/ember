@@ -246,6 +246,18 @@ proofs are in performance.md.
   (it adds `--smoketest --bless`; a PC run gets a run folder through `--user-root`), then look at
   every new picture and say why it changed in the commit. ember-run stages `<bin>/references/<stem>/`
   into every PCSX2 run.
+- **Assets** (M4 A2, D-68): `cargo test -p ember-pack -p ember-cook` (the package builder and
+  reader, the golden `fixture.epk`, manifests, the cook cache, determinism). The unit tests mount
+  packages the build cooks from `engine/tests/data/assets/` (`a.epk`, `b.epk`, staged into PCSX2
+  runs by ember-run): `ReadPlan.*` (gather limits), `Package.*` (mounting, damaged headers and
+  TOCs refused, the header's hash redone so each check is reached), `AssetManager.*` (loads,
+  one gathered read of three entries, inflating under a budget, BlockingAtFence, references,
+  failures, mount order, unmounting). A test that waits on loads sleeps between updates: on the EE
+  a spinning main thread starves the loader. `samples/asset-test --verify [--blocking]` loads a
+  package of JSON, two deflated text blobs and a raw megabyte JPEG and checks each blob's size and
+  FNV-1a 32 against config.json and the reads made (one gathered read of 3, one plain). Its text
+  blobs' hashes assume LF checkouts. **Rebuild ember-run** (`cargo build`) after changing it:
+  `cargo test` does not rebuild `tools/target/debug/ember-run`.
 - **Displacement** (R6, D-66): `cargo test -p ember-tex` adds `ember-tex displacement`'s unit
   tests (borders 0 at every level, a ramp's gradient, the relief of a ripple the points miss) and a
   golden of a 32x32 bricks fixture baked at 128. `Displacement.*` tests the reference

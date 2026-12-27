@@ -1,0 +1,9 @@
+{
+  "root": "../..",
+  "assets": [
+    { "path": "samples/asset-test/config.json", "type": "json" },
+    { "path": "assets/fonts/terminus/OFL.TXT", "type": "blob" },
+    { "path": "assets/fonts/terminus/ter-u16b.bdf", "type": "blob" },
+    { "path": "samples/bump-cube/assets/Bricks113A/Bricks113A_1K-JPG_Color.jpg", "type": "blob" }
+  ]
+}
