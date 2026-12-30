@@ -31,6 +31,21 @@ constexpr u32 bytes_per_pixel(Psm psm)
     return psm == Psm::Ct32 ? 4u : 2u;
 }
 
+// Any storage format's bits a pixel (the 24-bit and high-bit indexed ones in their 32-bit words).
+constexpr u32 bits_per_pixel(Psm psm)
+{
+    switch (psm)
+    {
+    case Psm::Ct16:
+    case Psm::Ct16S:
+    case Psm::Z16:
+    case Psm::Z16S: return 16;
+    case Psm::T8: return 8;
+    case Psm::T4: return 4;
+    default: return 32;
+    }
+}
+
 // `pixels` pixels of `psm` (PSMCT32, PSMCT16 or PSMCT16S) to RGB8.
 inline void pixels_to_rgb8(Psm psm, std::span<const u8> in, std::span<u8> out, u32 pixels)
 {

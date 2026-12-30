@@ -13,6 +13,7 @@ ember_add_test_executable(ember-unit-tests
         unit/assets/asset_id_tests.cpp
         unit/assets/asset_manager_tests.cpp
         unit/assets/formats_tests.cpp
+        unit/assets/gs_swizzle_tests.cpp
         unit/assets/package_tests.cpp
         unit/assets/read_plan_tests.cpp
         unit/bits_tests.cpp

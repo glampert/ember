@@ -258,6 +258,14 @@ proofs are in performance.md.
   FNV-1a 32 against config.json and the reads made (one gathered read of 3, one plain). Its text
   blobs' hashes assume LF checkouts. **Rebuild ember-run** (`cargo build`) after changing it:
   `cargo test` does not rebuild `tools/target/debug/ember-run`.
+- **The GS memory model** (M4 A3.1, D-69): `cargo test -p ember-gs` (every page unit reached
+  once, round trips, layouts, rectangles, CSM1, shared vectors) and the C++ `GsSwizzle.*` on both
+  platforms (the same vectors' FNV-1a 32, so Rust and C++ agree). The judge is the GS:
+  `GsSwizzle.MatchesTheGs` (PS2 only) uploads linear PSMT8, PSMT4, PSMCT16 and PSMCT32 images
+  through `Device::upload_image`, reads the blocks back with `Device::read_vram` as PSMCT32 rows of
+  a 64-wide buffer (pixels, not blocks: encoded back as PSMCT32 at block 0 they are the raw blocks)
+  and compares them with the model, including a base three blocks off a page (a seeded PSMT8 table
+  defect failed it in the three PSMT8 cases). PCSX2 emulates GS memory; a console is still the judge.
 - **Displacement** (R6, D-66): `cargo test -p ember-tex` adds `ember-tex displacement`'s unit
   tests (borders 0 at every level, a ramp's gradient, the relief of a ripple the points miss) and a
   golden of a 32x32 bricks fixture baked at 128. `Displacement.*` tests the reference

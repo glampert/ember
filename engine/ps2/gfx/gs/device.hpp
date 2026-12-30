@@ -126,6 +126,13 @@ public:
     // False, with every register restored, when a step times out.
     bool capture(Target target, std::span<u8> rgb);
 
+    // A rectangle of any buffer (base block, width in 64 pixels, format) read back as the GS
+    // stores it, `width` x `height` pixels row-major into `out` (Align64, at least the bytes in
+    // whole 64-byte lines: width * height * bits / 8 must be a multiple of 64, and at most 65,535
+    // qwords). Reading blocks as PSMCT32 64 wide (buffer_width 1) gives a run of blocks exactly as
+    // VRAM holds them. Nothing may be in flight; false, with every register restored, on a timeout.
+    bool read_vram(u32 block, u32 buffer_width, Psm psm, u32 x, u32 y, u32 width, u32 height, std::span<Qword> out);
+
     const PresentStats& stats() const { return m_stats; }
 
 private:

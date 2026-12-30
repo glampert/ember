@@ -591,7 +591,8 @@ EMBER_COLD_FN void recover_capture(u64 imr)
     GsPutIMR(imr);
 }
 
-EMBER_COLD_FN bool read_band(u32 page, Psm psm, u32 width, u32 y, u32 rows, std::span<Qword> band)
+EMBER_COLD_FN bool read_rect(u32 block, u32 buffer_width, Psm psm, u32 x, u32 y, u32 width, u32 rows,
+                             std::span<Qword> band)
 {
     const u64 imr = GsGetIMR();
 
@@ -605,8 +606,8 @@ EMBER_COLD_FN bool read_band(u32 page, Psm psm, u32 width, u32 y, u32 rows, std:
     {
         GifWriter writer{ std::span<Qword>{ &q[1], 6 } };
         writer.begin_ad();
-        writer.set(Reg::BitBltBuf, bitbltbuf(page * kBlocksPerPage, width / 64, psm, 0, 0, psm));
-        writer.set(Reg::TrxPos, trxpos(0, y, 0, 0));
+        writer.set(Reg::BitBltBuf, bitbltbuf(block, buffer_width, psm, 0, 0, psm));
+        writer.set(Reg::TrxPos, trxpos(x, y, 0, 0));
         writer.set(Reg::TrxReg, trxreg(width, rows));
         writer.set(Reg::Finish, finish());
         writer.set(Reg::TrxDir, trxdir(TransferDir::LocalToHost));
@@ -640,8 +641,8 @@ EMBER_COLD_FN bool read_band(u32 page, Psm psm, u32 width, u32 y, u32 rows, std:
     write_privileged(kBusDirAddress, busdir(true));
     sys::sync_l();
 
-    // Rows of 640 pixels are whole 64-byte lines in either format, as the receive needs.
-    const u32 bytes = width * rows * bytes_per_pixel(psm);
+    // The rectangle is whole 64-byte lines, as the receive needs (rows of 640 pixels are).
+    const u32 bytes = width * rows * bits_per_pixel(psm) / 8;
     EMBER_ASSERT(bytes % 64 == 0 && bytes / 16 <= band.size());
     const std::span<Qword> target = band.first(bytes / 16);
     dma::receive_vif1(target);
@@ -674,18 +675,41 @@ EMBER_COLD_FN bool read_band(u32 page, Psm psm, u32 width, u32 y, u32 rows, std:
     return true;
 }
 
+// A readback needs the path to itself: no DMA on VIF1 or the GIF, an empty FIFO, PATH3 unmasked.
+EMBER_COLD_FN bool path_idle()
+{
+    if (dma::busy(dma::Channel::Gif) || dma::busy(dma::Channel::Vif1) ||
+        (*R_EE_VIF1_STAT & (kVifStatFdr | kVifStatFqc)) != 0 || (*R_EE_GIF_STAT & kGifStatM3p) != 0)
+    {
+        log::error(log::Channel::Renderer,
+                   "VRAM readback needs an idle path (D1/D2 busy, VIF1 FIFO not empty or PATH3 masked)");
+        return false;
+    }
+    return true;
+}
+
 } // namespace
+
+EMBER_COLD_FN bool Device::read_vram(u32 block, u32 buffer_width, Psm psm, u32 x, u32 y, u32 width, u32 height,
+                                     std::span<Qword> out)
+{
+    EMBER_VERIFY(m_initialized);
+    const u32 bytes = width * height * bits_per_pixel(psm) / 8;
+    EMBER_VERIFY_MSG(bytes % 64 == 0 && bytes / 16 <= 65535 && out.size() >= bytes / 16 &&
+                         (reinterpret_cast<usize>(out.data()) & 63) == 0,
+                     "VRAM readback: %ux%u of PSM %u is not whole 64-byte lines in one transfer", width, height,
+                     static_cast<u32>(psm));
+
+    return path_idle() && read_rect(block, buffer_width, psm, x, y, width, height, out);
+}
 
 EMBER_COLD_FN bool Device::capture(Target target, std::span<u8> rgb)
 {
     EMBER_VERIFY(m_initialized);
     EMBER_VERIFY(rgb.size() >= static_cast<usize>(m_layout.width) * m_layout.height * 3);
 
-    if (dma::busy(dma::Channel::Gif) || dma::busy(dma::Channel::Vif1) ||
-        (*R_EE_VIF1_STAT & (kVifStatFdr | kVifStatFqc)) != 0 || (*R_EE_GIF_STAT & kGifStatM3p) != 0)
+    if (!path_idle())
     {
-        log::error(log::Channel::Renderer,
-                   "VRAM capture needs an idle path (D1/D2 busy, VIF1 FIFO not empty or PATH3 masked)");
         return false;
     }
 
@@ -706,7 +730,7 @@ EMBER_COLD_FN bool Device::capture(Target target, std::span<u8> rgb)
     {
         const u32 rows = m_layout.height - y < kBandRows ? m_layout.height - y : kBandRows;
         const std::span<Qword> qwords{ band.get(), band_qwords };
-        if (!read_band(page, psm, width, y, rows, qwords))
+        if (!read_rect(page * kBlocksPerPage, width / 64, psm, 0, y, width, rows, qwords))
         {
             return false;
         }

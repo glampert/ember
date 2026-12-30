@@ -8,6 +8,7 @@
 add_library(ember_engine STATIC
     assert.cpp
     assets/asset_manager.cpp
+    assets/decode/gs_swizzle.cpp
     assets/file_header.cpp
     assets/package.cpp
     assets/read_plan.cpp

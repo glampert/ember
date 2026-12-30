@@ -10,6 +10,7 @@ members = [
     "crates/ember-formats-derive",
     "crates/ember-cook",
     "crates/ember-pack",
+    "crates/ember-gs",
 ]
 
 [workspace.package]

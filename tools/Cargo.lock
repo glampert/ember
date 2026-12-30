@@ -274,6 +274,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-gs"
+version = "0.1.0"
+
+[[package]]
 name = "ember-lint"
 version = "0.1.0"
 dependencies = [
