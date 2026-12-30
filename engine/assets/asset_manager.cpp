@@ -77,7 +77,7 @@ T& live(Pool<T>& pool, Handle<T> handle)
 
 } // namespace
 
-const char* state_name(State state)
+EMBER_COLD_FN const char* state_name(State state)
 {
     switch (state)
     {
@@ -272,7 +272,7 @@ AssetHandle AssetManager::request_handle(AssetId id, AssetType type, sys::fs::Pr
     {
         AssetRecord& record = live(m_records, *existing);
 
-        if (record.type != type)
+        if (record.type != type) [[unlikely]]
         {
             log::error(log::Channel::Assets, "asset %016llx: requested as type %u, but it is type %u", id.value,
                        static_cast<u32>(type), static_cast<u32>(record.type));
@@ -321,7 +321,7 @@ AssetHandle AssetManager::request_handle(AssetId id, AssetType type, sys::fs::Pr
         problem = "does not fit: assets::Config::max_assets are requested";
     }
 
-    if (problem != nullptr)
+    if (problem != nullptr) [[unlikely]]
     {
         log::error(log::Channel::Assets, "asset %016llx %s", id.value, problem);
         return {};
@@ -458,7 +458,7 @@ void AssetManager::wait_all()
             // Still nothing started after the loader emptied: it takes no requests at all.
             for (AssetRecord& record : m_records)
             {
-                if (record.state == State::Queued)
+                if (record.state == State::Queued) [[unlikely]]
                 {
                     fail(record, "the loader takes no requests");
                 }
@@ -498,7 +498,7 @@ void AssetManager::poll_reads()
             {
                 destroy_record(handle); // released while it was read
             }
-            else if (status == sys::fs::Status::Failed)
+            else if (status == sys::fs::Status::Failed) [[unlikely]]
             {
                 fail(record, "its read failed");
             }
@@ -551,7 +551,7 @@ void AssetManager::inflate(bool budgeted)
             record.stored.reset();
             convert(record);
         }
-        else if (status == compression::InflateStatus::Failed || last)
+        else if (status == compression::InflateStatus::Failed || last) [[unlikely]]
         {
             m_inflating.erase(0);
             fail(record, "it does not inflate to its size");
@@ -664,7 +664,7 @@ void AssetManager::convert(AssetRecord& record)
     FileHeader header;
     const HeaderCheck check = check_header(file, loader.magic, loader.version, kVerifyPayloadHashes, header);
 
-    if (check != HeaderCheck::Ok)
+    if (check != HeaderCheck::Ok) [[unlikely]]
     {
         char what[32];
         std::snprintf(what, sizeof(what), "entry %016llx", record.id.value);
@@ -676,7 +676,7 @@ void AssetManager::convert(AssetRecord& record)
     const LoadContext context{ record.id, record.type, file, file.subspan(sizeof(FileHeader), header.payload_bytes) };
     record.object = loader.load(context);
 
-    if (record.object == nullptr)
+    if (record.object == nullptr) [[unlikely]]
     {
         fail(record, "its loader refused it");
         return;
@@ -686,7 +686,7 @@ void AssetManager::convert(AssetRecord& record)
     ++m_stats.resident;
 }
 
-void AssetManager::fail(AssetRecord& record, const char* why)
+EMBER_COLD_FN void AssetManager::fail(AssetRecord& record, const char* why)
 {
     log::error(log::Channel::Assets, "asset %016llx failed: %s", record.id.value, why);
     record.state = State::Failed;
