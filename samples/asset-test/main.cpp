@@ -226,4 +226,4 @@ private:
 
 } // namespace
 
-EMBER_IMPL_GAME_MAIN(AssetTest);
+EMBER_IMPL_GAME_MAIN(AssetTest)

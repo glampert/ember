@@ -10,7 +10,7 @@
 //       void update(const ember::game::FrameInfo& frame) override { ... }
 //       void render(ember::renderer::Renderer& renderer) override { ... }
 //   };
-//   EMBER_IMPL_GAME_MAIN(MyGame);
+//   EMBER_IMPL_GAME_MAIN(MyGame)
 //
 // Each hook is one virtual call per frame (as with world::System).
 // ================================================================================================
