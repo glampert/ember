@@ -102,6 +102,7 @@ public:
     template <typename T> Asset<T> request(AssetId id, sys::fs::Priority priority);  // refcounted
     template <typename T> const T* get(Asset<T> asset) const;     // nullptr until Resident
     template <typename T> void release(Asset<T>& asset);           // the last one frees it
+    template <typename T, usize Extent> void release(std::span<Asset<T>, Extent> assets);  // each; plain arrays too
     State state(AssetId id) const;
     void set_mode(Mode mode);
     void update();       // reads landed, inflate under the budget, loaders, new (gathered) reads

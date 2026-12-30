@@ -115,10 +115,7 @@ public:
     void shutdown() override
     {
         assets().release(m_config);
-        for (assets::Asset<assets::BlobAsset>& blob : m_blobs)
-        {
-            assets().release(blob);
-        }
+        assets().release(m_blobs);
         assets().unmount(kPackage);
     }
 

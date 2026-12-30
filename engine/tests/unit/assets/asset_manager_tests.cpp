@@ -14,6 +14,7 @@
 #include "ember/engine/sys/thread.hpp"
 #include "ember/engine/test/test.hpp"
 
+#include <span>
 #include <string_view>
 
 using namespace ember;
@@ -184,6 +185,33 @@ EMBER_TEST(AssetManager, SharesOneRecordAnId)
 
     // Releasing an invalid or released handle does nothing.
     manager.release(second);
+}
+
+EMBER_TEST(AssetManager, ReleasesArraysAndSpans)
+{
+    Fixture fixture;
+    EMBER_REQUIRE(fixture.init());
+    AssetManager& manager = fixture.manager;
+
+    // The last one stays invalid: it is skipped.
+    Asset<BlobAsset> blobs[3];
+    blobs[0] = manager.request<BlobAsset>(kPattern);
+    blobs[1] = manager.request<BlobAsset>(kBytes);
+    manager.wait_all();
+    EMBER_CHECK_EQ(manager.stats().resident, 2u);
+
+    // Part of the array, as a span of dynamic extent.
+    manager.release(std::span{ blobs }.subspan(1));
+    EMBER_CHECK(blobs[0].valid());
+    EMBER_CHECK(!blobs[1].valid());
+    EMBER_CHECK(manager.state(kPattern) == State::Resident);
+    EMBER_CHECK(manager.state(kBytes) == State::Unloaded);
+
+    // The whole array, its released ones included.
+    manager.release(blobs);
+    EMBER_CHECK(!blobs[0].valid());
+    EMBER_CHECK(manager.state(kPattern) == State::Unloaded);
+    EMBER_CHECK_EQ(manager.stats().resident, 0u);
 }
 
 EMBER_TEST(AssetManager, ReleasedWhileLoadingIsFreedWhenItLands)

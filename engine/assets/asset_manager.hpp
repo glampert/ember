@@ -220,6 +220,23 @@ public:
         asset.handle = {};
     }
 
+    // Releases each asset of the span. Invalid and already released ones are skipped.
+    template<typename T, usize Extent>
+    void release(std::span<Asset<T>, Extent> assets)
+    {
+        for (Asset<T>& asset : assets)
+        {
+            release(asset);
+        }
+    }
+
+    // A plain array, passed directly: T cannot be deduced through its conversion to a span.
+    template<typename T, usize N>
+    void release(Asset<T> (&assets)[N])
+    {
+        release(std::span{ assets });
+    }
+
     // Once a frame (game::run calls it before Game::update): reads landed, inflating, loaders,
     // new reads.
     void update();
