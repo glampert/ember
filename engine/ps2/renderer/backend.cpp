@@ -51,6 +51,7 @@
 #include "ember/engine/renderer/displacement.hpp"
 #include "ember/engine/renderer/lighting.hpp"
 #include "ember/engine/renderer/splash.hpp"
+#include "ember/engine/renderer/texture_lod.hpp"
 #include "ember/engine/time/time.hpp"
 
 #include "splash/ember.splash.hpp"
@@ -330,6 +331,18 @@ u32 texel_uv(f32 texels)
     return uv <= 0.0f ? 0 : static_cast<u32>(uv);
 }
 
+gs::Psm to_psm(TextureFormat format)
+{
+    switch (format)
+    {
+    case TextureFormat::Indexed8: return gs::Psm::T8;
+    case TextureFormat::Indexed4: return gs::Psm::T4;
+    case TextureFormat::Rgba5551: return gs::Psm::Ct16; // TEXA (device init): A 0 -> 0, A 1 -> 0x80
+    case TextureFormat::Rgba32: break;
+    }
+    return gs::Psm::Ct32;
+}
+
 gs::Wrap to_wrap(TextureAddress address)
 {
     return address == TextureAddress::Repeat ? gs::Wrap::Repeat : gs::Wrap::Clamp;
@@ -343,8 +356,40 @@ struct TextureRegisters
     u64 clamp = 0;
 };
 
-TextureRegisters texture_registers(u32 index, u32 palette, vram::Placement at, TextureFilter filter,
-                                   TextureAddress address_u, TextureAddress address_v, gs::TexFunction function)
+// How a draw samples its texture: the filter, the address modes, and between mip levels (MipFilter
+// None, or a texture of one level, leaves TEX1 as a texture without mips has it: MXL 0, K 0).
+struct Sampling
+{
+    TextureFilter filter = TextureFilter::Nearest;
+    TextureAddress address_u = TextureAddress::Clamp;
+    TextureAddress address_v = TextureAddress::Clamp;
+    MipFilter mip_filter = MipFilter::None;
+    u32 levels = 1;
+    s32 k = 0; // TEX1's K, 7.4 (texture_lod.hpp)
+};
+
+// TEX1: per-pixel LOD (LCM 0, L 0), MMAG the filter, MMIN the filter and the mip filter, MXL the
+// last level.
+u64 texture_tex1(const Sampling& sampling)
+{
+    const bool bilinear = sampling.filter == TextureFilter::Bilinear;
+    gs::Tex1 tex1;
+    tex1.mag = bilinear ? gs::MagFilter::Linear : gs::MagFilter::Nearest;
+    tex1.min = bilinear ? gs::MinFilter::Linear : gs::MinFilter::Nearest;
+
+    if (sampling.levels > 1 && sampling.mip_filter != MipFilter::None)
+    {
+        const bool between = sampling.mip_filter == MipFilter::Linear;
+        tex1.min = bilinear ? (between ? gs::MinFilter::LinearMipLinear : gs::MinFilter::LinearMipNearest)
+                            : (between ? gs::MinFilter::NearestMipLinear : gs::MinFilter::NearestMipNearest);
+        tex1.max_level = sampling.levels - 1;
+        tex1.k = sampling.k;
+    }
+    return gs::tex1(tex1);
+}
+
+TextureRegisters texture_registers(u32 index, u32 palette, vram::Placement at, const Sampling& sampling,
+                                   gs::TexFunction function)
 {
     const Texture& texture = s_state.textures[index];
     gs::Tex0 tex0;
@@ -357,17 +402,14 @@ TextureRegisters texture_registers(u32 index, u32 palette, vram::Placement at, T
     tex0.function = function;
     if (texture.indexed)
     {
+        // A PSMT4 texture reads the CLUT's first 16 entries: CSM1's first 8 x 2 of the slot.
         tex0.clut_block = clut_block(palette);
         tex0.clut_psm = gs::Psm::Ct32;
         tex0.clut_load = gs::ClutLoad::Load; // CLD=1 on every indexed TEX0 (D-60)
     }
 
-    const bool bilinear = filter == TextureFilter::Bilinear;
-    gs::Tex1 tex1;
-    tex1.mag = bilinear ? gs::MagFilter::Linear : gs::MagFilter::Nearest;
-    tex1.min = bilinear ? gs::MinFilter::Linear : gs::MinFilter::Nearest;
-
-    return { gs::tex0(tex0), gs::tex1(tex1), gs::clamp(to_wrap(address_u), to_wrap(address_v)) };
+    return { gs::tex0(tex0), texture_tex1(sampling),
+             gs::clamp(to_wrap(sampling.address_u), to_wrap(sampling.address_v)) };
 }
 
 // A sprite cut to the canvas (the window's 12.4 registers hold only 4096 pixels): false when none
@@ -433,8 +475,14 @@ void draw_sprite(dma::DisplayList& list, SpriteBatch& batch, const DrawSprite& d
         return;
     }
 
-    const TextureRegisters texture = texture_registers(sprite.texture, sprite.palette, at, sprite.filter,
-                                                       sprite.address_u, sprite.address_v, gs::TexFunction::Modulate);
+    // A mipmapped sprite's level: its texels a pixel of the draw buffer (Q = 1, so LOD = K).
+    Sampling sampling{ sprite.filter, sprite.address_u, sprite.address_v, sprite.mip_filter, sprite.levels, 0 };
+    if (sprite.levels > 1 && sprite.mip_filter != MipFilter::None)
+    {
+        sampling.k = sprite_lod_k(sprite.uv, sprite.dst.width, sprite.dst.height * s_state.canvas_scale_y);
+    }
+    const TextureRegisters texture =
+        texture_registers(sprite.texture, sprite.palette, at, sampling, gs::TexFunction::Modulate);
     const u64 tex0_value = texture.tex0;
     const u64 tex1_value = texture.tex1;
     const u64 clamp_value = texture.clamp;
@@ -708,10 +756,18 @@ u32 draw_textures(const DrawMesh& draw, u32 (&out)[kMaxMaterialPasses])
     return count;
 }
 
+// The pixels a model unit at w = 1 covers in the draw buffer (texture_lod.hpp): the projection's
+// focal over half the buffer's lines (FRAME mode draws half the picture's).
+f32 pixels_per_unit(const FrameData& frame)
+{
+    return frame.focal_y * 0.5f * static_cast<f32>(s_state.device.height());
+}
+
 // A pass's GS state: its texture's registers when bound (else the lit colour), its blend, depth
 // tested GEQUAL and written by the first pass only, so the others land on its pixels exactly
-// (gs-renderer.md: coplanar overlays).
-vu::StaticLitPassRegisters pass_registers(const DrawPass& pass, u32 index, vram::Placement at)
+// (gs-renderer.md: coplanar overlays). A mipmapped texture's K comes from the pass's texels a unit
+// against `pixel_scale` (pixels_per_unit).
+vu::StaticLitPassRegisters pass_registers(const DrawPass& pass, u32 index, vram::Placement at, f32 pixel_scale)
 {
     vu::StaticLitPassRegisters registers;
     const bool textured = pass.texture != kNoTexture && at.resident;
@@ -719,8 +775,12 @@ vu::StaticLitPassRegisters pass_registers(const DrawPass& pass, u32 index, vram:
     {
         const gs::TexFunction function =
             pass.function == TextureFunction::Decal ? gs::TexFunction::Decal : gs::TexFunction::Modulate;
-        const TextureRegisters texture =
-            texture_registers(pass.texture, pass.palette, at, pass.filter, pass.address_u, pass.address_v, function);
+        Sampling sampling{ pass.filter, pass.address_u, pass.address_v, pass.mip_filter, pass.levels, 0 };
+        if (pass.levels > 1 && pass.mip_filter != MipFilter::None)
+        {
+            sampling.k = mesh_lod_k(pass.texel_density_log2, pixel_scale);
+        }
+        const TextureRegisters texture = texture_registers(pass.texture, pass.palette, at, sampling, function);
         registers.tex0 = texture.tex0;
         registers.tex1 = texture.tex1;
         registers.clamp = texture.clamp;
@@ -735,9 +795,10 @@ vu::StaticLitPassRegisters pass_registers(const DrawPass& pass, u32 index, vram:
 // A draw's textures bound in pass order, each pinned while the next binds, and each pass's
 // registers written into `header` (vu::StaticLitDraw: StaticLit's, and the start of Displace's).
 // Returns the passes' PRIM as StaticLit sends them.
-void bind_draw_passes(dma::DisplayList& list, const DrawMesh& draw, vu::StaticLitDraw& header,
+void bind_draw_passes(dma::DisplayList& list, const DrawMesh& draw, const FrameData& frame, vu::StaticLitDraw& header,
                       vu::StaticLitPassRegisters (&registers)[kMaxMaterialPasses])
 {
+    const f32 pixel_scale = pixels_per_unit(frame);
     u32 textures[kMaxMaterialPasses];
     vram::Placement placements[kMaxMaterialPasses];
     const u32 texture_count = draw_textures(draw, textures);
@@ -755,7 +816,7 @@ void bind_draw_passes(dma::DisplayList& list, const DrawMesh& draw, vu::StaticLi
         {
             at = textures[i] == pass.texture ? placements[i] : at;
         }
-        registers[p] = pass_registers(pass, p, at);
+        registers[p] = pass_registers(pass, p, at, pixel_scale);
         vu::set_static_lit_pass(header, p, registers[p]);
     }
 }
@@ -770,7 +831,7 @@ void draw_static_mesh(dma::DisplayList& list, u32 entry, const DrawMesh& draw, c
     vu::set_static_lit_draw(s_draw_header, model_view_projection, to_model_space(*frame.lights, draw.transform),
                             material_scale(draw.color));
     vu::StaticLitPassRegisters registers[kMaxMaterialPasses];
-    bind_draw_passes(list, draw, s_draw_header, registers);
+    bind_draw_passes(list, draw, frame, s_draw_header, registers);
 
     for (u32 b = 0; b < mesh.batch_count; ++b)
     {
@@ -809,7 +870,7 @@ void draw_displaced_surface(dma::DisplayList& list, u32 entry, const DrawMesh& d
     vu::set_static_lit_draw(s_displace_head.draw, model_view_projection, to_model_space(*frame.lights, draw.transform),
                             displaced_material_scale(draw.color));
     vu::StaticLitPassRegisters registers[kMaxMaterialPasses];
-    bind_draw_passes(list, draw, s_displace_head.draw, registers);
+    bind_draw_passes(list, draw, frame, s_displace_head.draw, registers);
     vu::set_displace_shape(s_displace_head.shape, shape);
 
     // The passes' PRIM for strips and for triangles, rewritten in the head when a patch changes.
@@ -1217,7 +1278,7 @@ bool Backend::create_texture(u32 index, const TextureDesc& desc)
 {
     EMBER_ASSERT(m_initialized && index < s_state.textures.size() && !s_state.textures[index].live);
 
-    const gs::Psm psm = desc.format == TextureFormat::Indexed8 ? gs::Psm::T8 : gs::Psm::Ct32;
+    const gs::Psm psm = to_psm(desc.format);
     Texture& texture = s_state.textures[index];
     texture.image.pixels = { static_cast<const Qword*>(static_cast<const void*>(desc.pixels.data())),
                              desc.pixels.size() / 16 };
@@ -1228,13 +1289,33 @@ bool Backend::create_texture(u32 index, const TextureDesc& desc)
     texture.image.footprint = gs::texture_footprint_blocks(psm, desc.width, desc.height);
     texture.width_log2 = gs::log2_of(desc.width);
     texture.height_log2 = gs::log2_of(desc.height);
-    texture.indexed = desc.format == TextureFormat::Indexed8;
+    texture.levels = 1;
+    texture.indexed = is_indexed(desc.format);
     texture.live = true;
 
     // The cache REFs the pixels from here on: what the D-cache holds of them goes to memory now.
     sys::write_back(desc.pixels);
     s_state.cache.add(index, texture.image);
     return true;
+}
+
+void Backend::update_texture(u32 index, const TextureDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.textures.size() && s_state.textures[index].live);
+
+    // A chain in flight may still upload from the old pixels: they are the caller's once it is done.
+    if (s_state.frames.in_flight())
+    {
+        drain_frames();
+    }
+
+    // Out of VRAM and back in with the new pixels, which the next frame's plan uploads.
+    Texture& texture = s_state.textures[index];
+    s_state.cache.remove(index);
+    texture.image.pixels = { static_cast<const Qword*>(static_cast<const void*>(desc.pixels.data())),
+                             desc.pixels.size() / 16 };
+    sys::write_back(desc.pixels);
+    s_state.cache.add(index, texture.image);
 }
 
 void Backend::destroy_texture(u32 index)

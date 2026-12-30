@@ -7,8 +7,11 @@
 //        indexed sprite and its palette changed between frames; bilinear filtering after the
 //        palette lookup; six 512 x 512 textures, more than 32/32's texture VRAM holds, drawn twice
 //        each (the PS2's texture cache evicts and uploads mid-frame); a texture destroyed and its
-//        slot used again; sprites far past the GS's window, clipped; descriptions refused. The PC
-//        runs headless and skips without a Vulkan device, as the PcBackend tests do.
+//        slot used again; sprites far past the GS's window, clipped; descriptions refused. Indexed4
+//        reads its palette's first 16 colours (the 8 to 15 CSM1 moves included), Rgba5551 its 5-bit
+//        channels shifted up 3 and its alpha bit through TEXA; update_texture's pixels draw in the
+//        next frame. The PC runs headless and skips without a Vulkan device, as the PcBackend tests
+//        do.
 // ================================================================================================
 
 #include "ember/engine/log.hpp"
@@ -43,6 +46,17 @@ alignas(16) static u8 s_halves[128 * 8];
 // 512 x 512 indexed, all 0: six textures share it (each its own palette's colour).
 alignas(16) static u8 s_shared[512 * 512];
 
+// 128 x 8 Indexed4, two texels a byte, the first in the low nibble: in rows 0-3 each texel's index
+// is its column / 8 (0 to 15); in rows 4-7 indices 2 and 9 alternate, so a byte's two texels differ.
+alignas(16) static u8 s_nibbles[128 * 8 / 2];
+
+// 8 x 8 Rgba5551: the top-left quarter R 31, B 16 (248, 0, 128); the bottom-left G 21, B 31
+// (0, 168, 248); the right half green with A 0 (transparent).
+alignas(16) static u16 s_rgba5551[8 * 8];
+
+// 8 x 8 RGBA, all green: the checker's update.
+alignas(16) static u8 s_green[8 * 8 * 4];
+
 void make_pixels()
 {
     for (u32 y = 0; y < 8; ++y)
@@ -60,7 +74,30 @@ void make_pixels()
             s_ramp[y * 128 + x] = static_cast<u8>(x);
             s_halves[y * 128 + x] = x < 64 ? 0 : 1;
         }
+        for (u32 x = 0; x < 128; x += 2)
+        {
+            s_nibbles[(y * 128 + x) / 2] =
+                y < 4 ? static_cast<u8>(x / 8 | (x + 1) / 8 << 4) : static_cast<u8>(2 | 9 << 4);
+        }
+        for (u32 x = 0; x < 8; ++x)
+        {
+            const u16 top = static_cast<u16>(31 | 16 << 10 | 0x8000);
+            const u16 bottom = static_cast<u16>(21 << 5 | 31 << 10 | 0x8000);
+            const u16 clear = static_cast<u16>(31 << 5);
+            s_rgba5551[y * 8 + x] = x >= 4 ? clear : (y < 4 ? top : bottom);
+
+            u8* green = &s_green[(y * 8 + x) * 4];
+            green[0] = 0;
+            green[1] = 255;
+            green[2] = 0;
+            green[3] = 0x80;
+        }
     }
+}
+
+std::span<const u8> bytes_of(std::span<const u16> texels)
+{
+    return { static_cast<const u8*>(static_cast<const void*>(texels.data())), texels.size_bytes() };
 }
 
 bool available(const char* test)
@@ -173,10 +210,22 @@ EMBER_TEST(Textures, RefusedDescriptions)
     Session session;
     EMBER_REQUIRE(session.ok);
 
-    // Not a power of two; an Indexed8 narrower than 128; the wrong size of pixels.
+    // Not a power of two; indexed narrower than 128; the wrong size of pixels.
     EMBER_CHECK(!s_renderer.create_texture({ TextureFormat::Rgba32, 12, 8, { s_checker, 12 * 8 * 4 } }).is_valid());
     EMBER_CHECK(!s_renderer.create_texture({ TextureFormat::Indexed8, 64, 8, { s_ramp, 64 * 8 } }).is_valid());
+    EMBER_CHECK(!s_renderer.create_texture({ TextureFormat::Indexed4, 64, 8, { s_nibbles, 64 * 8 / 2 } }).is_valid());
     EMBER_CHECK(!s_renderer.create_texture({ TextureFormat::Rgba32, 8, 8, { s_checker, 10 } }).is_valid());
+    EMBER_CHECK(!s_renderer.create_texture({ TextureFormat::Rgba5551, 8, 8, { s_checker, 8 * 8 * 4 } }).is_valid());
+    EMBER_CHECK(!s_renderer.create_texture({ TextureFormat::Indexed4, 128, 8, { s_ramp, sizeof(s_ramp) } }).is_valid());
+
+    // An update of the wrong size, or not 16-byte aligned, leaves the texture as it was.
+    const TextureId checker =
+        s_renderer.create_texture({ TextureFormat::Rgba32, 8, 8, { s_checker, sizeof(s_checker) } });
+    EMBER_REQUIRE(checker.is_valid());
+    EMBER_CHECK(!s_renderer.update_texture(checker, { s_green, 16 }));
+    EMBER_CHECK(!s_renderer.update_texture(checker, { s_ramp + 4, sizeof(s_green) }));
+    EMBER_CHECK(!s_renderer.update_texture({}, { s_green, sizeof(s_green) }));
+    s_renderer.destroy_texture(checker);
 }
 
 EMBER_TEST(Textures, RgbaSpritesNearestRepeatAndClamp)
@@ -411,6 +460,122 @@ EMBER_TEST(Textures, DestroyedSlotsAreUsedAgain)
     EMBER_CHECK(near(capture, 20, 4, Rgb{ 0, 255, 0 }));
 
     s_renderer.destroy_texture(second);
+}
+
+EMBER_TEST(Textures, Indexed4ReadsThePalettesFirst16Colours)
+{
+    if (!available("Textures.Indexed4ReadsThePalettesFirst16Colours"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    // Entries 0-15 a ramp, every other red: a CLUT read from the wrong place (CSM1 moves 8-15 to
+    // the slot's 16-23) brings red in.
+    PaletteColor colors[kPaletteColors];
+    solid_palette(colors, 255, 0, 0);
+    for (u32 i = 0; i < 16; ++i)
+    {
+        colors[i] = { static_cast<u8>(16 * i), static_cast<u8>(255 - 16 * i), 50, 0x80 };
+    }
+    const PaletteId palette = s_renderer.create_palette(colors);
+    const TextureId bands =
+        s_renderer.create_texture({ TextureFormat::Indexed4, 128, 8, { s_nibbles, sizeof(s_nibbles) } });
+    EMBER_REQUIRE(palette.is_valid() && bands.is_valid());
+
+    // The bands 1:1; then row 4's first four texels at eight pixels each.
+    Image capture;
+    frame(capture,
+          [&](Canvas& canvas)
+          {
+              canvas.sprite({ .texture = bands, .palette = palette, .dst = { 0, 0, 128, 8 }, .uv = { 0, 0, 128, 8 } });
+              canvas.sprite({ .texture = bands, .palette = palette, .dst = { 0, 16, 32, 8 }, .uv = { 0, 4, 4, 1 } });
+          });
+    EMBER_REQUIRE(capture.valid());
+
+    for (u32 i = 0; i < 16; ++i)
+    {
+        EMBER_CHECK(near(capture, 8 * i + 4, 2, Rgb{ static_cast<u8>(16 * i), static_cast<u8>(255 - 16 * i), 50 }));
+    }
+
+    // The low nibble is the first texel: 2, 9, 2, 9 (pixel p reads texel 0.5 + p / 8, the GS's
+    // mapping, so texel n is under pixels 8n - 4 to 8n + 3).
+    const Rgb two{ 32, 223, 50 };
+    const Rgb nine{ 144, 111, 50 };
+    EMBER_CHECK(near(capture, 1, 20, two));
+    EMBER_CHECK(near(capture, 8, 20, nine));
+    EMBER_CHECK(near(capture, 16, 20, two));
+    EMBER_CHECK(near(capture, 24, 20, nine));
+
+    s_renderer.destroy_texture(bands);
+    s_renderer.destroy_palette(palette);
+}
+
+EMBER_TEST(Textures, Rgba5551ShiftsItsChannelsAndKeysItsAlpha)
+{
+    if (!available("Textures.Rgba5551ShiftsItsChannelsAndKeysItsAlpha"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+    const TextureId texture =
+        s_renderer.create_texture({ TextureFormat::Rgba5551, 8, 8, bytes_of(std::span<const u16>{ s_rgba5551 }) });
+    EMBER_REQUIRE(texture.is_valid());
+
+    // Four pixels a texel over the clear colour (black): A 0 lets it through.
+    Image capture;
+    frame(capture, [&](Canvas& canvas)
+          { canvas.sprite({ .texture = texture, .dst = { 0, 0, 32, 32 }, .uv = { 0, 0, 8, 8 } }); });
+    EMBER_REQUIRE(capture.valid());
+
+    EMBER_CHECK(near(capture, 6, 6, Rgb{ 248, 0, 128 }));
+    EMBER_CHECK(near(capture, 6, 26, Rgb{ 0, 168, 248 }));
+    EMBER_CHECK(near(capture, 26, 6, Rgb{ 0, 0, 0 }));
+    EMBER_CHECK(near(capture, 26, 26, Rgb{ 0, 0, 0 }));
+
+    s_renderer.destroy_texture(texture);
+}
+
+EMBER_TEST(Textures, UpdatedPixelsDrawNextFrame)
+{
+    if (!available("Textures.UpdatedPixelsDrawNextFrame"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+    const TextureId texture =
+        s_renderer.create_texture({ TextureFormat::Rgba32, 8, 8, { s_checker, sizeof(s_checker) } });
+    EMBER_REQUIRE(texture.is_valid());
+
+    const auto draw = [&](Canvas& canvas)
+    {
+        canvas.sprite({ .texture = texture, .dst = { 0, 0, 32, 8 }, .uv = { 0, 0, 8, 8 } });
+    };
+
+    // Resident in VRAM after the first frame: the update must evict it, so the next frame uploads
+    // the new pixels (PS2), or upload them again (PC).
+    Image before;
+    frame(before, draw);
+    EMBER_REQUIRE(before.valid());
+    EMBER_CHECK(near(before, 2, 4, Rgb{ 255, 0, 0 }));
+
+    EMBER_CHECK(s_renderer.update_texture(texture, { s_green, sizeof(s_green) }));
+    Image after;
+    frame(after, draw);
+    EMBER_REQUIRE(after.valid());
+    EMBER_CHECK(near(after, 2, 4, Rgb{ 0, 255, 0 }));
+    EMBER_CHECK(near(after, 30, 4, Rgb{ 0, 255, 0 }));
+
+    // And back: the checker's pixels were the caller's again on return.
+    EMBER_CHECK(s_renderer.update_texture(texture, { s_checker, sizeof(s_checker) }));
+    frame(after, draw);
+    EMBER_REQUIRE(after.valid());
+    EMBER_CHECK(near(after, 30, 4, Rgb{ 0, 0, 255 }));
+
+    s_renderer.destroy_texture(texture);
 }
 
 EMBER_TEST(Textures, TextDrawsGlyphs)

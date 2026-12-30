@@ -29,6 +29,7 @@
 #include "ember/engine/containers/array.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/math/matrix.hpp"
+#include "ember/engine/mem/mem.hpp"
 #include "ember/engine/pc/gfx/vk/buffer.hpp"
 #include "ember/engine/pc/gfx/vk/deletion_queue.hpp"
 #include "ember/engine/pc/gfx/vk/device.hpp"
@@ -43,6 +44,7 @@
 #include "ember/engine/renderer/display.hpp"
 #include "ember/engine/renderer/lighting.hpp"
 #include "ember/engine/renderer/splash.hpp"
+#include "ember/engine/renderer/texture_lod.hpp"
 #include "ember/engine/sys/thread.hpp"
 #include "ember/engine/sys/window.hpp"
 
@@ -552,6 +554,40 @@ void record_sprite(vk::FrameContext& frame, const SpriteConstants& constants, co
     vkCmdDraw(command_buffer, 6, 1, 0, 0);
 }
 
+// A texture's texels into its image, outside a frame: Rgba32 and Indexed8 as they are; Indexed4 a
+// byte an index; Rgba5551 as RGBA8 in the GS scale, as the GS reads PSMCT16 through TEXA (each
+// channel's 5 bits shifted up 3, A 1 as 0x80 and A 0 as 0).
+bool upload_texels(Texture& texture, const TextureDesc& desc)
+{
+    if (desc.format == TextureFormat::Rgba32 || desc.format == TextureFormat::Indexed8)
+    {
+        return s_state.uploads.upload_image(texture.image, desc.pixels);
+    }
+
+    const usize texels = static_cast<usize>(desc.width) * desc.height;
+    const bool indices = desc.format == TextureFormat::Indexed4;
+    const usize bytes = indices ? texels : texels * 4;
+    const mem::UniquePtr<u8[]> expanded = mem::make_unique<u8[]>(mem::Tag::Textures, bytes);
+    u8* const out = expanded.get();
+
+    for (usize i = 0; i < texels; ++i)
+    {
+        if (indices)
+        {
+            const u8 pair = desc.pixels[i / 2];
+            out[i] = (i & 1) != 0 ? static_cast<u8>(pair >> 4) : static_cast<u8>(pair & 0x0F);
+            continue;
+        }
+
+        const u32 texel = static_cast<u32>(desc.pixels[i * 2]) | static_cast<u32>(desc.pixels[i * 2 + 1]) << 8;
+        out[i * 4 + 0] = static_cast<u8>((texel & 0x1Fu) << 3);
+        out[i * 4 + 1] = static_cast<u8>(((texel >> 5) & 0x1Fu) << 3);
+        out[i * 4 + 2] = static_cast<u8>(((texel >> 10) & 0x1Fu) << 3);
+        out[i * 4 + 3] = (texel & 0x8000u) != 0 ? 0x80 : 0x00;
+    }
+    return s_state.uploads.upload_image(texture.image, { out, bytes });
+}
+
 SpriteConstants sprite_constants(const Rect& dst, const Rect& uv, f32 texture_width, f32 texture_height)
 {
     SpriteConstants constants = {};
@@ -573,6 +609,7 @@ SpriteConstants sprite_constants(const Rect& dst, const Rect& uv, f32 texture_wi
     constants.texture_size[1] = texture_height;
     constants.mode[2] = 1; // clamp
     constants.mode[3] = 1;
+    constants.mip[0] = 1; // one level
     return constants;
 }
 
@@ -591,6 +628,14 @@ void record_canvas_sprite(vk::FrameContext& frame, const DrawSprite& sprite)
     constants.mode[1] = sprite.filter == TextureFilter::Bilinear ? 1 : 0;
     constants.mode[2] = sprite.address_u == TextureAddress::Clamp ? 1 : 0;
     constants.mode[3] = sprite.address_v == TextureAddress::Clamp ? 1 : 0;
+
+    // A mipmapped sprite's level: its texels a pixel (Q = 1, so LOD = K), as the GS's.
+    constants.mip[0] = sprite.levels;
+    if (sprite.levels > 1 && sprite.mip_filter != MipFilter::None)
+    {
+        constants.mip[1] = static_cast<s32>(sprite.mip_filter);
+        constants.mip[2] = sprite_lod_k(sprite.uv, sprite.dst.width, sprite.dst.height);
+    }
 
     if (texture == nullptr)
     {
@@ -706,7 +751,7 @@ DisplacedUniforms displaced_uniforms(const DrawMesh& draw, const FrameData& data
 
 // One pass of a 3D draw: its pipeline, its images and uniforms, its constants, the indexed draw.
 void record_pass(vk::FrameContext& frame, const vk::Pipeline& pipeline, const DrawPass& pass,
-                 const vk::UploadSpan& uniforms, VkDeviceSize uniform_bytes, u32 index_count)
+                 const vk::UploadSpan& uniforms, VkDeviceSize uniform_bytes, u32 index_count, f32 pixel_scale)
 {
     const VkCommandBuffer command_buffer = frame.command_buffer();
     const VkSampler sampler = s_state.device.nearest_sampler(); // texels are fetched, never filtered
@@ -737,6 +782,14 @@ void record_pass(vk::FrameContext& frame, const vk::Pipeline& pipeline, const Dr
     constants.texture_size_fix[0] = texture != nullptr ? static_cast<f32>(texture->image.width()) : 1.0f;
     constants.texture_size_fix[1] = texture != nullptr ? static_cast<f32>(texture->image.height()) : 1.0f;
     constants.texture_size_fix[2] = static_cast<f32>(pass.fix) / 128.0f;
+
+    // A mipmapped texture's K: the pass's texels a unit against the target's pixels a unit at w = 1.
+    constants.mip[0] = pass.levels;
+    if (texture != nullptr && pass.levels > 1 && pass.mip_filter != MipFilter::None)
+    {
+        constants.mip[1] = static_cast<s32>(pass.mip_filter);
+        constants.mip[2] = mesh_lod_k(pass.texel_density_log2, pixel_scale);
+    }
     vkCmdPushConstants(command_buffer, pipeline.layout(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants),
                        &constants);
 
@@ -756,6 +809,9 @@ void record_meshes(vk::FrameContext& frame, const FrameData& data)
     const VkCommandBuffer command_buffer = frame.command_buffer();
     const VkDeviceSize alignment = s_state.device.limits().minUniformBufferOffsetAlignment;
     const VkDeviceSize uniform_alignment = alignment > 16 ? alignment : 16;
+
+    // The target's pixels a unit at w = 1, for mipmapped textures' K (texture_lod.hpp).
+    const f32 pixel_scale = data.focal_y * 0.5f * static_cast<f32>(s_state.color.height());
 
     for (const DrawMesh& draw : data.draws)
     {
@@ -785,7 +841,7 @@ void record_meshes(vk::FrameContext& frame, const FrameData& data)
             {
                 const DrawPass& pass = draw.passes[p];
                 record_pass(frame, s_state.static_mesh[static_cast<u32>(pass.blend)][p == 0 ? 1 : 0], pass, uniforms,
-                            uniform_bytes, mesh.index_count);
+                            uniform_bytes, mesh.index_count, pixel_scale);
             }
             continue;
         }
@@ -802,14 +858,15 @@ void record_meshes(vk::FrameContext& frame, const FrameData& data)
         const u32 index_count = s_state.levels[level].index_count;
         if (draw.displacement.wire)
         {
-            record_pass(frame, s_state.displaced_wire, draw.passes[0], uniforms, uniform_bytes, index_count);
+            record_pass(frame, s_state.displaced_wire, draw.passes[0], uniforms, uniform_bytes, index_count,
+                        pixel_scale);
             continue;
         }
         for (u32 p = 0; p < draw.passes.size(); ++p)
         {
             const DrawPass& pass = draw.passes[p];
             record_pass(frame, s_state.displaced[static_cast<u32>(pass.blend)][p == 0 ? 1 : 0], pass, uniforms,
-                        uniform_bytes, index_count);
+                        uniform_bytes, index_count, pixel_scale);
         }
     }
 
@@ -1291,7 +1348,8 @@ bool Backend::create_texture(u32 index, const TextureDesc& desc)
     EMBER_ASSERT(m_initialized && index < s_state.textures.size() && !s_state.textures[index].live);
 
     Texture& texture = s_state.textures[index];
-    texture.indexed = desc.format == TextureFormat::Indexed8;
+    texture.indexed = is_indexed(desc.format);
+    texture.levels = 1;
 
     vk::ImageDesc image;
     image.width = desc.width;
@@ -1300,7 +1358,7 @@ bool Backend::create_texture(u32 index, const TextureDesc& desc)
     image.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
     // Outside a frame: the upload runs now, through its own staging buffer.
-    if (!texture.image.create(s_state.device, image) || !s_state.uploads.upload_image(texture.image, desc.pixels))
+    if (!texture.image.create(s_state.device, image) || !upload_texels(texture, desc))
     {
         log::error(log::Channel::Renderer, "Texture %ux%u could not be created", static_cast<u32>(desc.width),
                    static_cast<u32>(desc.height));
@@ -1309,6 +1367,19 @@ bool Backend::create_texture(u32 index, const TextureDesc& desc)
     }
     texture.live = true;
     return true;
+}
+
+void Backend::update_texture(u32 index, const TextureDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.textures.size() && s_state.textures[index].live);
+
+    // Frames in flight may still draw the old texels: rare enough to wait for them.
+    s_state.device.wait_idle();
+    if (!upload_texels(s_state.textures[index], desc)) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Texture %ux%u could not be updated", static_cast<u32>(desc.width),
+                   static_cast<u32>(desc.height));
+    }
 }
 
 void Backend::destroy_texture(u32 index)

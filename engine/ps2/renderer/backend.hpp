@@ -58,7 +58,8 @@ struct Texture
     vram::TextureImage image;
     u32 width_log2 = 0;
     u32 height_log2 = 0;
-    bool indexed = false;
+    u32 levels = 1;       // mip levels: one for every runtime texture
+    bool indexed = false; // PSMT8 or PSMT4, with a palette's CLUT
     bool live = false;
 };
 

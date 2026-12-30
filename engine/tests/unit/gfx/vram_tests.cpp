@@ -8,6 +8,7 @@
 //        The cache on the console's own scratchpad and VRAM is renderer_texture_tests.cpp's.
 // ================================================================================================
 
+#include "ember/engine/assets/decode/gs_swizzle.hpp"
 #include "ember/engine/ps2/gfx/dma/display_list.hpp"
 #include "ember/engine/ps2/gfx/dma/tag.hpp"
 #include "ember/engine/ps2/gfx/gs/gif.hpp"
@@ -181,10 +182,70 @@ EMBER_TEST(Vram, FootprintsFromTheFarCorner)
     // 128 x 16 PSMT8: a row of 8 blocks whose far one is block 21, not 8 blocks of bytes.
     EMBER_CHECK_EQ(gs::texture_footprint_blocks(gs::Psm::T8, 128, 16), 22u);
 
+    // 64 x 64 PSMCT16: one page; 16 x 8: one block; 128 x 128 PSMT4: one page; 64 x 16: blocks 0-2
+    // (PSMT4's 32 x 16 blocks are numbered 0, 2 across).
+    EMBER_CHECK_EQ(gs::texture_footprint_blocks(gs::Psm::Ct16, 64, 64), 32u);
+    EMBER_CHECK_EQ(gs::texture_footprint_blocks(gs::Psm::Ct16, 16, 8), 1u);
+    EMBER_CHECK_EQ(gs::texture_footprint_blocks(gs::Psm::T4, 128, 128), 32u);
+    EMBER_CHECK_EQ(gs::texture_footprint_blocks(gs::Psm::T4, 64, 16), 3u);
+
     EMBER_CHECK_EQ(gs::texture_buffer_width(gs::Psm::T8, 128), 2u);
     EMBER_CHECK_EQ(gs::texture_buffer_width(gs::Psm::T8, 64), 2u); // even for PSMT8
+    EMBER_CHECK_EQ(gs::texture_buffer_width(gs::Psm::T4, 64), 2u); // and PSMT4
+    EMBER_CHECK_EQ(gs::texture_buffer_width(gs::Psm::Ct16, 64), 1u);
     EMBER_CHECK_EQ(gs::texture_buffer_width(gs::Psm::Ct32, 32), 1u);
     EMBER_CHECK_EQ(gs::texture_qwords(gs::Psm::T8, 512, 512), 512u * 512u / 16u);
+    EMBER_CHECK_EQ(gs::texture_qwords(gs::Psm::T4, 128, 128), 128u * 128u / 32u);
+    EMBER_CHECK_EQ(gs::texture_qwords(gs::Psm::Ct16, 64, 64), 64u * 64u / 8u);
+}
+
+// The footprint is the highest block any texel lands in, plus one, as the GS memory model
+// (assets/decode/gs_swizzle.hpp, checked against the GS) addresses them: every format, every power
+// of two from 8 to 512 each way.
+EMBER_TEST(Vram, FootprintsMatchTheGsMemoryModel)
+{
+    struct Format
+    {
+        gs::Psm psm;
+        assets::decode::GsPsm model;
+    };
+    constexpr Format kFormats[] = {
+        { gs::Psm::Ct32, assets::decode::GsPsm::Ct32 },
+        { gs::Psm::Ct16, assets::decode::GsPsm::Ct16 },
+        { gs::Psm::T8, assets::decode::GsPsm::T8 },
+        { gs::Psm::T4, assets::decode::GsPsm::T4 },
+    };
+
+    u32 mismatches = 0;
+    for (const Format& format : kFormats)
+    {
+        for (u32 width = 8; width <= 512; width *= 2)
+        {
+            for (u32 height = 8; height <= 512; height *= 2)
+            {
+                const u32 bw = gs::texture_buffer_width(format.psm, width);
+                // A block's texels share its number: one texel a block is every block.
+                const u32 step_x = assets::decode::gs_block_width(format.model);
+                const u32 step_y = assets::decode::gs_block_height(format.model);
+                u32 highest = 0;
+                for (u32 y = 0; y < height; y += step_y)
+                {
+                    for (u32 x = 0; x < width; x += step_x)
+                    {
+                        const u32 block = assets::decode::gs_block_number(format.model, x, y, 0, bw);
+                        highest = block > highest ? block : highest;
+                    }
+                }
+                const u32 footprint = gs::texture_footprint_blocks(format.psm, width, height);
+                if (footprint != highest + 1)
+                {
+                    ++mismatches;
+                    EMBER_CHECK_EQ(footprint, highest + 1);
+                }
+            }
+        }
+    }
+    EMBER_CHECK_EQ(mismatches, 0u);
 }
 
 // ------------------------------------------------------------------------------------------------

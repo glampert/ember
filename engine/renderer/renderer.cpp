@@ -11,7 +11,9 @@
 #include "ember/engine/assert.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/math/matrix.hpp"
+#include "ember/engine/math/scalar.hpp"
 #include "ember/engine/renderer/displacement_image.hpp"
+#include "ember/engine/renderer/texture_lod.hpp"
 #include "ember/engine/sys/thread.hpp"
 #include "ember/engine/sys/window.hpp"
 #include "ember/engine/time/time.hpp"
@@ -319,9 +321,14 @@ void Renderer::end_frame()
     const f32 near_z = m_camera.near_z > kMinNear ? m_camera.near_z : kMinNear;
     const f32 far_z = m_camera.far_z > near_z ? m_camera.far_z : near_z * 2.0f;
 
+    f32 sin_half = 0.0f;
+    f32 cos_half = 0.0f;
+    math::sincos(m_camera.fov_y * 0.5f, &sin_half, &cos_half);
+
     FrameData frame;
     frame.clear_color = m_clear_color;
     frame.view_projection = m_camera.view * perspective(m_camera.fov_y, aspect, near_z, far_z);
+    frame.focal_y = cos_half / sin_half; // as perspective's
     frame.lights = &m_lights;
     frame.draws = { m_draws.data(), m_draws.size() };
     frame.vertices = m_canvas.vertices();
@@ -354,6 +361,21 @@ constexpr bool is_texture_size(u32 size)
     return size >= 8 && size <= 1024 && (size & (size - 1)) == 0;
 }
 
+// Why `pixels` cannot be the texels of `desc`; nullptr when they can.
+const char* pixels_problem(const TextureDesc& desc, std::span<const u8> pixels)
+{
+    const usize bits = static_cast<usize>(desc.width) * desc.height * texture_bits_per_texel(desc.format);
+    if (pixels.size() != bits / 8)
+    {
+        return "its pixels are not width * height texels";
+    }
+    if ((reinterpret_cast<usize>(pixels.data()) & 15u) != 0)
+    {
+        return "its pixels are not 16-byte aligned";
+    }
+    return nullptr;
+}
+
 // Why `desc` cannot be a texture; nullptr when it can.
 const char* texture_problem(const TextureDesc& desc)
 {
@@ -361,20 +383,11 @@ const char* texture_problem(const TextureDesc& desc)
     {
         return "its width and height must be powers of two from 8 to 1024";
     }
-    if (desc.format == TextureFormat::Indexed8 && desc.width < 128)
+    if (is_indexed(desc.format) && desc.width < 128)
     {
-        return "an Indexed8 texture is at least 128 texels wide (PSMT8's TBW is even)";
+        return "an indexed texture is at least 128 texels wide (PSMT8's and PSMT4's TBW is even)";
     }
-    const usize texel_bytes = desc.format == TextureFormat::Rgba32 ? 4 : 1;
-    if (desc.pixels.size() != static_cast<usize>(desc.width) * desc.height * texel_bytes)
-    {
-        return "its pixels are not width * height texels";
-    }
-    if ((reinterpret_cast<usize>(desc.pixels.data()) & 15u) != 0)
-    {
-        return "its pixels are not 16-byte aligned";
-    }
-    return nullptr;
+    return pixels_problem(desc, desc.pixels);
 }
 
 } // namespace
@@ -404,6 +417,28 @@ TextureId Renderer::create_texture(const TextureDesc& desc)
     }
 
     return texture;
+}
+
+bool Renderer::update_texture(TextureId texture, std::span<const u8> pixels)
+{
+    EMBER_ASSERT(m_initialized && !m_in_frame);
+
+    TextureRecord* record = m_textures.get(texture);
+    if (record == nullptr) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Texture update refused: the texture is gone");
+        return false;
+    }
+    if (const char* problem = pixels_problem(record->desc, pixels); problem != nullptr) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Texture %ux%u update refused: %s", static_cast<u32>(record->desc.width),
+                   static_cast<u32>(record->desc.height), problem);
+        return false;
+    }
+
+    record->desc.pixels = pixels;
+    m_backend.update_texture(texture.index(), record->desc);
+    return true;
 }
 
 void Renderer::destroy_texture(TextureId texture)
@@ -524,11 +559,16 @@ void Renderer::resolve_sprites()
 
         if (const TextureRecord* record = m_textures.get(sprite.texture); record != nullptr)
         {
-            const bool indexed = record->desc.format == TextureFormat::Indexed8;
+            const bool indexed = is_indexed(record->desc.format);
             if (!indexed || m_palettes.contains(sprite.palette))
             {
                 draw.texture = sprite.texture.index();
                 draw.palette = indexed ? sprite.palette.index() : kNoTexture;
+                if (record->levels > 1 && sprite.mip_filter != MipFilter::None)
+                {
+                    draw.mip_filter = sprite.mip_filter;
+                    draw.levels = record->levels;
+                }
             }
         }
         m_draw_sprites.push_back(draw);
@@ -568,8 +608,9 @@ StaticMeshId Renderer::create_static_mesh(const StaticMeshDesc& desc)
         return {};
     }
 
-    const StaticMeshId mesh = m_static_meshes.try_create(
-        StaticMeshRecord{ static_cast<u32>(desc.vertices.size()), static_cast<u32>(desc.indices.size()) });
+    const StaticMeshId mesh = m_static_meshes.try_create(StaticMeshRecord{ static_cast<u32>(desc.vertices.size()),
+                                                                           static_cast<u32>(desc.indices.size()),
+                                                                           uv_density(desc.vertices, desc.indices) });
     if (!mesh.is_valid()) [[unlikely]]
     {
         log::error(log::Channel::Renderer, "Static mesh refused: all %u meshes are taken", m_static_meshes.capacity());
@@ -604,14 +645,15 @@ void Renderer::set_camera(const Camera& camera)
 void Renderer::draw_static_mesh(StaticMeshId mesh, const Mat4& transform, const Material& material)
 {
     EMBER_ASSERT(m_initialized && m_in_frame);
-    if (!m_static_meshes.contains(mesh))
+    const StaticMeshRecord* record = m_static_meshes.get(mesh);
+    if (record == nullptr)
     {
         return;
     }
-    add_draw(MeshKind::Static, mesh.index(), transform, material, {});
+    add_draw(MeshKind::Static, mesh.index(), record->uv_density, transform, material, {});
 }
 
-bool Renderer::add_draw(MeshKind kind, u32 mesh, const Mat4& transform, const Material& material,
+bool Renderer::add_draw(MeshKind kind, u32 mesh, f32 uv_density, const Mat4& transform, const Material& material,
                         const Displacement& displacement)
 {
     if (m_draws.size() == m_draws.capacity()) [[unlikely]]
@@ -643,11 +685,20 @@ bool Renderer::add_draw(MeshKind kind, u32 mesh, const Mat4& transform, const Ma
 
         if (const TextureRecord* record = m_textures.get(pass.texture); record != nullptr)
         {
-            const bool indexed = record->desc.format == TextureFormat::Indexed8;
+            const bool indexed = is_indexed(record->desc.format);
             if (!indexed || m_palettes.contains(pass.palette))
             {
                 out.texture = pass.texture.index();
                 out.palette = indexed ? pass.palette.index() : kNoTexture;
+
+                // A mipmapped texture's level comes from its texels a unit (texture_lod.hpp).
+                if (record->levels > 1 && pass.mip_filter != MipFilter::None)
+                {
+                    out.mip_filter = pass.mip_filter;
+                    out.levels = record->levels;
+                    out.texel_density_log2 =
+                        texel_density_log2(record->desc.width, record->desc.height, uv_density, transform);
+                }
             }
         }
         draw.passes.push_back(out);
@@ -734,11 +785,15 @@ void Renderer::draw_displaced_surface(DisplacedSurfaceId surface, const Mat4& tr
     EMBER_ASSERT_MSG(displacement_level(displacement.quads) < kDisplacementLevels,
                      "a displaced surface's level is 1, 2, 4 or 8 quads a patch side, not %u",
                      static_cast<u32>(displacement.quads));
-    if (!m_displaced_surfaces.contains(surface) || displacement_level(displacement.quads) >= kDisplacementLevels)
+    const DisplacedSurfaceRecord* record = m_displaced_surfaces.get(surface);
+    if (record == nullptr || displacement_level(displacement.quads) >= kDisplacementLevels)
     {
         return;
     }
-    add_draw(MeshKind::Displaced, surface.index(), transform, material, displacement);
+
+    // Its texture coordinates go from 0 to 1 across its side of 2 * half_extent.
+    const f32 uv_density = 0.5f / record->desc.half_extent;
+    add_draw(MeshKind::Displaced, surface.index(), uv_density, transform, material, displacement);
 }
 
 f32 Renderer::display_aspect() const

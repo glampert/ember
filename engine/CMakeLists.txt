@@ -67,6 +67,7 @@ add_library(ember_engine STATIC
     renderer/palette_lighting.cpp
     renderer/renderer.cpp
     renderer/static_mesh_builder.cpp
+    renderer/texture_lod.cpp
     test/test.cpp)
 add_library(ember::engine ALIAS ember_engine)
 

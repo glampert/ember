@@ -139,8 +139,31 @@ enum class TextureFormat : u8
 {
     Rgba32,   // 4 bytes a texel: R, G, B, A (A 0x80 = 1.0)
     Indexed8, // a byte a texel: an index into a Palette; at least 128 texels wide
-    // Later (M4): Indexed4 (16-entry palettes), Rgba5551, mipmaps.
+    Indexed4, // two texels a byte, the first in the low nibble: an index into a Palette's first 16
+              // colours; at least 128 texels wide
+    Rgba5551, // a u16 a texel (little-endian): R in bits 0-4, G 5-9, B 10-14, A bit 15; each channel
+              // reads as its 5 bits shifted up 3, A 1 as 0x80 (1.0) and 0 as 0 (the GS's TEXA)
 };
+
+constexpr bool is_indexed(TextureFormat format)
+{
+    return format == TextureFormat::Indexed8 || format == TextureFormat::Indexed4;
+}
+
+constexpr u32 texture_bits_per_texel(TextureFormat format)
+{
+    switch (format)
+    {
+    case TextureFormat::Rgba32: return 32;
+    case TextureFormat::Indexed8: return 8;
+    case TextureFormat::Indexed4: return 4;
+    case TextureFormat::Rgba5551: return 16;
+    }
+    return 32;
+}
+
+// The most mip levels a texture has: the GS's MXL reaches 6.
+constexpr u32 kMaxTextureLevels = 7;
 
 enum class TextureFilter : u8
 {
@@ -152,6 +175,17 @@ enum class TextureAddress : u8
 {
     Repeat,
     Clamp,
+};
+
+// Between a texture's mip levels, as the GS picks them per pixel (LOD = log2(w) + K, K per draw
+// from the texels a pixel covers; renderer/texture_lod.hpp): None samples level 0 only; Nearest
+// takes the level nearest the LOD; Linear blends the two around it. A texture of one level
+// (every runtime texture) samples level 0 whatever the mip filter.
+enum class MipFilter : u8
+{
+    None,
+    Nearest,
+    Linear,
 };
 
 // A texture's pixels are borrowed: they stay alive and unchanged until destroy_texture returns
@@ -227,6 +261,7 @@ struct Sprite
     TextureFilter filter = TextureFilter::Nearest;
     TextureAddress address_u = TextureAddress::Clamp;
     TextureAddress address_v = TextureAddress::Clamp;
+    MipFilter mip_filter = MipFilter::None; // a mipmapped texture: its level from uv / dst
 };
 
 // ---- 3D: static meshes, the camera, lights and materials (rendering.md §2.1) -------------------
@@ -351,13 +386,14 @@ enum class TextureFunction : u8
     Decal,    // the texel alone
 };
 
-// One pass over the mesh: a texture (an Indexed8 one with its palette) or none (the lit colour).
+// One pass over the mesh: a texture (an indexed one with its palette) or none (the lit colour).
 // Later passes draw over the first pass's pixels only (depth tested equal, not written).
 struct MaterialPass
 {
     TextureId texture = {};
     PaletteId palette = {};
     TextureFilter filter = TextureFilter::Bilinear;
+    MipFilter mip_filter = MipFilter::Nearest; // a mipmapped texture's levels
     TextureAddress address_u = TextureAddress::Repeat;
     TextureAddress address_v = TextureAddress::Repeat;
     TextureFunction function = TextureFunction::Modulate;
@@ -391,6 +427,8 @@ struct DrawSprite
     TextureFilter filter = TextureFilter::Nearest;
     TextureAddress address_u = TextureAddress::Clamp;
     TextureAddress address_v = TextureAddress::Clamp;
+    MipFilter mip_filter = MipFilter::None; // None when the texture has one level
+    u8 levels = 1;                          // the texture's
 };
 
 enum class CanvasCommandType : u8
@@ -417,6 +455,13 @@ struct DrawPass
     TextureFunction function = TextureFunction::Modulate;
     PassBlend blend = PassBlend::Opaque;
     u8 fix = 128;
+
+    // Mips: None when the texture has one level. `texel_density_log2` is log2 of the texels a world
+    // unit spans, the draw's transform applied (texture_lod.hpp); each backend makes K from it and
+    // its own pixels a unit.
+    MipFilter mip_filter = MipFilter::None;
+    u8 levels = 1;
+    f32 texel_density_log2 = 0.0f;
 };
 
 enum class MeshKind : u8
@@ -443,6 +488,7 @@ struct FrameData
     // 3D, drawn first, in order: the camera's view-projection (math::perspective's depth
     // convention, D-39), the lights, the draws.
     Mat4 view_projection = Mat4::identity();
+    f32 focal_y = 1.0f; // the projection's y scale, cot(fov_y / 2): pixels a unit at w = 1 over half the height
     const Lights* lights = nullptr;
     std::span<const DrawMesh> draws;
 

@@ -54,9 +54,10 @@ struct SpriteConstants
     f32 pixel_to_ndc[2];
     f32 texture_size[2];
     s32 mode[4]; // 0 untextured, 1 RGBA, 2 indexed; bilinear; clamp u; clamp v
+    s32 mip[4];  // levels; renderer::MipFilter; K in sixteenths (texture_lod.hpp); unused
 };
 
-static_assert(sizeof(SpriteConstants) == 80, "sprite.vert's push constants");
+static_assert(sizeof(SpriteConstants) == 96, "sprite.vert's push constants");
 
 constexpr s32 kSpriteUntextured = 0;
 constexpr s32 kSpriteRgba = 1;
@@ -101,16 +102,19 @@ struct StaticMeshPassConstants
     s32 texture_mode[4]; // 0 untextured, 1 RGBA, 2 indexed; bilinear; clamp u; clamp v
     s32 pass_mode[4];    // 0 Modulate, 1 Decal; the PassBlend
     f32 texture_size_fix[4];
+    s32 mip[4]; // levels; renderer::MipFilter; K in sixteenths (texture_lod.hpp); unused
 };
 
-static_assert(sizeof(StaticMeshPassConstants) == 48, "static_mesh.frag's push constants");
+static_assert(sizeof(StaticMeshPassConstants) == 64, "static_mesh.frag's push constants");
 
 constexpr u32 kPassBlends = 4; // PassBlend's values
 
-// A texture: its image (RGBA8 or R8_UINT), resident for its whole life.
+// A texture: its image (RGBA8 or R8_UINT), resident for its whole life. Indexed4 is held a byte an
+// index and Rgba5551 as RGBA8 (texture_texels).
 struct Texture
 {
     vk::Image image;
+    u32 levels = 1;
     bool indexed = false;
     bool live = false;
 };

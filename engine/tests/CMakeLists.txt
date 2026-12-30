@@ -68,6 +68,7 @@ ember_add_test_executable(ember-unit-tests
         unit/renderer/material_tests.cpp
         unit/renderer/scene_tests.cpp
         unit/renderer/static_mesh_builder_tests.cpp
+        unit/renderer/texture_lod_tests.cpp
         unit/renderer/texture_tests.cpp
         unit/string_id_tests.cpp
         unit/sys/appender_tests.cpp

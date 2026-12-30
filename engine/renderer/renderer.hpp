@@ -37,6 +37,7 @@ namespace ember::renderer
 struct TextureRecord
 {
     TextureDesc desc;
+    u8 levels = 1; // mip levels: one for every runtime texture
 };
 
 struct PaletteRecord
@@ -47,6 +48,7 @@ struct StaticMeshRecord
 {
     u32 vertex_count = 0;
     u32 index_count = 0;
+    f32 uv_density = 0.0f; // UV units a model unit (texture_lod.hpp), for its draws' mip levels
 };
 
 struct DisplacedSurfaceRecord
@@ -152,6 +154,12 @@ public:
     // (logged). Outside begin_frame/end_frame: the next frame can draw it.
     TextureId create_texture(const TextureDesc& desc);
 
+    // New pixels for a texture, of its format and size (16-byte aligned, borrowed as create_texture's
+    // are), outside a frame: the next frame draws them. False (logged) when they do not fit it. On
+    // return the old pixels are the caller's again (the PS2 waits for a chain still uploading from
+    // them, as destroy_texture does).
+    bool update_texture(TextureId texture, std::span<const u8> pixels);
+
     // Outside a frame. On return the texture's pixels are the caller's again (the PS2 waits for a
     // chain still uploading from them).
     void destroy_texture(TextureId texture);
@@ -231,8 +239,9 @@ private:
     // The canvas's sprites with their handles resolved, for the backend.
     void resolve_sprites();
 
-    // A 3D draw with its material's handles resolved; false when the frame's draws are full.
-    bool add_draw(MeshKind kind, u32 mesh, const Mat4& transform, const Material& material,
+    // A 3D draw with its material's handles resolved (`uv_density`: the mesh's, for its passes'
+    // mip levels); false when the frame's draws are full.
+    bool add_draw(MeshKind kind, u32 mesh, f32 uv_density, const Mat4& transform, const Material& material,
                   const Displacement& displacement);
 
     Backend m_backend;

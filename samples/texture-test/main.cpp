@@ -15,7 +15,9 @@
 //   --frames N as every game; without --verify the scene runs until closed.
 //
 // The scene: an RGBA texture nearest and bilinear, repeated and clamped; an indexed texture whose
-// palette cycles every frame (the PS2 uploads it at the frame's start); and a row of eight 512 x
+// palette cycles every frame (the PS2 uploads it at the frame's start); an Indexed4 texture of 16
+// bands (its palette's first 16 colours, every later one red: CSM1 moves 8-15 on the PS2) and an
+// Rgba5551 one at four pixels a texel, a third of its cells transparent; and a row of eight 512 x
 // 512 indexed textures drawn twice, 256 pages of VRAM against 32/32's 158 for textures, so on the
 // PS2 the texture cache evicts and uploads within every frame (its counters are in the frame log).
 // Under them, two lines in the debug font (Canvas::text, D-62), at scales 1 and 2: the model reads
@@ -61,6 +63,42 @@ alignas(16) static u8 s_rings[128 * 128];
 // 512 x 512 indexed, all 0: the heavy row's textures share it, each with its own palette.
 alignas(16) static u8 s_heavy[512 * 512];
 
+// 128 x 32 Indexed4: bands 8 texels wide, the band's index stepping by 3 each 8 rows (two texels a
+// byte, the first in the low nibble).
+alignas(16) static u8 s_bands[128 * 32 / 2];
+
+// 16 x 16 Rgba5551: cells of 4 x 4 in three kinds: orange, mint, and transparent (blue, A 0).
+alignas(16) static u16 s_cells[16 * 16];
+
+constexpr Rect kBandsDst = { 432, 96, 128, 32 };
+constexpr Rect kCellsDst = { 432, 144, 64, 64 };
+
+u32 band_index(u32 x, u32 y)
+{
+    return (x / 8 + (y / 8) * 3) & 15u;
+}
+
+// The bands' palette: 16 colours, then red.
+PaletteColor band_color(u32 index)
+{
+    if (index >= 16)
+    {
+        return { 255, 0, 0, 0x80 };
+    }
+    return { static_cast<u8>(index * 16), static_cast<u8>(255 - index * 12), static_cast<u8>((index * 37) & 255),
+             0x80 };
+}
+
+// A cell's texel and the colour it reads as (5 bits shifted up 3); kind 2 is transparent.
+u32 cell_kind(u32 x, u32 y)
+{
+    return (x / 4 + y / 4) % 3;
+}
+
+constexpr u16 kCellTexels[3] = { static_cast<u16>(31 | 10 << 5 | 0x8000), static_cast<u16>(20 << 5 | 31 << 10 | 0x8000),
+                                 static_cast<u16>(31 << 10) };
+constexpr Color kCellColors[2] = { Color::opaque(248, 80, 0), Color::opaque(0, 160, 248) };
+
 constexpr Color kCheckerColors[4] = { Color::opaque(230, 60, 40), Color::opaque(40, 200, 90),
                                       Color::opaque(50, 80, 220), Color::opaque(240, 230, 60) };
 
@@ -93,6 +131,20 @@ void make_pixels()
                 ++d;
             }
             s_rings[y * 128 + x] = static_cast<u8>(d * 3 > 255 ? 255 : d * 3);
+        }
+    }
+    for (u32 y = 0; y < 32; ++y)
+    {
+        for (u32 x = 0; x < 128; x += 2)
+        {
+            s_bands[(y * 128 + x) / 2] = static_cast<u8>(band_index(x, y) | band_index(x + 1, y) << 4);
+        }
+    }
+    for (u32 y = 0; y < 16; ++y)
+    {
+        for (u32 x = 0; x < 16; ++x)
+        {
+            s_cells[y * 16 + x] = kCellTexels[cell_kind(x, y)];
         }
     }
 }
@@ -193,6 +245,22 @@ public:
             return false;
         }
 
+        PaletteColor bands[kPaletteColors];
+        for (u32 i = 0; i < kPaletteColors; ++i)
+        {
+            bands[i] = band_color(i);
+        }
+        m_bands = r.create_texture({ TextureFormat::Indexed4, 128, 32, { s_bands, sizeof(s_bands) } });
+        m_band_palette = r.create_palette(bands);
+        m_cells = r.create_texture({ TextureFormat::Rgba5551,
+                                     16,
+                                     16,
+                                     { static_cast<const u8*>(static_cast<const void*>(s_cells)), sizeof(s_cells) } });
+        if (!m_bands.is_valid() || !m_band_palette.is_valid() || !m_cells.is_valid())
+        {
+            return false;
+        }
+
         for (u32 i = 0; i < kHeavyCount; ++i)
         {
             PaletteColor colors[kPaletteColors];
@@ -257,6 +325,10 @@ public:
                         .uv = { 32, 32, 64, 32 },
                         .filter = TextureFilter::Bilinear });
 
+        // Right: the Indexed4 bands 1:1, the Rgba5551 cells four pixels a texel.
+        canvas.sprite({ .texture = m_bands, .palette = m_band_palette, .dst = kBandsDst, .uv = { 0, 0, 128, 32 } });
+        canvas.sprite({ .texture = m_cells, .dst = kCellsDst, .uv = { 0, 0, 16, 16 } });
+
         // Bottom: the heavy row, twice over: every round needs all eight.
         for (u32 round = 0; round < 2; ++round)
         {
@@ -288,6 +360,9 @@ public:
         r.destroy_texture(m_checker);
         r.destroy_texture(m_rings);
         r.destroy_palette(m_ring_palette);
+        r.destroy_texture(m_bands);
+        r.destroy_palette(m_band_palette);
+        r.destroy_texture(m_cells);
         for (u32 i = 0; i < kHeavyCount; ++i)
         {
             r.destroy_texture(m_heavy[i]);
@@ -343,6 +418,20 @@ private:
         {
             const PaletteColor c = ring_color(s_rings[(y - 96) * 128 + (x - 16)], kVerifyFrame);
             color = Color::opaque(c.r, c.g, c.b);
+        }
+        if (inside(kBandsDst))
+        {
+            const PaletteColor c = band_color(band_index(x - 432, y - 96));
+            color = Color::opaque(c.r, c.g, c.b);
+        }
+        if (inside(kCellsDst))
+        {
+            // The GS's mapping: the first pixel at the first texel's centre, a quarter texel a pixel.
+            // Clamped, as the sprite addresses it.
+            const s32 tx = address(static_cast<s32>(0.5f + (px - kCellsDst.x) * 16.0f / kCellsDst.width), 16, false);
+            const s32 ty = address(static_cast<s32>(0.5f + (py - kCellsDst.y) * 16.0f / kCellsDst.height), 16, false);
+            const u32 kind = cell_kind(static_cast<u32>(tx), static_cast<u32>(ty));
+            color = kind < 2 ? kCellColors[kind] : color; // transparent: what is under it
         }
         for (u32 round = 0; round < 2; ++round)
         {
@@ -480,6 +569,9 @@ private:
     TextureId m_checker;
     TextureId m_rings;
     PaletteId m_ring_palette;
+    TextureId m_bands;
+    PaletteId m_band_palette;
+    TextureId m_cells;
     TextureId m_heavy[kHeavyCount];
     PaletteId m_heavy_palettes[kHeavyCount];
 

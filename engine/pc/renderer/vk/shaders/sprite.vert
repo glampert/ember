@@ -16,6 +16,7 @@ layout(push_constant) uniform Constants
     vec2 pixel_to_ndc; // 2 / target size
     vec2 texture_size; // in texels
     ivec4 mode;        // x: 0 untextured, 1 RGBA, 2 indexed; y: bilinear; z, w: clamp in u, v
+    ivec4 mip;         // x: levels; y: renderer::MipFilter; z: K in sixteenths (sprite.frag)
 } constants;
 
 const vec2 kCorners[6] = vec2[](vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),

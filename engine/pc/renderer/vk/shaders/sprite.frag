@@ -27,6 +27,7 @@ layout(push_constant) uniform Constants
     vec2 pixel_to_ndc;
     vec2 texture_size;
     ivec4 mode;
+    ivec4 mip;
 } constants;
 
 layout(location = 0) out vec4 out_color;
@@ -44,8 +45,10 @@ void main()
     const vec2 pixel = gl_FragCoord.xy - 0.5 - constants.rect.xy;
     const vec2 texel = constants.uv.xy + 0.5 + pixel * (constants.uv.zw / constants.rect.zw);
 
-    const vec4 stored = sample_texel(texel, ivec2(constants.texture_size), constants.mode.x == 2, constants.mode.y != 0,
-                                     bvec2(constants.mode.z != 0, constants.mode.w != 0));
+    // A sprite's Q is 1, so its LOD is K alone (its texels a pixel).
+    const float lod = float(constants.mip.z) / 16.0;
+    const vec4 stored = sample_mip(texel, ivec2(constants.texture_size), constants.mode.x == 2, constants.mode.y != 0,
+                                   bvec2(constants.mode.z != 0, constants.mode.w != 0), constants.mip.xy, lod);
     const vec4 texture_color = vec4(stored.rgb, stored.a * (255.0 / 128.0));
 
     out_color = texture_color * constants.color;

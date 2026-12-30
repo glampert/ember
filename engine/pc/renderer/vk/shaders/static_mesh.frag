@@ -28,6 +28,7 @@ layout(push_constant) uniform Pass
     ivec4 texture_mode;    // x: 0 untextured, 1 RGBA, 2 indexed; y: bilinear; z, w: clamp in u, v
     ivec4 pass_mode;       // x: 0 Modulate, 1 Decal; y: renderer::PassBlend
     vec4 texture_size_fix; // xy: the texture's size; z: FIX / 128
+    ivec4 mip;             // x: levels; y: renderer::MipFilter; z: K in sixteenths
 } pass;
 
 layout(location = 0) noperspective in vec4 in_color;
@@ -46,10 +47,12 @@ void main()
 
     if (pass.texture_mode.x != 0)
     {
-        // Normalized ST over the texture: the GS's U = S * width, its texel centres at + 0.5.
+        // Normalized ST over the texture: the GS's U = S * width, its texel centres at + 0.5. The
+        // GS's LOD is log2(1 / Q) + K, and gl_FragCoord.w is its Q: 1 / w, across the screen.
         const ivec2 size = ivec2(pass.texture_size_fix.xy);
-        const vec4 texel = sample_texel(in_uv * vec2(size), size, pass.texture_mode.x == 2, pass.texture_mode.y != 0,
-                                        bvec2(pass.texture_mode.z != 0, pass.texture_mode.w != 0)) *
+        const float lod = -log2(gl_FragCoord.w) + float(pass.mip.z) / 16.0;
+        const vec4 texel = sample_mip(in_uv * vec2(size), size, pass.texture_mode.x == 2, pass.texture_mode.y != 0,
+                                      bvec2(pass.texture_mode.z != 0, pass.texture_mode.w != 0), pass.mip.xy, lod) *
                            255.0;
         source = pass.pass_mode.x == 1 ? texel : min(texel * vertex / 128.0, vec4(255.0));
     }
