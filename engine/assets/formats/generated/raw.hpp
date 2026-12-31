@@ -33,8 +33,8 @@ static_assert(offsetof(BlobHeader, file) == 0);
 
 // Blob: the file's first four bytes, the version this engine loads, the layout's hash.
 constexpr u32 kBlobMagic = make_4cc('E', 'B', 'L', 'B');
-constexpr u16 kBlobVersion = 1;
-constexpr u32 kBlobLayoutHash = 0x74303271u;
+constexpr u16 kBlobVersion = 2;
+constexpr u32 kBlobLayoutHash = 0xc12a519eu;
 
 // A JSON document: the header, then its UTF-8 text (validated when cooked, no terminator).
 struct JsonHeader
@@ -50,7 +50,7 @@ static_assert(offsetof(JsonHeader, file) == 0);
 
 // Json: the file's first four bytes, the version this engine loads, the layout's hash.
 constexpr u32 kJsonMagic = make_4cc('E', 'J', 'S', 'N');
-constexpr u16 kJsonVersion = 1;
-constexpr u32 kJsonLayoutHash = 0x74303271u;
+constexpr u16 kJsonVersion = 2;
+constexpr u32 kJsonLayoutHash = 0xc12a519eu;
 
 } // namespace ember::assets

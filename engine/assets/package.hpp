@@ -22,8 +22,8 @@
 namespace ember::assets
 {
 
-// The AssetTypes there are (Blob is the last).
-constexpr u32 kAssetTypeCount = static_cast<u32>(AssetType::Blob) + 1;
+// The AssetTypes there are (Displacement is the last).
+constexpr u32 kAssetTypeCount = static_cast<u32>(AssetType::Displacement) + 1;
 
 // Checks a package's header and TOC: `bytes` holds at least the header, `file_bytes` is the whole
 // file's size. Logs what is wrong (naming `what`) and returns false.

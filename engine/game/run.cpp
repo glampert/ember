@@ -21,6 +21,7 @@
 #include "ember/engine/profile/frame_profiler.hpp"
 #include "ember/engine/renderer/display.hpp"
 #include "ember/engine/renderer/image.hpp"
+#include "ember/engine/renderer/texture_asset.hpp"
 #include "ember/engine/sys/appender.hpp"
 #include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/cmdline.hpp"
@@ -328,6 +329,7 @@ int run(Game& game, int argc, char** argv)
     if (config.assets.enabled)
     {
         EMBER_VERIFY_MSG(s_assets.init(config.assets, sys::fs::async_reader()), "The asset manager did not start");
+        renderer::register_asset_loaders(s_assets, s_renderer);
         if (sys::cmdline::has_flag("--smoketest"))
         {
             s_assets.set_mode(assets::Mode::BlockingAtFence);
@@ -467,7 +469,7 @@ int run(Game& game, int argc, char** argv)
     log::info(log::Channel::Game, "Ran %u frames", frame_index);
     profile::log_report(profiler);
 
-    // Assets before the renderer: loaders of GPU assets free through it (A3's textures).
+    // Assets before the renderer: loaders of GPU assets free through it (textures).
     s_assets.shutdown();
     game.m_assets = nullptr;
     sys::fs::shutdown_async_reader();

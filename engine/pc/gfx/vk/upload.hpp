@@ -32,8 +32,8 @@ public:
     void begin_frame(FrameContext& frame) { m_frame = &frame; }
     void end_frame() { m_frame = nullptr; }
 
-    // The whole image: `texels` holds width * height * format_texel_bytes bytes, rows packed. The
-    // image ends in `after`.
+    // The whole image, every mip level: `texels` holds each level's width * height *
+    // format_texel_bytes bytes, level 0 first, rows packed. The image ends in `after`.
     bool upload_image(Image& image, std::span<const u8> texels, ImageState after = ImageState::ShaderRead);
 
     // `bytes` into `buffer` at `offset`; the buffer is then readable by vertex input and shaders.

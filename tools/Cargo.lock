@@ -241,6 +241,8 @@ dependencies = [
  "clap",
  "ember-formats",
  "ember-pack",
+ "ember-tex",
+ "image",
  "rayon",
  "serde",
  "serde_json",
@@ -317,7 +319,10 @@ name = "ember-tex"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "clap",
+ "ember-formats",
+ "ember-gs",
  "image",
 ]
 

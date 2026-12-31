@@ -6,6 +6,7 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/assets/formats/generated/texture.hpp"
 #include "ember/engine/containers/array.hpp"
 #include "ember/engine/containers/pool.hpp"
 #include "ember/engine/math/types.hpp"
@@ -197,6 +198,21 @@ struct TextureDesc
     u16 width = 0;
     u16 height = 0;
     std::span<const u8> pixels;
+};
+
+// A cooked texture (an .etex, assets/texture_file.hpp, D-69): its GS memory image of `blocks`
+// blocks with every level in it, carried by `rects` (PSMCT32 rectangles of `upload`'s words).
+// Borrowed as a TextureDesc's pixels are, and checked by the loader. Width and height powers of
+// two from 8 to 1024, levels 1 to 7.
+struct CookedTextureDesc
+{
+    TextureFormat format = TextureFormat::Rgba32;
+    u16 width = 0;
+    u16 height = 0;
+    u32 blocks = 0;
+    std::span<const assets::TextureLevel> levels;
+    std::span<const assets::TextureRect> rects;
+    std::span<const u8> upload; // 16-byte aligned, blocks * 256 bytes
 };
 
 // A palette entry or texel colour in the cooked format's scale on every platform (D-8, D-61):

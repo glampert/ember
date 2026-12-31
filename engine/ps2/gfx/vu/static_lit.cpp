@@ -98,11 +98,13 @@ void set_static_lit_pass(StaticLitDraw& draw, u32 pass, const StaticLitPassRegis
     out.tag.dw[1] = tag.hi;
     store(out.regs[0], registers.tex0, gs::Reg::Tex0);
     store(out.regs[1], registers.tex1, gs::Reg::Tex1);
-    store(out.regs[2], registers.clamp, gs::Reg::Clamp);
-    store(out.regs[3], registers.alpha, gs::Reg::Alpha);
-    store(out.regs[4], registers.test, gs::Reg::Test);
-    store(out.regs[5], registers.zbuf, gs::Reg::Zbuf);
-    store(out.regs[6], registers.prim, gs::Reg::Prim);
+    store(out.regs[2], registers.miptbp1, gs::Reg::MipTbp1);
+    store(out.regs[3], registers.miptbp2, gs::Reg::MipTbp2);
+    store(out.regs[4], registers.clamp, gs::Reg::Clamp);
+    store(out.regs[5], registers.alpha, gs::Reg::Alpha);
+    store(out.regs[6], registers.test, gs::Reg::Test);
+    store(out.regs[7], registers.zbuf, gs::Reg::Zbuf);
+    store(out.regs[kStaticLitPassPrim], registers.prim, gs::Reg::Prim);
     draw.pass_count = static_cast<s32>(pass + 1);
 }
 

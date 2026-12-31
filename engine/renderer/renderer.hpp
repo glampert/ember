@@ -36,8 +36,9 @@ namespace ember::renderer
 // The renderer's records behind TextureId and PaletteId: what a handle names.
 struct TextureRecord
 {
-    TextureDesc desc;
-    u8 levels = 1; // mip levels: one for every runtime texture
+    TextureDesc desc; // a cooked texture's has no pixels
+    u8 levels = 1;    // mip levels: one for every runtime texture
+    bool cooked = false;
 };
 
 struct PaletteRecord
@@ -154,8 +155,13 @@ public:
     // (logged). Outside begin_frame/end_frame: the next frame can draw it.
     TextureId create_texture(const TextureDesc& desc);
 
+    // A cooked texture with its mips (renderer::TextureAsset's loader makes them). Its memory is
+    // borrowed until destroy_texture returns, as a TextureDesc's pixels are. Outside a frame.
+    TextureId create_cooked_texture(const CookedTextureDesc& desc);
+
     // New pixels for a texture, of its format and size (16-byte aligned, borrowed as create_texture's
-    // are), outside a frame: the next frame draws them. False (logged) when they do not fit it. On
+    // are), outside a frame: the next frame draws them. False (logged) when they do not fit it, or
+    // the texture is a cooked one. On
     // return the old pixels are the caller's again (the PS2 waits for a chain still uploading from
     // them, as destroy_texture does).
     bool update_texture(TextureId texture, std::span<const u8> pixels);

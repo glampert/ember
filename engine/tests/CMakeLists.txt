@@ -16,6 +16,7 @@ ember_add_test_executable(ember-unit-tests
         unit/assets/gs_swizzle_tests.cpp
         unit/assets/package_tests.cpp
         unit/assets/read_plan_tests.cpp
+        unit/assets/texture_file_tests.cpp
         unit/bits_tests.cpp
         unit/compression/compression_tests.cpp
         unit/containers/array_tests.cpp
@@ -58,6 +59,7 @@ ember_add_test_executable(ember-unit-tests
         unit/profile/frame_profiler_tests.cpp
         unit/qword_tests.cpp
         unit/renderer/canvas_tests.cpp
+        unit/renderer/cooked_texture_tests.cpp
         unit/renderer/displacement_tests.cpp
         unit/renderer/display_tests.cpp
         unit/renderer/font_tests.cpp
@@ -106,3 +108,4 @@ endif()
 # The asset tests' packages (unit/assets/, engine/tests/data/assets/README.md).
 ember_add_package(ember-unit-tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/a.package.json")
 ember_add_package(ember-unit-tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/b.package.json")
+ember_add_package(ember-unit-tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/textures.package.json")

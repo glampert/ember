@@ -390,7 +390,57 @@ const char* texture_problem(const TextureDesc& desc)
     return pixels_problem(desc, desc.pixels);
 }
 
+// Why `desc` cannot be a cooked texture; nullptr when it can. The loader checked the file
+// (assets::parse_texture_file): this is what the renderer relies on.
+const char* cooked_texture_problem(const CookedTextureDesc& desc)
+{
+    if (!is_texture_size(desc.width) || !is_texture_size(desc.height))
+    {
+        return "its width and height must be powers of two from 8 to 1024";
+    }
+    if (desc.levels.empty() || desc.levels.size() > kMaxTextureLevels || desc.levels[0].width != desc.width ||
+        desc.levels[0].height != desc.height)
+    {
+        return "its levels are not 1 to 7 from its size down";
+    }
+    if (desc.rects.empty() || desc.upload.size() != static_cast<usize>(desc.blocks) * 256u ||
+        (reinterpret_cast<usize>(desc.upload.data()) & 15u) != 0)
+    {
+        return "its upload is not its blocks' words, 16-byte aligned";
+    }
+    return nullptr;
+}
+
 } // namespace
+
+TextureId Renderer::create_cooked_texture(const CookedTextureDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && !m_in_frame);
+
+    if (const char* problem = cooked_texture_problem(desc); problem != nullptr) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Cooked texture %ux%u refused: %s", static_cast<u32>(desc.width),
+                   static_cast<u32>(desc.height), problem);
+        return {};
+    }
+
+    const TextureRecord record{ TextureDesc{ desc.format, desc.width, desc.height, {} },
+                                static_cast<u8>(desc.levels.size()), true };
+    const TextureId texture = m_textures.try_create(record);
+    if (!texture.is_valid()) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Texture refused: all %u textures are taken", m_textures.capacity());
+        return {};
+    }
+
+    if (!m_backend.create_cooked_texture(texture.index(), desc)) [[unlikely]]
+    {
+        m_textures.destroy(texture);
+        return {};
+    }
+
+    return texture;
+}
 
 TextureId Renderer::create_texture(const TextureDesc& desc)
 {
@@ -427,6 +477,11 @@ bool Renderer::update_texture(TextureId texture, std::span<const u8> pixels)
     if (record == nullptr) [[unlikely]]
     {
         log::error(log::Channel::Renderer, "Texture update refused: the texture is gone");
+        return false;
+    }
+    if (record->cooked) [[unlikely]]
+    {
+        log::error(log::Channel::Renderer, "Texture update refused: a cooked texture's pixels are its file's");
         return false;
     }
     if (const char* problem = pixels_problem(record->desc, pixels); problem != nullptr) [[unlikely]]

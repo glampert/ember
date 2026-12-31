@@ -57,8 +57,8 @@ static_assert(offsetof(PackageHeader, reserved) == 28);
 
 // Package: the file's first four bytes, the version this engine loads, the layout's hash.
 constexpr u32 kPackageMagic = make_4cc('E', 'P', 'K', 'G');
-constexpr u16 kPackageVersion = 1;
-constexpr u32 kPackageLayoutHash = 0x3d99dd80u;
+constexpr u16 kPackageVersion = 2;
+constexpr u32 kPackageLayoutHash = 0x75c28c7au;
 
 // One asset in a package's TOC.
 struct PackageEntry

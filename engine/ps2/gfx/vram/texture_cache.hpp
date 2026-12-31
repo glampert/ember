@@ -22,6 +22,7 @@
 // ================================================================================================
 #pragma once
 
+#include "ember/engine/assets/formats/generated/texture.hpp"
 #include "ember/engine/containers/array.hpp"
 #include "ember/engine/ps2/gfx/dma/display_list.hpp"
 #include "ember/engine/ps2/gfx/gs/registers.hpp"
@@ -35,10 +36,13 @@ namespace ember::gfx::vram
 {
 
 // What the cache uploads for a texture: its EE copy (16-byte aligned, written back from the
-// D-cache, unchanged while the cache has it) and where it lies in GS memory.
+// D-cache, unchanged while the cache has it) and where it lies in GS memory. A cooked texture's
+// copy is its memory image as PSMCT32 rectangles (`rects`, D-69): uploaded at DBW 1, they put its
+// `footprint` blocks at the placement unchanged, every level included.
 struct TextureImage
 {
     std::span<const Qword> pixels;
+    std::span<const assets::TextureRect> rects; // a cooked texture's; empty for a runtime one
     gs::Psm psm = gs::Psm::Ct32;
     u32 width = 0;
     u32 height = 0;
@@ -130,7 +134,9 @@ private:
 // The GS transfer that uploads `image` to `block`, written into `list`: a CNT with DIRECT of the
 // A+D setup (BITBLTBUF, TRXPOS, TRXREG, TRXDIR) and the first IMAGE tag, then the pixels REF'd by
 // DIRECT in chunks of at most 32767 qwords (an IMAGE tag's NLOOP), each after its own IMAGE tag; the
-// last tag ends the packet (EOP). FLUSHA before and TEXFLUSH after are the caller's.
+// last tag ends the packet (EOP). A cooked image sends each rectangle so: its setup (BITBLTBUF at
+// `block` + the rectangle's, DBW 1, PSMCT32) and IMAGE tag, then its words REF'd. FLUSHA before and
+// TEXFLUSH after are the caller's.
 void write_upload(dma::DisplayList& list, const TextureImage& image, u32 block);
 
 // A TEXFLUSH, as a DIRECT of its own.

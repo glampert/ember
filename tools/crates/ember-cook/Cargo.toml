@@ -12,9 +12,13 @@ clap.workspace = true
 bytemuck.workspace = true
 ember-formats = { path = "../ember-formats" }
 ember-pack = { path = "../ember-pack" }
+ember-tex = { path = "../ember-tex" }
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lib]
 path = "src/lib.rs"

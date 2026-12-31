@@ -31,7 +31,7 @@ void* load_blob(const LoadContext& context)
     return mem::create<BlobAsset>(mem::Tag::Assets, BlobAsset{ context.payload });
 }
 
-void unload_blob(void* object)
+void unload_blob(void* object, const UnloadContext&)
 {
     mem::destroy(static_cast<BlobAsset*>(object));
 }
@@ -53,7 +53,7 @@ void* load_json(const LoadContext& context)
     return json;
 }
 
-void unload_json(void* object)
+void unload_json(void* object, const UnloadContext&)
 {
     mem::destroy(static_cast<JsonAsset*>(object));
 }
@@ -385,7 +385,10 @@ void AssetManager::destroy_record(AssetHandle handle)
 
     if (record.state == State::Resident)
     {
-        m_loaders[static_cast<u32>(record.type)].unload(record.object);
+        // The loader may release what the asset depends on, which destroys other records: the
+        // pools do not move, so `record` stays where it is.
+        const LoaderTable& loader = m_loaders[static_cast<u32>(record.type)];
+        loader.unload(record.object, UnloadContext{ loader.user, this });
         record.object = nullptr;
         --m_stats.resident;
     }
@@ -673,7 +676,8 @@ void AssetManager::convert(AssetRecord& record)
         return;
     }
 
-    const LoadContext context{ record.id, record.type, file, file.subspan(sizeof(FileHeader), header.payload_bytes) };
+    const LoadContext context{ record.id,   record.type, file, file.subspan(sizeof(FileHeader), header.payload_bytes),
+                               loader.user, this };
     record.object = loader.load(context);
 
     if (record.object == nullptr) [[unlikely]]

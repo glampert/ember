@@ -61,6 +61,9 @@ struct Texture
     u32 levels = 1;       // mip levels: one for every runtime texture
     bool indexed = false; // PSMT8 or PSMT4, with a palette's CLUT
     bool live = false;
+    // A cooked texture's levels 1-6 in its memory image: TBP from its placement, and TBW.
+    u32 level_block[kMaxTextureLevels] = {};
+    u32 level_width_64[kMaxTextureLevels] = {};
 };
 
 // A static mesh: its StaticLit batches (vu::build_static_lit_batches) in one buffer, written back

@@ -10,6 +10,7 @@
 
 #include "ember/engine/assets/file_header.hpp"
 #include "ember/engine/assets/formats/generated/package.hpp"
+#include "ember/engine/assets/formats/generated/texture.hpp"
 #include "ember/engine/hash.hpp"
 #include "ember/engine/test/test.hpp"
 #include "ember/tools/crates/ember-formats/tests/data/fixture.hpp"
@@ -92,7 +93,8 @@ EMBER_TEST(Formats, PackageEntryMatchesTheCookersBytes)
 EMBER_TEST(Formats, GeneratedConstants)
 {
     EMBER_CHECK_EQ(kSectorBytes, 2048u);
-    EMBER_CHECK_EQ(kPackageVersion, 1u);
+    EMBER_CHECK_EQ(kPackageVersion, 2u);
+    EMBER_CHECK_EQ(kTextureVersion, 1u);
     EMBER_CHECK_EQ(kFixtureMagic, make_4cc('E', 'F', 'I', 'X'));
     EMBER_CHECK_EQ(kFixtureLimit, 300u);
     EMBER_CHECK_EQ(static_cast<u32>(Shape::Polygon), 3u);
@@ -125,7 +127,7 @@ EMBER_TEST(Formats, RefusesEachKindOfBadFile)
     EMBER_CHECK(check(magic.span()) == HeaderCheck::BadMagic);
 
     TestFile version;
-    version.bytes[4] = 2;
+    version.bytes[4] = static_cast<u8>(kPackageVersion + 1); // a version this engine does not load
     EMBER_CHECK(check(version.span()) == HeaderCheck::BadVersion);
 
     TestFile damaged;
@@ -150,14 +152,14 @@ EMBER_TEST(Formats, RefusesAMisalignedFile)
 EMBER_TEST(Formats, DescribesWhatItFound)
 {
     TestFile version;
-    version.bytes[4] = 2;
+    version.bytes[4] = static_cast<u8>(kPackageVersion + 1); // a version this engine does not load
     FileHeader header;
     const HeaderCheck result = check_header(version.span(), kPackageMagic, kPackageVersion, true, header);
 
     char message[160];
     describe_header_check(result, "data/level.epk", header, kPackageMagic, kPackageVersion, message);
     EMBER_CHECK(std::string_view{ message } ==
-                "data/level.epk: 'EPKG' version 2, but this engine loads version 1 (re-cook it)");
+                "data/level.epk: 'EPKG' version 3, but this engine loads version 2 (re-cook it)");
 
     TestFile magic;
     std::memcpy(magic.bytes,

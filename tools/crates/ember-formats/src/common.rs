@@ -34,6 +34,10 @@ pub enum AssetType {
     Json = 9,
     /// Bytes no loader interprets.
     Blob = 10,
+    /// `.emat`: a bump material's colour and normal-index maps, and its normals.
+    Material = 11,
+    /// `.edsp`: a displacement's points at four levels, and its relief.
+    Displacement = 12,
 }
 
 /// An asset's name in packages: FNV-1a 64 of its normalized path (asset_id.rs).

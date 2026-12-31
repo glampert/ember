@@ -1,6 +1,6 @@
 [package]
 name = "ember-tex"
-description = "Ember's image baker: the boot splash, materials (palettes, PSMT8 indices, k-means normals) and displacement maps as C++ sources"
+description = "Ember's image baker: the boot splash, materials (palettes, PSMT8 indices, k-means normals) and displacement maps as C++ sources, and textures as .etex"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,7 +15,10 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+bytemuck.workspace = true
 clap.workspace = true
+ember-formats = { path = "../ember-formats" }
+ember-gs = { path = "../ember-gs" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga"] }
 
 [lints]

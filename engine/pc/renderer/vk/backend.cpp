@@ -26,6 +26,7 @@
 #include "ember/engine/pc/renderer/vk/backend.hpp"
 
 #include "ember/engine/assert.hpp"
+#include "ember/engine/assets/decode/gs_swizzle.hpp"
 #include "ember/engine/containers/array.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/math/matrix.hpp"
@@ -53,6 +54,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 
@@ -557,6 +559,41 @@ void record_sprite(vk::FrameContext& frame, const SpriteConstants& constants, co
 // A texture's texels into its image, outside a frame: Rgba32 and Indexed8 as they are; Indexed4 a
 // byte an index; Rgba5551 as RGBA8 in the GS scale, as the GS reads PSMCT16 through TEXA (each
 // channel's 5 bits shifted up 3, A 1 as 0x80 and A 0 as 0).
+// The bytes a texel of `format` takes in its Vulkan image: an index (R8_UINT) or RGBA8.
+usize image_texel_bytes(TextureFormat format)
+{
+    return is_indexed(format) ? 1u : 4u;
+}
+
+// `count` texels of `format` as they come (TextureDesc's layout) into the image's: Indexed4 to a
+// byte an index, Rgba5551 to RGBA8 (each channel << 3, alpha 0x80 or 0, as the GS's TEXA reads
+// it), the others as they are.
+void expand_texels(TextureFormat format, usize count, const u8* in, u8* out)
+{
+    switch (format)
+    {
+    case TextureFormat::Rgba32: std::memcpy(out, in, count * 4); return;
+    case TextureFormat::Indexed8: std::memcpy(out, in, count); return;
+    case TextureFormat::Indexed4:
+        for (usize i = 0; i < count; ++i)
+        {
+            const u8 pair = in[i / 2];
+            out[i] = (i & 1) != 0 ? static_cast<u8>(pair >> 4) : static_cast<u8>(pair & 0x0F);
+        }
+        return;
+    case TextureFormat::Rgba5551:
+        for (usize i = 0; i < count; ++i)
+        {
+            const u32 texel = static_cast<u32>(in[i * 2]) | static_cast<u32>(in[i * 2 + 1]) << 8;
+            out[i * 4 + 0] = static_cast<u8>((texel & 0x1Fu) << 3);
+            out[i * 4 + 1] = static_cast<u8>(((texel >> 5) & 0x1Fu) << 3);
+            out[i * 4 + 2] = static_cast<u8>(((texel >> 10) & 0x1Fu) << 3);
+            out[i * 4 + 3] = (texel & 0x8000u) != 0 ? 0x80 : 0x00;
+        }
+        return;
+    }
+}
+
 bool upload_texels(Texture& texture, const TextureDesc& desc)
 {
     if (desc.format == TextureFormat::Rgba32 || desc.format == TextureFormat::Indexed8)
@@ -565,27 +602,80 @@ bool upload_texels(Texture& texture, const TextureDesc& desc)
     }
 
     const usize texels = static_cast<usize>(desc.width) * desc.height;
-    const bool indices = desc.format == TextureFormat::Indexed4;
-    const usize bytes = indices ? texels : texels * 4;
+    const usize bytes = texels * image_texel_bytes(desc.format);
     const mem::UniquePtr<u8[]> expanded = mem::make_unique<u8[]>(mem::Tag::Textures, bytes);
-    u8* const out = expanded.get();
+    expand_texels(desc.format, texels, desc.pixels.data(), expanded.get());
+    return s_state.uploads.upload_image(texture.image, { expanded.get(), bytes });
+}
 
-    for (usize i = 0; i < texels; ++i)
+assets::decode::GsPsm gs_psm_of(TextureFormat format)
+{
+    switch (format)
     {
-        if (indices)
-        {
-            const u8 pair = desc.pixels[i / 2];
-            out[i] = (i & 1) != 0 ? static_cast<u8>(pair >> 4) : static_cast<u8>(pair & 0x0F);
-            continue;
-        }
-
-        const u32 texel = static_cast<u32>(desc.pixels[i * 2]) | static_cast<u32>(desc.pixels[i * 2 + 1]) << 8;
-        out[i * 4 + 0] = static_cast<u8>((texel & 0x1Fu) << 3);
-        out[i * 4 + 1] = static_cast<u8>(((texel >> 5) & 0x1Fu) << 3);
-        out[i * 4 + 2] = static_cast<u8>(((texel >> 10) & 0x1Fu) << 3);
-        out[i * 4 + 3] = (texel & 0x8000u) != 0 ? 0x80 : 0x00;
+    case TextureFormat::Rgba32: return assets::decode::GsPsm::Ct32;
+    case TextureFormat::Indexed8: return assets::decode::GsPsm::T8;
+    case TextureFormat::Indexed4: return assets::decode::GsPsm::T4;
+    case TextureFormat::Rgba5551: return assets::decode::GsPsm::Ct16;
     }
-    return s_state.uploads.upload_image(texture.image, { out, bytes });
+    return assets::decode::GsPsm::Ct32;
+}
+
+// A cooked texture's levels, from its upload as the GS would hold it: the rectangles written into
+// a memory image as PSMCT32 at DBW 1, each level read from it at its TBP and TBW (gs_swizzle),
+// then expanded as a runtime texture's texels are. Every level packed, level 0 first.
+bool upload_cooked_texels(Texture& texture, const CookedTextureDesc& desc)
+{
+    using namespace assets::decode;
+
+    const usize memory_bytes = static_cast<usize>(desc.blocks) * kGsBlockBytes;
+    const mem::UniquePtr<u8[]> memory = mem::make_unique<u8[]>(mem::Tag::Textures, memory_bytes);
+    const std::span<u8> image{ memory.get(), memory_bytes };
+
+    for (const assets::TextureRect& rect : desc.rects)
+    {
+        const u8* words = desc.upload.data() + static_cast<usize>(rect.qword_offset) * 16u;
+        for (u32 y = 0; y < rect.height; ++y)
+        {
+            for (u32 x = 0; x < rect.width; ++x)
+            {
+                u32 word;
+                std::memcpy(&word, words, 4);
+                words += 4;
+                if (!write_gs_pixel(image, GsPsm::Ct32, rect.block, 1, rect.x + x, rect.y + y, word)) [[unlikely]]
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    const GsPsm psm = gs_psm_of(desc.format);
+    usize total = 0;
+    usize largest = 0;
+    for (const assets::TextureLevel& level : desc.levels)
+    {
+        const usize texels = static_cast<usize>(level.width) * level.height;
+        total += texels * image_texel_bytes(desc.format);
+        largest = std::max(largest, linear_bytes(psm, level.width, level.height));
+    }
+
+    const mem::UniquePtr<u8[]> out = mem::make_unique<u8[]>(mem::Tag::Textures, total);
+    const mem::UniquePtr<u8[]> linear = mem::make_unique<u8[]>(mem::Tag::Textures, largest);
+    usize at = 0;
+    for (const assets::TextureLevel& level : desc.levels)
+    {
+        const usize texels = static_cast<usize>(level.width) * level.height;
+        const std::span<u8> level_texels{ linear.get(), linear_bytes(psm, level.width, level.height) };
+        if (!decode_level(image, psm, level.block, level.buffer_width, level.width, level.height, level_texels))
+            [[unlikely]]
+        {
+            return false;
+        }
+        expand_texels(desc.format, texels, level_texels.data(), out.get() + at);
+        at += texels * image_texel_bytes(desc.format);
+    }
+
+    return s_state.uploads.upload_image(texture.image, { out.get(), total });
 }
 
 SpriteConstants sprite_constants(const Rect& dst, const Rect& uv, f32 texture_width, f32 texture_height)
@@ -1361,6 +1451,32 @@ bool Backend::create_texture(u32 index, const TextureDesc& desc)
     if (!texture.image.create(s_state.device, image) || !upload_texels(texture, desc))
     {
         log::error(log::Channel::Renderer, "Texture %ux%u could not be created", static_cast<u32>(desc.width),
+                   static_cast<u32>(desc.height));
+        texture.image.destroy(s_state.device);
+        return false;
+    }
+    texture.live = true;
+    return true;
+}
+
+bool Backend::create_cooked_texture(u32 index, const CookedTextureDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.textures.size() && !s_state.textures[index].live);
+
+    Texture& texture = s_state.textures[index];
+    texture.indexed = is_indexed(desc.format);
+    texture.levels = static_cast<u32>(desc.levels.size());
+
+    vk::ImageDesc image;
+    image.width = desc.width;
+    image.height = desc.height;
+    image.format = texture.indexed ? VK_FORMAT_R8_UINT : VK_FORMAT_R8G8B8A8_UNORM;
+    image.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    image.levels = texture.levels;
+
+    if (!texture.image.create(s_state.device, image) || !upload_cooked_texels(texture, desc))
+    {
+        log::error(log::Channel::Renderer, "Cooked texture %ux%u could not be created", static_cast<u32>(desc.width),
                    static_cast<u32>(desc.height));
         texture.image.destroy(s_state.device);
         return false;

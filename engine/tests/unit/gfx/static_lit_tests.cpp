@@ -96,27 +96,32 @@ EMBER_TEST(StaticLitBatches, DrawHeaderAndPassBlocks)
     vu::StaticLitPassRegisters registers;
     registers.tex0 = 0x1111;
     registers.tex1 = 0x2222;
-    registers.clamp = 0x3333;
-    registers.alpha = 0x4444;
-    registers.test = 0x5555;
-    registers.zbuf = 0x6666;
-    registers.prim = 0x7777;
+    registers.miptbp1 = 0x3333;
+    registers.miptbp2 = 0x4444;
+    registers.clamp = 0x5555;
+    registers.alpha = 0x6666;
+    registers.test = 0x7777;
+    registers.zbuf = 0x8888;
+    registers.prim = 0x9999;
     vu::set_static_lit_pass(draw, 0, registers);
     vu::set_static_lit_pass(draw, 1, registers);
     EMBER_CHECK_EQ(draw.pass_count, 2);
 
-    // An A+D packet: NLOOP 7 with EOP, then the registers in order, each its address in the high half.
+    // An A+D packet: NLOOP 9 with EOP, then the registers in order, each its address in the high half.
     const vu::StaticLitPass& pass = draw.passes[1];
-    const gs::GifTag tag = gs::ad_tag(7, true);
+    const gs::GifTag tag = gs::ad_tag(9, true);
     EMBER_CHECK_EQ(pass.tag.dw[0], tag.lo);
     EMBER_CHECK_EQ(pass.tag.dw[1], tag.hi);
-    EMBER_CHECK_EQ(pass.tag.dw[0] & 0xFFFFu, 0x8007u);
-    const u64 addresses[7] = { 0x06, 0x14, 0x08, 0x42, 0x47, 0x4E, 0x00 }; // TEX0 TEX1 CLAMP ALPHA TEST ZBUF PRIM
-    for (u32 i = 0; i < 7; ++i)
+    EMBER_CHECK_EQ(pass.tag.dw[0] & 0xFFFFu, 0x8009u);
+    // TEX0 TEX1 MIPTBP1 MIPTBP2 CLAMP ALPHA TEST ZBUF PRIM
+    const u64 addresses[9] = { 0x06, 0x14, 0x34, 0x36, 0x08, 0x42, 0x47, 0x4E, 0x00 };
+    for (u32 i = 0; i < 9; ++i)
     {
         EMBER_CHECK_EQ(pass.regs[i].dw[0], 0x1111u * (i + 1));
         EMBER_CHECK_EQ(pass.regs[i].dw[1], addresses[i]);
     }
+    // Displace rewrites a pass's PRIM by its place: kStaticLitPassPrim is PRIM's.
+    EMBER_CHECK_EQ(pass.regs[vu::kStaticLitPassPrim].dw[1], static_cast<u64>(gs::Reg::Prim));
 }
 
 EMBER_TEST(StaticLitBatches, PassBlendsAndPrims)

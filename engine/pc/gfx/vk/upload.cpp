@@ -29,16 +29,44 @@ struct Staging
     VkDeviceSize offset = 0;
 };
 
+constexpr u32 kMaxImageLevels = 16;
+
+u32 level_extent(u32 extent, u32 level)
+{
+    return extent >> level != 0 ? extent >> level : 1u;
+}
+
+// The bytes of every level of `image`, level 0 first, each packed.
+usize image_bytes(const Image& image)
+{
+    usize bytes = 0;
+    for (u32 l = 0; l < image.levels(); ++l)
+    {
+        bytes += static_cast<usize>(level_extent(image.width(), l)) * level_extent(image.height(), l) *
+                 format_texel_bytes(image.format());
+    }
+    return bytes;
+}
+
 void record_image_copy(VkCommandBuffer command_buffer, Image& image, Staging staging, ImageState after)
 {
+    EMBER_ASSERT(image.levels() <= kMaxImageLevels);
     image.transition(command_buffer, ImageState::TransferDst);
 
-    VkBufferImageCopy region = {};
-    region.bufferOffset = staging.offset;
-    region.imageSubresource = { image.aspect(), 0, 0, 1 };
-    region.imageExtent = { image.width(), image.height(), 1 };
-    vkCmdCopyBufferToImage(command_buffer, staging.buffer, image.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                           &region);
+    // Each level packed after the one before.
+    VkBufferImageCopy regions[kMaxImageLevels] = {};
+    VkDeviceSize offset = staging.offset;
+    for (u32 l = 0; l < image.levels(); ++l)
+    {
+        const u32 width = level_extent(image.width(), l);
+        const u32 height = level_extent(image.height(), l);
+        regions[l].bufferOffset = offset;
+        regions[l].imageSubresource = { image.aspect(), l, 0, 1 };
+        regions[l].imageExtent = { width, height, 1 };
+        offset += static_cast<VkDeviceSize>(width) * height * format_texel_bytes(image.format());
+    }
+    vkCmdCopyBufferToImage(command_buffer, staging.buffer, image.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           image.levels(), regions);
 
     image.transition(command_buffer, after);
 }
@@ -69,9 +97,8 @@ void record_buffer_copy(VkCommandBuffer command_buffer, Buffer& buffer, VkDevice
 bool UploadQueue::upload_image(Image& image, std::span<const u8> texels, ImageState after)
 {
     EMBER_ASSERT(m_device != nullptr && image.valid());
-    EMBER_ASSERT_MSG(texels.size() ==
-                         static_cast<usize>(image.width()) * image.height() * format_texel_bytes(image.format()),
-                     "image upload of %zu bytes for a %ux%u image", texels.size(), image.width(), image.height());
+    EMBER_ASSERT_MSG(texels.size() == image_bytes(image), "image upload of %zu bytes for a %ux%u image of %u levels",
+                     texels.size(), image.width(), image.height(), image.levels());
 
     // In the frame, when its budget allows.
     if (m_frame != nullptr)

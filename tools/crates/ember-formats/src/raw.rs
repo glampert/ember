@@ -15,7 +15,7 @@ use ember_formats_derive::CppLayout;
 /// A blob: the header, then the bytes as they were.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, NoUninit, CheckedBitPattern, CppLayout)]
-#[cpp(format = "Blob", magic = "EBLB", version = 1)]
+#[cpp(format = "Blob", magic = "EBLB", version = 2)]
 pub struct BlobHeader {
     pub file: FileHeader,
 }
@@ -23,7 +23,7 @@ pub struct BlobHeader {
 /// A JSON document: the header, then its UTF-8 text (validated when cooked, no terminator).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, NoUninit, CheckedBitPattern, CppLayout)]
-#[cpp(format = "Json", magic = "EJSN", version = 1)]
+#[cpp(format = "Json", magic = "EJSN", version = 2)]
 pub struct JsonHeader {
     pub file: FileHeader,
 }

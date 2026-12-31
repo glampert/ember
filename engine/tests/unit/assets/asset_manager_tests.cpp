@@ -257,7 +257,8 @@ EMBER_TEST(AssetManager, ALoaderThatRefusesFails)
     AssetManager& manager = fixture.manager;
 
     manager.register_loader(AssetType::Blob, { kBlobMagic, kBlobVersion, mem::Tag::Assets,
-                                               [](const LoadContext&) -> void* { return nullptr; }, [](void*) {} });
+                                               [](const LoadContext&) -> void* { return nullptr; },
+                                               [](void*, const UnloadContext&) {} });
 
     Asset<BlobAsset> bytes = manager.request<BlobAsset>(kBytes);
     manager.wait_all();
@@ -267,7 +268,8 @@ EMBER_TEST(AssetManager, ALoaderThatRefusesFails)
 
     // A loader for another version of the format refuses every file: their headers disagree.
     manager.register_loader(AssetType::Json, { kJsonMagic, static_cast<u16>(kJsonVersion + 1), mem::Tag::Assets,
-                                               [](const LoadContext&) -> void* { return nullptr; }, [](void*) {} });
+                                               [](const LoadContext&) -> void* { return nullptr; },
+                                               [](void*, const UnloadContext&) {} });
     Asset<JsonAsset> config = manager.request<JsonAsset>(kConfig);
     manager.wait_all();
     EMBER_CHECK(manager.state(config) == State::Failed);

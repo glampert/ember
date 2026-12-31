@@ -76,7 +76,7 @@ EMBER_TEST(DisplaceHead, ShapeAndPatchQwords)
 
     // The finest patch's batch fits its double-buffer half by its last write.
     EMBER_CHECK(vu::displace_batch_qwords(8) <= vu::kInputHalfQwords);
-    EMBER_CHECK_EQ(vu::displace_batch_qwords(8), 53u + 81u + 72u);
+    EMBER_CHECK_EQ(vu::displace_batch_qwords(8), 59u + 81u + 72u);
 }
 
 EMBER_TEST(DisplaceHead, PatchesAreJudgedOnTheirBounds)

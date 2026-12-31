@@ -595,3 +595,61 @@ EMBER_TEST(Vram, UploadChainShape)
     EMBER_CHECK_EQ(tags[5].payload[1].dw[1], static_cast<u64>(gs::Reg::TexFlush));
     cache.shutdown();
 }
+
+EMBER_TEST(Vram, CookedUploadSendsEachRect)
+{
+    // A cooked image of 33 blocks: a page as one 64 x 32 rect, then one block as an 8 x 8 one. Each
+    // rect is its own setup (PSMCT32 at DBW 1, its block past the placement) and IMAGE tag, its
+    // words REF'd; the last tag ends the packet.
+    static const assets::TextureRect s_rects[2] = { { 0, 0, 0, 64, 32, 0 }, { 32, 0, 0, 8, 8, 512 } };
+
+    vram::TextureCache cache;
+    EMBER_REQUIRE(cache.init(2, 8, mem::Tag::Tests));
+    cache.reset(7, gs::kVramBlocks); // a placement off block 0
+
+    vram::TextureImage image;
+    image.pixels = { s_pixels, 528 };
+    image.rects = s_rects;
+    image.psm = gs::Psm::T8;
+    image.width = 128;
+    image.height = 64;
+    image.buffer_width = 2;
+    image.footprint = 33;
+    cache.add(0, image);
+
+    List l;
+    cache.begin_frame();
+    cache.plan_use(0);
+    cache.commit(l.list);
+    const u32 block = cache.bind(l.list, 0).block;
+    EMBER_CHECK(block != 0);
+
+    Tag tags[16];
+    const u32 count = read_tags(l.list.close(), tags, 16);
+    EMBER_REQUIRE(count >= 6);
+    EMBER_CHECK_EQ(tags[0].vif0, vif::kFlushA);
+
+    for (u32 r = 0; r < 2; ++r)
+    {
+        const Tag& setup = tags[1 + r * 2];
+        const Tag& words = tags[2 + r * 2];
+        const assets::TextureRect& rect = s_rects[r];
+        const u32 qwords = static_cast<u32>(rect.width) * rect.height / 4;
+
+        EMBER_CHECK_EQ(setup.id, kCnt);
+        EMBER_CHECK_EQ(setup.vif1, vif::direct(6));
+        EMBER_CHECK_EQ(setup.payload[1].dw[0],
+                       gs::bitbltbuf(0, 0, gs::Psm::Ct32, block + rect.block, 1, gs::Psm::Ct32));
+        EMBER_CHECK_EQ(setup.payload[2].dw[0], gs::trxpos(0, 0, rect.x, rect.y));
+        EMBER_CHECK_EQ(setup.payload[3].dw[0], gs::trxreg(rect.width, rect.height));
+        EMBER_CHECK_EQ(setup.payload[5].dw[0], gs::image_tag(qwords, r == 1).lo);
+
+        EMBER_CHECK_EQ(words.id, kRef);
+        EMBER_CHECK_EQ(words.qwords, qwords);
+        EMBER_CHECK_EQ(words.address, dma::dma_address(s_pixels + rect.qword_offset));
+        EMBER_CHECK_EQ(words.vif1, vif::direct(qwords));
+    }
+
+    EMBER_CHECK_EQ(tags[5].payload[1].dw[1], static_cast<u64>(gs::Reg::TexFlush));
+    cache.shutdown();
+}

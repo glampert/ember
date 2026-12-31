@@ -27,6 +27,7 @@ pub fn modules() -> Vec<Module> {
         crate::common::module(),
         crate::package::module(),
         crate::raw::module(),
+        crate::texture::module(),
     ]
 }
 
@@ -359,9 +360,10 @@ mod tests {
     /// A format's version and layout hash together. When a layout changes, this test fails: bump
     /// the format's version in its `#[cpp(...)]`, then put the new version and hash here.
     const STAMPS: &[(&str, u16, u32)] = &[
-        ("Package", 1, 0x3d99_dd80),
-        ("Blob", 1, 0x7430_3271),
-        ("Json", 1, 0x7430_3271),
+        ("Package", 2, 0x75c2_8c7a),
+        ("Blob", 2, 0xc12a_519e),
+        ("Json", 2, 0xc12a_519e),
+        ("Texture", 1, 0x5549_c8f2),
     ];
 
     #[test]

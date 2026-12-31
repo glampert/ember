@@ -24,5 +24,6 @@ pub mod hash;
 pub mod layout;
 pub mod package;
 pub mod raw;
+pub mod texture;
 
 pub use ember_formats_derive::{CppEnum, CppLayout};

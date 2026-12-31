@@ -1,0 +1,9 @@
+{
+  "root": "textures",
+  "assets": [
+    { "path": "probe.png", "type": "texture", "options": { "format": "indexed8" } },
+    { "path": "nibbles.png", "type": "texture", "options": { "format": "indexed4" } },
+    { "path": "cells.png", "type": "texture", "options": { "format": "rgba5551" } },
+    { "path": "glass.png", "type": "texture", "options": { "format": "rgba32", "mips": false } }
+  ]
+}

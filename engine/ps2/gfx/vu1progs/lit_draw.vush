@@ -22,12 +22,12 @@ struct PointLight
     vec4 color;    // xyz, 1.0 = full
 };
 
-// A pass's GS state: an A+D packet (its tag NLOOP 7 with EOP, then seven register writes: TEX0,
-// TEX1, CLAMP, ALPHA, TEST, ZBUF, PRIM).
+// A pass's GS state: an A+D packet (its tag NLOOP 9 with EOP, then nine register writes: TEX0,
+// TEX1, MIPTBP1, MIPTBP2, CLAMP, ALPHA, TEST, ZBUF, PRIM).
 struct PassState
 {
     qword tag;
-    qword regs[7];
+    qword regs[9];
 };
 
 // The draw's header, the same for every batch of the draw (vu::LitDraw on the EE).

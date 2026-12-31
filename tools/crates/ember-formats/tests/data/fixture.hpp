@@ -72,6 +72,6 @@ static_assert(offsetof(FixtureHeader, reserved) == 58);
 // Fixture: the file's first four bytes, the version this engine loads, the layout's hash.
 constexpr u32 kFixtureMagic = make_4cc('E', 'F', 'I', 'X');
 constexpr u16 kFixtureVersion = 3;
-constexpr u32 kFixtureLayoutHash = 0x171b55f7u;
+constexpr u32 kFixtureLayoutHash = 0x11cba404u;
 
 } // namespace ember::assets

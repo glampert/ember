@@ -258,7 +258,7 @@ void upload_palettes(dma::DisplayList& list)
 // UNPACK carries it, so at most 256 qwords (it also fits a double-buffer half).
 constexpr u32 kSpritePacketQwords = vif::kMaxUnpackVectors;
 static_assert(kSpritePacketQwords <= vu::kInputHalfQwords, "a sprite packet fits a double-buffer half");
-constexpr u32 kSpriteRegisters = 9;
+constexpr u32 kSpriteRegisters = 11; // PRIM, TEX0, MIPTBP1-2, TEX1, CLAMP, RGBAQ, 2 x (UV, XYZ2)
 
 alignas(16) static Qword s_sprite_packet[kSpritePacketQwords];
 
@@ -353,7 +353,10 @@ struct TextureRegisters
 {
     u64 tex0 = 0;
     u64 tex1 = 0;
+    u64 miptbp1 = 0; // when `mipmapped`
+    u64 miptbp2 = 0;
     u64 clamp = 0;
+    bool mipmapped = false; // TEX1 samples levels past 0: MIPTBP1/2 must be set with TEX0
 };
 
 // How a draw samples its texture: the filter, the address modes, and between mip levels (MipFilter
@@ -408,8 +411,27 @@ TextureRegisters texture_registers(u32 index, u32 palette, vram::Placement at, c
         tex0.clut_load = gs::ClutLoad::Load; // CLD=1 on every indexed TEX0 (D-60)
     }
 
-    return { gs::tex0(tex0), texture_tex1(sampling),
-             gs::clamp(to_wrap(sampling.address_u), to_wrap(sampling.address_v)) };
+    TextureRegisters out{ gs::tex0(tex0),
+                          texture_tex1(sampling),
+                          0,
+                          0,
+                          gs::clamp(to_wrap(sampling.address_u), to_wrap(sampling.address_v)),
+                          sampling.levels > 1 && sampling.mip_filter != MipFilter::None };
+
+    // A cooked texture's levels relocate with it: each lies `level_block` past its placement.
+    if (out.mipmapped)
+    {
+        u32 blocks[6] = {};
+        u32 widths[6] = { 1, 1, 1, 1, 1, 1 };
+        for (u32 l = 1; l < texture.levels; ++l)
+        {
+            blocks[l - 1] = at.block + texture.level_block[l];
+            widths[l - 1] = texture.level_width_64[l];
+        }
+        out.miptbp1 = gs::miptbp({ blocks[0], blocks[1], blocks[2] }, { widths[0], widths[1], widths[2] });
+        out.miptbp2 = gs::miptbp({ blocks[3], blocks[4], blocks[5] }, { widths[3], widths[4], widths[5] });
+    }
+    return out;
 }
 
 // A sprite cut to the canvas (the window's 12.4 registers hold only 4096 pixels): false when none
@@ -495,6 +517,13 @@ void draw_sprite(dma::DisplayList& list, SpriteBatch& batch, const DrawSprite& d
     {
         put(batch, gs::Reg::Tex0, tex0_value);
         batch.tex0 = tex0_value;
+
+        // The same TEX0 is the same texture at the same place: its levels are where they were.
+        if (texture.mipmapped)
+        {
+            put(batch, gs::Reg::MipTbp1, texture.miptbp1);
+            put(batch, gs::Reg::MipTbp2, texture.miptbp2);
+        }
     }
     if (!known || batch.tex1 != tex1_value)
     {
@@ -783,6 +812,8 @@ vu::StaticLitPassRegisters pass_registers(const DrawPass& pass, u32 index, vram:
         const TextureRegisters texture = texture_registers(pass.texture, pass.palette, at, sampling, function);
         registers.tex0 = texture.tex0;
         registers.tex1 = texture.tex1;
+        registers.miptbp1 = texture.miptbp1;
+        registers.miptbp2 = texture.miptbp2;
         registers.clamp = texture.clamp;
     }
     registers.alpha = vu::static_lit_alpha(pass.blend, pass.fix);
@@ -907,7 +938,7 @@ void draw_displaced_surface(dma::DisplayList& list, u32 entry, const DrawMesh& d
             {
                 for (u32 p = 0; p < passes; ++p)
                 {
-                    s_displace_head.draw.passes[p].regs[6].dw[0] = prims[list_patch][p];
+                    s_displace_head.draw.passes[p].regs[vu::kStaticLitPassPrim].dw[0] = prims[list_patch][p];
                 }
                 current = list_patch;
             }
@@ -1295,6 +1326,42 @@ bool Backend::create_texture(u32 index, const TextureDesc& desc)
 
     // The cache REFs the pixels from here on: what the D-cache holds of them goes to memory now.
     sys::write_back(desc.pixels);
+    s_state.cache.add(index, texture.image);
+    return true;
+}
+
+bool Backend::create_cooked_texture(u32 index, const CookedTextureDesc& desc)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.textures.size() && !s_state.textures[index].live);
+
+    const gs::Psm psm = to_psm(desc.format);
+    Texture& texture = s_state.textures[index];
+    texture.image.pixels = { static_cast<const Qword*>(static_cast<const void*>(desc.upload.data())),
+                             desc.upload.size() / 16 };
+    texture.image.rects = desc.rects;
+    texture.image.psm = psm;
+    texture.image.width = desc.width;
+    texture.image.height = desc.height;
+    texture.image.buffer_width = desc.levels[0].buffer_width;
+    texture.image.footprint = desc.blocks; // every level's, in one run from the placement
+    texture.width_log2 = gs::log2_of(desc.width);
+    texture.height_log2 = gs::log2_of(desc.height);
+    texture.levels = static_cast<u32>(desc.levels.size());
+    texture.indexed = is_indexed(desc.format);
+    texture.live = true;
+
+    for (u32 l = 0; l < texture.levels; ++l)
+    {
+        texture.level_block[l] = desc.levels[l].block;
+        texture.level_width_64[l] = desc.levels[l].buffer_width;
+    }
+
+    // Level 0 is TEX0's TBP: the image's level 0 sits at its block 0 (first-fit placed it first).
+    EMBER_ASSERT(desc.levels[0].block == 0);
+
+    // The cache REFs the upload from here on: what the D-cache holds of it goes to memory now
+    // (the loader inflated or read it with the CPU).
+    sys::write_back(desc.upload);
     s_state.cache.add(index, texture.image);
     return true;
 }

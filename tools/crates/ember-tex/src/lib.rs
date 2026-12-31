@@ -5,7 +5,7 @@
 // Brief: ember-tex, Ember's image baker (D-64): the boot splash (D-56), materials (R4: a k-means
 //        colour palette with PSMT8 indices, and 256 k-means normals with indices) and displacement
 //        maps (R6, D-66: points at four levels of detail, and the relief they leave out), each
-//        written as C++ sources the build compiles in. M4's .etex cooking grows here.
+//        written as C++ sources the build compiles in. Textures cook to .etex (texture.rs).
 // ================================================================================================
 
 pub mod decode;
@@ -16,3 +16,4 @@ pub mod normals;
 pub mod quantize;
 pub mod resample;
 pub mod splash;
+pub mod texture;

@@ -78,7 +78,7 @@ fn a_header_covers_its_payload() {
     let header = FileHeader::for_payload::<PackageHeader>(3, payload);
 
     assert_eq!(header.magic.to_le_bytes(), *b"EPKG");
-    assert_eq!(header.version, 1);
+    assert_eq!(header.version, 2);
     assert_eq!(header.flags, 3);
     assert_eq!(header.payload_bytes, 6);
     assert_eq!(header.payload_hash, 0xbf9c_f968); // FNV-1a 32 of "foobar"

@@ -34,7 +34,7 @@ pub enum Compression {
 /// The start of a package file.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, NoUninit, CheckedBitPattern, CppLayout)]
-#[cpp(format = "Package", magic = "EPKG", version = 1)]
+#[cpp(format = "Package", magic = "EPKG", version = 2)]
 pub struct PackageHeader {
     /// Its payload is the rest of this header and the TOC.
     pub file: FileHeader,

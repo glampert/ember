@@ -3,18 +3,20 @@
 // License: MIT OR Apache-2.0
 // File: main.rs
 // Brief: ember-tex's command line: `splash` (cmake/EmberSplash.cmake), `material` and
-//        `displacement` (cmake/EmberTex.cmake), each baking C++ sources the build compiles in.
+//        `displacement` (cmake/EmberTex.cmake), each baking C++ sources the build compiles in, and
+//        `texture`, an image cooked to an .etex (ember-cook's `texture` kind does the same).
 // ================================================================================================
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand};
-use ember_tex::{decode, displacement, material, splash};
+use ember_formats::asset_id::asset_id;
+use ember_tex::{decode, displacement, material, splash, texture};
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
     name = "ember-tex",
-    about = "Ember's image baker: the boot splash, materials and displacement maps"
+    about = "Ember's image baker: the boot splash, materials, displacement maps and textures"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -29,6 +31,8 @@ enum Command {
     Material(MaterialArgs),
     /// A height map into a displacement source file (points at four levels, and the relief).
     Displacement(DisplacementArgs),
+    /// An image into an .etex texture (mips, GS memory image), and its fallback.
+    Texture(TextureArgs),
 }
 
 #[derive(Args)]
@@ -104,6 +108,32 @@ struct DisplacementArgs {
     /// Also write <stem>.relief.png and <stem>.heights.png here.
     #[arg(long)]
     preview_dir: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct TextureArgs {
+    /// The image (PNG, JPEG or TGA).
+    #[arg(long)]
+    input: PathBuf,
+    /// The .etex to write.
+    #[arg(long)]
+    output: PathBuf,
+    /// The texture's asset path, which names its fallback (`<path>#fallback`); the input's file
+    /// name when not given.
+    #[arg(long)]
+    asset_path: Option<String>,
+    /// Where the fallback goes, for a texture larger than 32 x 32 (not written when not given).
+    #[arg(long)]
+    fallback_output: Option<PathBuf>,
+    /// auto, indexed8, indexed4, rgba32 or rgba5551.
+    #[arg(long, default_value = "auto")]
+    format: String,
+    /// Level 0 only.
+    #[arg(long)]
+    no_mips: bool,
+    /// The base level's width, a power of two (the height keeps the aspect).
+    #[arg(long)]
+    size: Option<usize>,
 }
 
 fn parse_colour(text: &str) -> Result<[u8; 3]> {
@@ -217,12 +247,34 @@ fn run_displacement(args: &DisplacementArgs) -> Result<()> {
     Ok(())
 }
 
+fn run_texture(args: &TextureArgs) -> Result<()> {
+    let image = decode::read(&args.input)?;
+    let path = args
+        .asset_path
+        .clone()
+        .unwrap_or_else(|| file_name(&args.input));
+    let options = texture::TextureOptions {
+        format: texture::FormatChoice::parse(&args.format)?,
+        mips: !args.no_mips,
+        size: args.size,
+    };
+
+    let cooked = texture::cook(&image, &options, asset_id(&format!("{path}#fallback"))?)?;
+    std::fs::write(&args.output, &cooked.texture)
+        .with_context(|| format!("writing {}", args.output.display()))?;
+    if let (Some(out), Some(bytes)) = (&args.fallback_output, &cooked.fallback) {
+        std::fs::write(out, bytes).with_context(|| format!("writing {}", out.display()))?;
+    }
+    Ok(())
+}
+
 fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     let result = match &cli.command {
         Command::Splash(args) => run_splash(args),
         Command::Material(args) => run_material(args),
         Command::Displacement(args) => run_displacement(args),
+        Command::Texture(args) => run_texture(args),
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

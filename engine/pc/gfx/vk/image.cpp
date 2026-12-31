@@ -30,7 +30,7 @@ void transition(VkCommandBuffer command_buffer, VkImage image, VkImageAspectFlag
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
-    barrier.subresourceRange = { aspect, 0, 1, 0, 1 };
+    barrier.subresourceRange = { aspect, 0, VK_REMAINING_MIP_LEVELS, 0, 1 };
 
     vkCmdPipelineBarrier(command_buffer, src.stages, dst.stages, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
@@ -64,14 +64,14 @@ Image::~Image()
 
 bool Image::create(Device& device, const ImageDesc& desc)
 {
-    EMBER_ASSERT(!valid() && desc.width > 0 && desc.height > 0);
+    EMBER_ASSERT(!valid() && desc.width > 0 && desc.height > 0 && desc.levels > 0);
 
     VkImageCreateInfo info = {};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = desc.format;
     info.extent = { desc.width, desc.height, 1 };
-    info.mipLevels = 1;
+    info.mipLevels = desc.levels;
     info.arrayLayers = 1;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -92,6 +92,7 @@ bool Image::create(Device& device, const ImageDesc& desc)
     m_format = desc.format;
     m_width = desc.width;
     m_height = desc.height;
+    m_levels = desc.levels;
     m_state = ImageState::Undefined;
 
     VkImageViewCreateInfo view = {};
@@ -99,7 +100,7 @@ bool Image::create(Device& device, const ImageDesc& desc)
     view.image = m_image;
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view.format = desc.format;
-    view.subresourceRange = { aspect(), 0, 1, 0, 1 };
+    view.subresourceRange = { aspect(), 0, desc.levels, 0, 1 };
     if (!EMBER_VK_CHECK(vkCreateImageView(device.handle(), &view, nullptr, &m_view)))
     {
         m_view = VK_NULL_HANDLE;
@@ -150,6 +151,7 @@ void Image::forget()
     m_format = VK_FORMAT_UNDEFINED;
     m_width = 0;
     m_height = 0;
+    m_levels = 1;
     m_state = ImageState::Undefined;
 }
 

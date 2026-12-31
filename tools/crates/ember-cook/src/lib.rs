@@ -3,23 +3,30 @@
 // License: MIT OR Apache-2.0
 // File: lib.rs
 // Brief: ember-cook's library (D-68): a package manifest cooked into an `.epk`. Each asset is
-//        cooked (json, blob), its storage decided (ember-pack), cached by content, and packed in
-//        the manifest's order, which is the order the game reads them.
+//        cooked (json, blob, texture) into one entry or more, its storage decided (ember-pack),
+//        cached by content, and packed in the manifest's order, which is the order the game
+//        reads them.
 //
 //   {
 //     "root": "../assets",                    // optional: asset paths are relative to it
 //     "assets": [                             // the manifest's order is the package's
 //       { "path": "config.json", "type": "json" },
-//       { "path": "fonts/ter-u16b.bdf", "type": "blob", "compress": "auto" }
+//       { "path": "fonts/ter-u16b.bdf", "type": "blob", "compress": "auto" },
+//       { "path": "walls/bricks.png", "type": "texture",
+//         "options": { "format": "indexed8", "mips": true, "size": 256 } }
 //     ]
 //   }
 //
-// The cache (`--cache`) holds each asset as stored, keyed by FNV-1a 64 of the cooker's version,
-// the asset's type and options, and its input's bytes: a hit skips cooking and deflating. A key
-// collision would reuse the wrong bytes; at 64 bits that needs billions of distinct inputs.
+// A texture larger than 32 x 32 also makes `<path>#fallback` (its small levels), packed right
+// after it. Options are the kind's own; a kind without options refuses any.
+//
+// The cache (`--cache`) holds each asset's entries as stored, keyed by FNV-1a 64 of the cooker's
+// version, the asset's type, options and path, and its input's bytes: a hit skips cooking and
+// deflating. A key collision would reuse the wrong bytes; at 64 bits that needs billions of
+// distinct inputs.
 // ================================================================================================
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use ember_formats::asset_id::asset_id;
 use ember_formats::common::{AssetId, AssetType, FileHeader};
 use ember_formats::hash::{FNV1A64_BASIS, fnv1a64_byte};
@@ -27,27 +34,44 @@ use ember_formats::layout::CppLayout;
 use ember_formats::package::Compression;
 use ember_formats::raw::{BlobHeader, JsonHeader};
 use ember_pack::{CompressionPolicy, PackageBuilder, Prepared, prepare};
+use ember_tex::texture::{FormatChoice, TextureOptions};
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Part of every cache key: a cooker change that alters output bumps it, so old entries miss.
-const COOKER_VERSION: u32 = 1;
+const COOKER_VERSION: u32 = 2;
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Json,
     Blob,
+    Texture,
 }
 
-impl Kind {
-    fn asset_type(self) -> AssetType {
-        match self {
-            Kind::Json => AssetType::Json,
-            Kind::Blob => AssetType::Blob,
-        }
+/// A texture's options (`"options": { ... }` in its manifest entry).
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(deny_unknown_fields)]
+struct TextureSpec {
+    /// auto, indexed8, indexed4, rgba32 or rgba5551.
+    format: Option<String>,
+    mips: Option<bool>,
+    size: Option<usize>,
+}
+
+impl TextureSpec {
+    fn options(&self) -> Result<TextureOptions> {
+        let defaults = TextureOptions::default();
+        Ok(TextureOptions {
+            format: match &self.format {
+                Some(text) => FormatChoice::parse(text)?,
+                None => defaults.format,
+            },
+            mips: self.mips.unwrap_or(defaults.mips),
+            size: self.size,
+        })
     }
 }
 
@@ -78,6 +102,33 @@ pub struct AssetSpec {
     pub kind: Kind,
     #[serde(default)]
     pub compress: Compress,
+    /// The kind's options; the kinds without any take none.
+    #[serde(default)]
+    pub options: serde_json::Map<String, serde_json::Value>,
+}
+
+impl AssetSpec {
+    /// The texture options, checked; an error for options on a kind without any.
+    fn texture_options(&self) -> Result<TextureOptions> {
+        let spec: TextureSpec =
+            serde_json::from_value(serde_json::Value::Object(self.options.clone()))
+                .context("options")?;
+        spec.options().context("options")
+    }
+
+    fn check_options(&self) -> Result<()> {
+        match self.kind {
+            Kind::Texture => self.texture_options().map(|_| ()),
+            Kind::Json | Kind::Blob => {
+                ensure!(
+                    self.options.is_empty(),
+                    "options: a {:?} asset takes none",
+                    self.kind
+                );
+                Ok(())
+            }
+        }
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -112,6 +163,8 @@ impl Manifest {
         for (i, spec) in file.assets.into_iter().enumerate() {
             let id = asset_id(&spec.path)
                 .with_context(|| format!("{}: assets[{i}].path", path.display()))?;
+            spec.check_options()
+                .with_context(|| format!("{}: assets[{i}] (`{}`)", path.display(), spec.path))?;
             if let Some((other, _)) = assets.iter().find(|(_, other_id)| *other_id == id) {
                 let other: &AssetSpec = other;
                 bail!(
@@ -144,22 +197,62 @@ fn with_header<T: CppLayout>(payload: &[u8]) -> Vec<u8> {
     out
 }
 
-/// One asset's cooked file from its source bytes.
-pub fn cook_asset(kind: Kind, source: &Path, input: &[u8]) -> Result<Vec<u8>> {
-    match kind {
+/// One package entry an asset cooked into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CookedEntry {
+    pub id: AssetId,
+    pub asset_type: AssetType,
+    pub file: Vec<u8>,
+}
+
+/// One asset's entries (its own first) from its source bytes.
+pub fn cook_asset(
+    spec: &AssetSpec,
+    id: AssetId,
+    source: &Path,
+    input: &[u8],
+) -> Result<Vec<CookedEntry>> {
+    let one = |asset_type, file| {
+        vec![CookedEntry {
+            id,
+            asset_type,
+            file,
+        }]
+    };
+    match spec.kind {
         Kind::Json => {
             serde_json::from_slice::<serde_json::Value>(input)
                 .with_context(|| format!("{}: not valid JSON", source.display()))?;
-            Ok(with_header::<JsonHeader>(input))
+            Ok(one(AssetType::Json, with_header::<JsonHeader>(input)))
         }
-        Kind::Blob => Ok(with_header::<BlobHeader>(input)),
+        Kind::Blob => Ok(one(AssetType::Blob, with_header::<BlobHeader>(input))),
+        Kind::Texture => {
+            let image = ember_tex::decode::decode(input)
+                .with_context(|| format!("{}: not an image", source.display()))?;
+            let fallback_id = asset_id(&format!("{}#fallback", spec.path))?;
+            let cooked = ember_tex::texture::cook(&image, &spec.texture_options()?, fallback_id)
+                .with_context(|| format!("{}", source.display()))?;
+
+            let mut entries = one(AssetType::Texture, cooked.texture);
+            if let Some(file) = cooked.fallback {
+                entries.push(CookedEntry {
+                    id: fallback_id,
+                    asset_type: AssetType::Texture,
+                    file,
+                });
+            }
+            Ok(entries)
+        }
     }
 }
 
 fn cache_key(spec: &AssetSpec, input: &[u8]) -> u64 {
     let identity = format!(
-        "ember-cook {COOKER_VERSION} {:?} {:?}",
-        spec.kind, spec.compress
+        "ember-cook {COOKER_VERSION} {:?} {:?} {} {}",
+        spec.kind,
+        spec.compress,
+        serde_json::Value::Object(spec.options.clone()),
+        spec.path
     );
     identity
         .bytes()
@@ -168,33 +261,73 @@ fn cache_key(spec: &AssetSpec, input: &[u8]) -> u64 {
         .fold(FNV1A64_BASIS, fnv1a64_byte)
 }
 
-/// A cache entry: the compression byte, the inflated size (u32), then the stored bytes.
-fn encode_prepared(prepared: &Prepared) -> Vec<u8> {
-    let mut out = Vec::with_capacity(5 + prepared.stored.len());
-    out.push(prepared.compression as u8);
-    out.extend_from_slice(&(prepared.bytes as u32).to_le_bytes());
-    out.extend_from_slice(&prepared.stored);
+/// A prepared entry of an asset: its id and type, and how it is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreparedEntry {
+    id: AssetId,
+    asset_type: AssetType,
+    prepared: Prepared,
+}
+
+/// A cache file: the entry count (u32), then per entry its id (u64), type and compression bytes,
+/// inflated size and stored size (u32 each), then the stored bytes.
+fn encode_prepared(entries: &[PreparedEntry]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for entry in entries {
+        out.extend_from_slice(&entry.id.value.to_le_bytes());
+        out.push(entry.asset_type as u8);
+        out.push(entry.prepared.compression as u8);
+        out.extend_from_slice(&(entry.prepared.bytes as u32).to_le_bytes());
+        out.extend_from_slice(&(entry.prepared.stored.len() as u32).to_le_bytes());
+        out.extend_from_slice(&entry.prepared.stored);
+    }
     out
 }
 
 /// None for a cache file that does not decode (damaged or from elsewhere): cooked again.
-fn decode_prepared(bytes: &[u8]) -> Option<Prepared> {
-    let (&compression, rest) = bytes.split_first()?;
-    let compression = match compression {
-        0 => Compression::None,
-        1 => Compression::Deflate,
-        _ => return None,
-    };
-    let size: [u8; 4] = rest.get(..4)?.try_into().ok()?;
-    let stored = rest[4..].to_vec();
-    if stored.is_empty() {
+fn decode_prepared(bytes: &[u8]) -> Option<Vec<PreparedEntry>> {
+    fn take<'a>(bytes: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, rest) = bytes.split_at_checked(n)?;
+        *bytes = rest;
+        Some(head)
+    }
+    fn u32_of(bytes: &mut &[u8]) -> Option<u32> {
+        Some(u32::from_le_bytes(take(bytes, 4)?.try_into().ok()?))
+    }
+
+    let mut rest = bytes;
+    let count = u32_of(&mut rest)?;
+    if count == 0 {
         return None;
     }
-    Some(Prepared {
-        compression,
-        stored,
-        bytes: u32::from_le_bytes(size) as usize,
-    })
+    let mut entries = Vec::new();
+    for _ in 0..count {
+        let id = u64::from_le_bytes(take(&mut rest, 8)?.try_into().ok()?);
+        let kind = take(&mut rest, 2)?;
+        let asset_type = *bytemuck::checked::try_from_bytes::<AssetType>(&kind[..1]).ok()?;
+        let compression = match kind[1] {
+            0 => Compression::None,
+            1 => Compression::Deflate,
+            _ => return None,
+        };
+        let size = u32_of(&mut rest)? as usize;
+        let stored_bytes = u32_of(&mut rest)? as usize;
+        let stored = take(&mut rest, stored_bytes)?.to_vec();
+        if stored.is_empty() {
+            return None;
+        }
+        entries.push(PreparedEntry {
+            id: AssetId { value: id },
+            asset_type,
+            prepared: Prepared {
+                compression,
+                stored,
+                bytes: size,
+            },
+        });
+    }
+    rest.is_empty().then_some(entries)
 }
 
 /// What a cook made.
@@ -212,10 +345,10 @@ pub fn cook(manifest: &Manifest, cache: Option<&Path>) -> Result<CookOutput> {
         fs::create_dir_all(dir).with_context(|| format!("creating the cache {}", dir.display()))?;
     }
 
-    let prepared: Vec<(Prepared, bool)> = manifest
+    let prepared: Vec<(Vec<PreparedEntry>, bool)> = manifest
         .assets
         .par_iter()
-        .map(|(spec, _)| -> Result<(Prepared, bool)> {
+        .map(|(spec, id)| -> Result<(Vec<PreparedEntry>, bool)> {
             let source = manifest.source(spec);
             let input = fs::read(&source).with_context(|| {
                 format!(
@@ -236,25 +369,32 @@ pub fn cook(manifest: &Manifest, cache: Option<&Path>) -> Result<CookOutput> {
                 return Ok((hit, true));
             }
 
-            let ready = prepare(
-                cook_asset(spec.kind, &source, &input)?,
-                spec.compress.policy(),
-            );
+            let entries: Vec<PreparedEntry> = cook_asset(spec, *id, &source, &input)
+                .with_context(|| format!("{}: asset `{}`", manifest.path.display(), spec.path))?
+                .into_iter()
+                .map(|entry| PreparedEntry {
+                    id: entry.id,
+                    asset_type: entry.asset_type,
+                    prepared: prepare(entry.file, spec.compress.policy()),
+                })
+                .collect();
             if let Some(file) = cache_file {
                 // A cache that cannot be written only makes the next cook slower.
-                let _ = fs::write(file, encode_prepared(&ready));
+                let _ = fs::write(file, encode_prepared(&entries));
             }
-            Ok((ready, false))
+            Ok((entries, false))
         })
         .collect::<Result<_>>()?;
 
     let mut builder = PackageBuilder::new();
     let mut cache_hits = 0;
-    for ((spec, id), (ready, hit)) in manifest.assets.iter().zip(prepared) {
+    for ((spec, _), (entries, hit)) in manifest.assets.iter().zip(prepared) {
         cache_hits += usize::from(hit);
-        builder
-            .add_prepared(*id, spec.kind.asset_type(), ready)
-            .with_context(|| format!("{}: asset `{}`", manifest.path.display(), spec.path))?;
+        for entry in entries {
+            builder
+                .add_prepared(entry.id, entry.asset_type, entry.prepared)
+                .with_context(|| format!("{}: asset `{}`", manifest.path.display(), spec.path))?;
+        }
     }
 
     let mut inputs = vec![manifest.path.clone()];
@@ -408,11 +548,117 @@ mod tests {
 
     #[test]
     fn a_damaged_cache_entry_is_cooked_again() {
+        let entries = vec![
+            PreparedEntry {
+                id: AssetId { value: 5 },
+                asset_type: AssetType::Texture,
+                prepared: prepare(b"abc".to_vec(), CompressionPolicy::Never),
+            },
+            PreparedEntry {
+                id: AssetId { value: 6 },
+                asset_type: AssetType::Blob,
+                prepared: prepare(vec![1; 300], CompressionPolicy::Always),
+            },
+        ];
+        let bytes = encode_prepared(&entries);
+        assert_eq!(decode_prepared(&bytes), Some(entries));
+
         assert!(decode_prepared(&[]).is_none());
-        assert!(decode_prepared(&[7, 1, 0, 0, 0, 9]).is_none());
-        assert!(decode_prepared(&[0, 1, 0, 0, 0]).is_none());
-        let prepared = prepare(b"abc".to_vec(), CompressionPolicy::Never);
-        assert_eq!(decode_prepared(&encode_prepared(&prepared)), Some(prepared));
+        assert!(decode_prepared(&[0, 0, 0, 0]).is_none(), "no entries");
+        assert!(
+            decode_prepared(&bytes[..bytes.len() - 1]).is_none(),
+            "cut short"
+        );
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert!(decode_prepared(&longer).is_none(), "trailing bytes");
+        let mut bad_type = bytes.clone();
+        bad_type[12] = 200;
+        assert!(decode_prepared(&bad_type).is_none(), "no such type");
+        let mut bad_compression = bytes;
+        bad_compression[13] = 9;
+        assert!(
+            decode_prepared(&bad_compression).is_none(),
+            "no such compression"
+        );
+    }
+
+    /// A PNG of `width` x `height` opaque pixels from `pixel`.
+    fn png(path: &Path, width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) {
+        let mut image = image::RgbaImage::new(width, height);
+        for (x, y, p) in image.enumerate_pixels_mut() {
+            *p = image::Rgba(pixel(x, y));
+        }
+        image.save(path).unwrap();
+    }
+
+    #[test]
+    fn cooks_a_texture_and_its_fallback() {
+        let dir = scratch("cook-texture");
+        png(&dir.join("big.png"), 64, 64, |x, y| {
+            [(x * 4) as u8, (y * 4) as u8, 90, 255]
+        });
+        png(&dir.join("small.png"), 16, 16, |x, _| {
+            [(x * 16) as u8, 0, 0, 255]
+        });
+        let manifest = dir.join("m.json");
+        fs::write(
+            &manifest,
+            r#"{ "assets": [
+                { "path": "big.png", "type": "texture", "options": { "format": "indexed8" } },
+                { "path": "small.png", "type": "texture", "options": { "mips": false } } ] }"#,
+        )
+        .unwrap();
+
+        let cache = dir.join("cache");
+        let output = cook(&Manifest::load(&manifest).unwrap(), Some(&cache)).unwrap();
+        let view = read_package(&output.package).unwrap();
+        assert_eq!(view.entries.len(), 3, "big, its fallback, small");
+
+        let big = view.find(asset_id("big.png").unwrap()).unwrap();
+        let fallback = view.find(asset_id("big.png#fallback").unwrap()).unwrap();
+        let small = view.find(asset_id("small.png").unwrap()).unwrap();
+        assert_eq!(big.asset_type, AssetType::Texture);
+        assert!(
+            big.offset_sectors < fallback.offset_sectors
+                && fallback.offset_sectors < small.offset_sectors
+        );
+
+        let texture = ember_tex::texture::read(&view.contents(big).unwrap()).unwrap();
+        assert_eq!(
+            texture.header.fallback,
+            asset_id("big.png#fallback").unwrap()
+        );
+        assert_eq!(texture.header.levels, 4);
+        let small_texture = ember_tex::texture::read(&view.contents(small).unwrap()).unwrap();
+        assert_eq!(small_texture.header.levels, 1);
+
+        let again = cook(&Manifest::load(&manifest).unwrap(), Some(&cache)).unwrap();
+        assert_eq!(again.cache_hits, 2);
+        assert_eq!(again.package, output.package);
+    }
+
+    #[test]
+    fn options_belong_to_their_kind() {
+        let path = Path::new("m.json");
+        let error = |text: &str| format!("{:#}", Manifest::parse(path, text).unwrap_err());
+        assert!(
+            error(r#"{ "assets": [ { "path": "a", "type": "blob", "options": { "size": 4 } } ] }"#)
+                .contains("takes none")
+        );
+        assert!(
+            error(r#"{ "assets": [ { "path": "a", "type": "texture", "options": { "colour": 1 } } ] }"#)
+                .contains("unknown field")
+        );
+        assert!(
+            error(r#"{ "assets": [ { "path": "a", "type": "texture", "options": { "format": "dxt1" } } ] }"#)
+                .contains("unknown texture format")
+        );
+        assert!(Manifest::parse(
+            path,
+            r#"{ "assets": [ { "path": "a", "type": "texture", "options": { "format": "rgba5551", "size": 64 } } ] }"#
+        )
+        .is_ok());
     }
 
     #[test]

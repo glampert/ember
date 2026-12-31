@@ -67,7 +67,7 @@ constexpr ImageStateInfo image_state_info(ImageState state)
     return { VK_IMAGE_LAYOUT_UNDEFINED, 0, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT };
 }
 
-// Records a barrier moving `image` from one state to the other. Moving to the same state still
+// Records a barrier moving `image` (every mip level) from one state to the other. Moving to the same state still
 // records one, ordering one frame's writes before the next frame's (an attachment reused).
 void transition(VkCommandBuffer command_buffer, VkImage image, VkImageAspectFlags aspect, ImageState from,
                 ImageState to);
@@ -82,6 +82,7 @@ struct ImageDesc
     u32 height = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkImageUsageFlags usage = 0;
+    u32 levels = 1; // mip levels; the view covers them all
 };
 
 class Image final
@@ -108,6 +109,7 @@ public:
     VkImageAspectFlags aspect() const;
     u32 width() const { return m_width; }
     u32 height() const { return m_height; }
+    u32 levels() const { return m_levels; }
     ImageState state() const { return m_state; }
 
 private:
@@ -119,6 +121,7 @@ private:
     VkFormat m_format = VK_FORMAT_UNDEFINED;
     u32 m_width = 0;
     u32 m_height = 0;
+    u32 m_levels = 1;
     ImageState m_state = ImageState::Undefined;
 };
 

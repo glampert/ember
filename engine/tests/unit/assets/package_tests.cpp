@@ -127,7 +127,7 @@ EMBER_TEST(Package, RefusesDamagedHeaders)
     EMBER_CHECK(!accepted(magic));
 
     Sector version = good;
-    version.bytes[4] = 2;
+    version.bytes[4] = static_cast<u8>(kPackageVersion + 1);
     EMBER_CHECK(!accepted(version));
 
     Sector hash = good;

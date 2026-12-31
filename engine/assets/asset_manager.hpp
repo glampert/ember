@@ -79,24 +79,38 @@ enum class Mode : u8
     BlockingAtFence, // each update finishes every request (smoketests: no timing in the results)
 };
 
-// What a loader is given: the entry's cooked file, its FileHeader already checked.
+class AssetManager;
+
+// What a loader is given: the entry's cooked file, its FileHeader already checked, and the
+// manager, so it can request what the asset depends on (a texture's fallback) and release it in
+// unload.
 struct LoadContext
 {
     AssetId id;
     AssetType type = AssetType::Blob;
     std::span<const u8> file;    // the whole cooked file, kept until unload
     std::span<const u8> payload; // what follows its FileHeader
+    void* user = nullptr;        // the LoaderTable's
+    AssetManager* manager = nullptr;
+};
+
+struct UnloadContext
+{
+    void* user = nullptr; // the LoaderTable's
+    AssetManager* manager = nullptr;
 };
 
 // How one AssetType becomes an object. load returns it (null: refused, logged by the loader);
-// unload destroys it. The cooked file outlives the object.
+// unload destroys it. The cooked file outlives the object. `user` reaches what the loader builds
+// with (the renderer, for textures).
 struct LoaderTable
 {
     u32 magic = 0;
     u16 version = 0;
     mem::Tag tag = mem::Tag::Assets; // the cooked files' tag
     void* (*load)(const LoadContext& context) = nullptr;
-    void (*unload)(void* object) = nullptr;
+    void (*unload)(void* object, const UnloadContext& context) = nullptr;
+    void* user = nullptr;
 };
 
 // Built-in assets.
@@ -186,7 +200,8 @@ public:
     // Refused, naming the ids, while assets from the package are referenced.
     bool unmount(const char* path);
 
-    // A loader for `type`, replacing the one registered (A3 adds textures, A4 models).
+    // A loader for `type`, replacing the one registered (renderer::register_asset_loaders adds
+    // textures). A loader may request and release assets from load and unload.
     void register_loader(AssetType type, const LoaderTable& table);
 
     // A reference to the asset, queued if it is not loaded yet. Invalid, logged, for an id no

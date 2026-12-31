@@ -44,8 +44,50 @@ bool is_pinned(std::span<const u32> pinned, u32 texture)
 // ------------------------------------------------------------------------------------------------
 // The upload
 
+namespace
+{
+
+// A cooked image: one packet, a setup and an IMAGE tag a rectangle (each well under 32767 qwords:
+// 64 x 1024 words at most), the last tag's EOP ending it.
+void write_cooked_upload(dma::DisplayList& list, const TextureImage& image, u32 block)
+{
+    EMBER_ASSERT((reinterpret_cast<usize>(image.pixels.data()) & 15u) == 0);
+
+    for (u32 i = 0; i < image.rects.size(); ++i)
+    {
+        const assets::TextureRect& rect = image.rects[i];
+        const u32 qwords = static_cast<u32>(rect.width) * rect.height / 4u;
+        EMBER_ASSERT(qwords > 0 && qwords < gs::kMaxGifLoops && rect.qword_offset + qwords <= image.pixels.size());
+
+        const std::span<Qword> head = list.cnt(6, vif::kNop, vif::direct(6));
+        gs::GifWriter writer{ head };
+        writer.begin_ad();
+        writer.set(gs::Reg::BitBltBuf, gs::bitbltbuf(0, 0, gs::Psm::Ct32, block + rect.block, 1, gs::Psm::Ct32));
+        writer.set(gs::Reg::TrxPos, gs::trxpos(0, 0, rect.x, rect.y));
+        writer.set(gs::Reg::TrxReg, gs::trxreg(rect.width, rect.height));
+        writer.set(gs::Reg::TrxDir, gs::trxdir(gs::TransferDir::HostToLocal));
+        writer.end_ad();
+        writer.tag(gs::image_tag(qwords, false));
+        if (i + 1 == image.rects.size())
+        {
+            writer.finish(); // the last rectangle's tag ends the packet
+        }
+        EMBER_ASSERT(writer.used() == 6);
+
+        list.ref(&image.pixels[rect.qword_offset], qwords, vif::kNop, vif::direct(qwords));
+    }
+}
+
+} // namespace
+
 void write_upload(dma::DisplayList& list, const TextureImage& image, u32 block)
 {
+    if (!image.rects.empty())
+    {
+        write_cooked_upload(list, image, block);
+        return;
+    }
+
     const u32 total = static_cast<u32>(image.pixels.size());
     EMBER_ASSERT(total > 0 && (reinterpret_cast<usize>(image.pixels.data()) & 15u) == 0);
 

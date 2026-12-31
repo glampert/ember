@@ -501,6 +501,13 @@ constexpr u64 tex1(const Tex1& t)
            detail::bit(t.auto_mip_base, 9) | detail::field(t.l, 2, 19) | detail::signed_field(t.k, 12, 32);
 }
 
+// MIPTBP1 (levels 1-3) or MIPTBP2 (levels 4-6): each level's TBP in blocks and TBW in 64 texels.
+constexpr u64 miptbp(const u32 (&blocks)[3], const u32 (&widths_64)[3])
+{
+    return detail::field(blocks[0], 14, 0) | detail::field(widths_64[0], 6, 14) | detail::field(blocks[1], 14, 20) |
+           detail::field(widths_64[1], 6, 34) | detail::field(blocks[2], 14, 40) | detail::field(widths_64[2], 6, 54);
+}
+
 enum class Wrap : u8
 {
     Repeat = 0,

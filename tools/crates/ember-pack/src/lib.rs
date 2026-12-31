@@ -536,7 +536,7 @@ mod tests {
             Err(PackError::BadHeader(_))
         ));
         assert!(matches!(
-            read_package(&damage(4, 2)),
+            read_package(&damage(4, 3)), // a version this crate does not read
             Err(PackError::BadHeader(_))
         ));
         assert!(matches!(

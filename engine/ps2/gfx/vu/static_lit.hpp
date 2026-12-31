@@ -27,9 +27,10 @@ namespace ember::gfx::vu
 {
 
 constexpr u32 kStaticLitPasses = 3;        // a material's passes, kMaxMaterialPasses
-constexpr u32 kStaticLitPassRegisters = 7; // TEX0, TEX1, CLAMP, ALPHA, TEST, ZBUF, PRIM
+constexpr u32 kStaticLitPassRegisters = 9; // TEX0, TEX1, MIPTBP1, MIPTBP2, CLAMP, ALPHA, TEST, ZBUF, PRIM
+constexpr u32 kStaticLitPassPrim = 8;      // PRIM's place in a pass's registers
 constexpr u32 kStaticLitPointLights = 4;   // kMaxPointLights
-constexpr u32 kStaticLitDrawQwords = 43;   // the draw header, at the half's start
+constexpr u32 kStaticLitDrawQwords = 49;   // the draw header, at the half's start
 constexpr u32 kStaticLitVertexQwords = 4;  // position, normal, colour, ST
 constexpr u32 kStaticLitCountQwords = 1;   // the batch's count, before its vertices
 
@@ -45,7 +46,7 @@ static_assert(kStaticLitCountQwords + kStaticLitBatchVertices * kStaticLitVertex
 static_assert(kStaticLitPasses == renderer::kMaxMaterialPasses && kStaticLitPointLights == renderer::kMaxPointLights,
               "StaticLit's header holds a material's passes and the point lights");
 
-// A pass's GS state: an A+D packet, its tag (NLOOP 7, EOP) and seven register writes.
+// A pass's GS state: an A+D packet, its tag (NLOOP 9, EOP) and nine register writes.
 struct alignas(16) StaticLitPass
 {
     Qword tag;
@@ -118,6 +119,8 @@ struct StaticLitPassRegisters
 {
     u64 tex0 = 0;
     u64 tex1 = 0;
+    u64 miptbp1 = 0; // a mipmapped texture's levels 1-3 (else unused: TEX1's MXL is 0)
+    u64 miptbp2 = 0; // levels 4-6
     u64 clamp = 0;
     u64 alpha = 0;
     u64 test = 0;
