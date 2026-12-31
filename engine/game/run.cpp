@@ -21,7 +21,7 @@
 #include "ember/engine/profile/frame_profiler.hpp"
 #include "ember/engine/renderer/display.hpp"
 #include "ember/engine/renderer/image.hpp"
-#include "ember/engine/renderer/texture_asset.hpp"
+#include "ember/engine/renderer/render_assets.hpp"
 #include "ember/engine/sys/appender.hpp"
 #include "ember/engine/sys/boot.hpp"
 #include "ember/engine/sys/cmdline.hpp"

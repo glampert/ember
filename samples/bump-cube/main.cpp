@@ -32,6 +32,7 @@
 //                 and a diff picture to user/captures/. With --bless it writes new references.
 // ================================================================================================
 
+#include "ember/engine/assets/asset_id.hpp"
 #include "ember/engine/game/game.hpp"
 #include "ember/engine/game/smoketest.hpp"
 #include "ember/engine/log.hpp"
@@ -39,17 +40,13 @@
 #include "ember/engine/math/scalar.hpp"
 #include "ember/engine/math/vector.hpp"
 #include "ember/engine/renderer/lighting.hpp"
-#include "ember/engine/renderer/material_image.hpp"
 #include "ember/engine/renderer/palette_lighting.hpp"
+#include "ember/engine/renderer/render_assets.hpp"
 #include "ember/engine/renderer/static_mesh_builder.hpp"
 #include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/input/keyboard.hpp"
 #include "ember/engine/sys/input/pads.hpp"
 #include "ember/engine/sys/input/replay.hpp"
-
-#include "material/bricks.material.hpp"
-#include "material/diamond_plate.material.hpp"
-#include "material/paving_stones.material.hpp"
 
 using namespace ember;
 using namespace ember::renderer;
@@ -72,8 +69,12 @@ constexpr Vec3 kEye = { 0.0f, 1.0f, 4.0f };
 // The smoketest's frames and the mode each shows.
 constexpr u32 kSmoketestFrames[] = { 60, 120, 180 };
 
-const MaterialImage* const kImages[kMaterials] = { &material::kBricks, &material::kPavingStones,
-                                                   &material::kDiamondPlate };
+// The package bump-cube.package.json cooks: the three materials, each from ambientCG's colour and
+// NormalGL maps (assets/<id>/ATTRIBUTION.md).
+constexpr const char* kPackage = "data/packages/bump-cube/bump-cube.epk";
+constexpr assets::AssetId kMaterialIds[kMaterials] = { assets::asset_id("bricks.emat"),
+                                                       assets::asset_id("paving_stones.emat"),
+                                                       assets::asset_id("diamond_plate.emat") };
 
 // Opposite faces share a material, so the three in view show all three.
 constexpr u32 kFaceMaterial[kCubeFaces] = { 0, 0, 1, 1, 2, 2 };
@@ -219,6 +220,7 @@ public:
         config.width = 640;
         config.height = 448;
         config.user_folder = "bump-cube";
+        config.assets.enabled = true;
 
         // The smoketest's pictures must not depend on the console, the options or the frame times.
         const bool smoketest = sys::cmdline::has_flag("--smoketest");
@@ -268,21 +270,22 @@ public:
             }
         }
 
+        // The materials, loaded before the first frame (the loading the splash covers).
+        if (!assets().mount(kPackage))
+        {
+            return false;
+        }
         for (u32 i = 0; i < kMaterials; ++i)
         {
-            const MaterialImage& image = *kImages[i];
-            if (image.normal_count > kPaletteColors)
+            m_materials[i] = assets().request<MaterialAsset>(kMaterialIds[i]);
+        }
+        assets().wait_all();
+        for (u32 i = 0; i < kMaterials; ++i)
+        {
+            m_material[i] = assets().get(m_materials[i]);
+            if (m_material[i] == nullptr)
             {
-                log::error(log::Channel::Game, "bump-cube: %s has %u normals", image.name,
-                           static_cast<u32>(image.normal_count));
-                return false;
-            }
-            m_colour[i] = r.create_texture({ image.color_format, image.width, image.height, image.color_indices });
-            m_normal[i] = r.create_texture({ image.normal_format, image.width, image.height, image.normal_indices });
-            m_colour_palette[i] =
-                r.create_palette(std::span<const PaletteColor, kPaletteColors>{ image.color_palette, kPaletteColors });
-            if (!m_colour[i].is_valid() || !m_normal[i].is_valid() || !m_colour_palette[i].is_valid())
-            {
+                log::error(log::Channel::Game, "bump-cube: material %u did not load", i);
                 return false;
             }
         }
@@ -343,12 +346,11 @@ public:
                 continue; // turned away: neither lit nor drawn
             }
 
-            const MaterialImage& image = *kImages[kFaceMaterial[f]];
+            const MaterialAsset& material_asset = *m_material[kFaceMaterial[f]];
             if (m_mode != Mode::Flat)
             {
                 PaletteColor palette[kPaletteColors];
-                light_relief_palette(lights, frame, centre, eye, { image.normals, image.normal_count }, m_relief,
-                                     palette);
+                light_relief_palette(lights, frame, centre, eye, material_asset.normals, m_relief, palette);
                 renderer.update_palette(m_face_palette[f], palette);
             }
             renderer.draw_static_mesh(m_face[f], scene.transform, material(f));
@@ -366,12 +368,7 @@ public:
             r.destroy_static_mesh(m_face[f]);
             r.destroy_palette(m_face_palette[f]);
         }
-        for (u32 i = 0; i < kMaterials; ++i)
-        {
-            r.destroy_texture(m_colour[i]);
-            r.destroy_texture(m_normal[i]);
-            r.destroy_palette(m_colour_palette[i]);
-        }
+        assets().release(m_materials); // their textures and palettes go with them
         r.destroy_texture(m_grey);
         r.destroy_texture(m_glow);
         r.destroy_palette(m_glow_palette);
@@ -427,8 +424,8 @@ private:
         material.color = Color::opaque(255, 255, 255);
 
         MaterialPass colour;
-        colour.texture = m_mode == Mode::LightOnly ? m_grey : m_colour[index];
-        colour.palette = m_mode == Mode::LightOnly ? PaletteId{} : m_colour_palette[index];
+        colour.texture = m_mode == Mode::LightOnly ? m_grey : m_material[index]->color;
+        colour.palette = m_mode == Mode::LightOnly ? PaletteId{} : m_material[index]->color_palette;
         colour.filter = TextureFilter::Bilinear;
         material.passes.push_back(colour);
         if (m_mode == Mode::Flat)
@@ -437,13 +434,13 @@ private:
         }
 
         MaterialPass relief;
-        relief.texture = m_normal[index];
+        relief.texture = m_material[index]->normal;
         relief.palette = m_face_palette[face];
         relief.blend = PassBlend::MultiplyDest;
         material.passes.push_back(relief);
 
         MaterialPass highlight;
-        highlight.texture = m_normal[index];
+        highlight.texture = m_material[index]->normal;
         highlight.palette = m_face_palette[face];
         highlight.blend = PassBlend::Add;
         highlight.fix = 128;
@@ -500,9 +497,8 @@ private:
 
     StaticMeshId m_face[kCubeFaces];
     PaletteId m_face_palette[kCubeFaces];
-    TextureId m_colour[kMaterials];
-    TextureId m_normal[kMaterials];
-    PaletteId m_colour_palette[kMaterials];
+    assets::Asset<MaterialAsset> m_materials[kMaterials];
+    const MaterialAsset* m_material[kMaterials] = {};
     TextureId m_grey;
     TextureId m_glow;
     PaletteId m_glow_palette;

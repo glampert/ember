@@ -35,6 +35,9 @@ pub const MAX_LEVELS: usize = 7;
 pub const FLAG_HAS_FALLBACK: u16 = 1;
 /// FileHeader flags: this is a fallback entry.
 pub const FLAG_IS_FALLBACK: u16 = 2;
+/// FileHeader flags: an indexed texture without a CLUT, whose palette the game makes (a normal-index
+/// map, lit into a palette every frame).
+pub const FLAG_NO_PALETTE: u16 = 4;
 
 /// How a texture's texels are stored: renderer::TextureFormat, value for value.
 #[repr(u8)]
@@ -80,9 +83,10 @@ pub struct TextureRect {
 /// The start of a texture file.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, NoUninit, CheckedBitPattern, CppLayout)]
-#[cpp(format = "Texture", magic = "ETEX", version = 2)]
+#[cpp(format = "Texture", magic = "ETEX", version = 3)]
 pub struct TextureHeader {
-    /// flags: has a fallback, is one (FLAG_HAS_FALLBACK, FLAG_IS_FALLBACK).
+    /// flags: has a fallback, is one, has no palette (FLAG_HAS_FALLBACK, FLAG_IS_FALLBACK,
+    /// FLAG_NO_PALETTE).
     pub file: FileHeader,
     /// The fallback entry's id when FLAG_HAS_FALLBACK is set, else 0.
     pub fallback: AssetId,
@@ -92,7 +96,7 @@ pub struct TextureHeader {
     pub format: TexelFormat,
     /// 1 to 7.
     pub levels: u8,
-    /// 0 for the direct formats, 256 for the indexed ones.
+    /// 0 for the direct formats (and FLAG_NO_PALETTE), 256 for the indexed ones.
     pub palette_colors: u16,
     /// The memory image's length in blocks.
     pub blocks: u32,
@@ -134,6 +138,15 @@ pub fn module() -> Module {
                 ty: "u16",
                 value: u64::from(FLAG_IS_FALLBACK),
                 doc: &["FileHeader flags: this is a fallback entry."],
+            },
+            Constant {
+                name: "kTextureNoPalette",
+                ty: "u16",
+                value: u64::from(FLAG_NO_PALETTE),
+                doc: &[
+                    "FileHeader flags: an indexed texture without a CLUT, whose palette the game",
+                    "makes (a normal-index map, lit into a palette every frame).",
+                ],
             },
         ],
         items: vec![

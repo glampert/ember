@@ -1,0 +1,15 @@
+{
+  "root": "..",
+  "assets": [
+    { "path": "bricks.emat", "type": "material",
+      "options": { "color": "bump-cube/assets/Bricks113A/Bricks113A_1K-JPG_Color.jpg",
+                   "normal": "bump-cube/assets/Bricks113A/Bricks113A_1K-JPG_NormalGL.jpg" } },
+    { "path": "paving_stones.emat", "type": "material",
+      "options": { "color": "bump-cube/assets/PavingStones138/PavingStones138_1K-JPG_Color.jpg",
+                   "normal": "bump-cube/assets/PavingStones138/PavingStones138_1K-JPG_NormalGL.jpg" } },
+    { "path": "bricks.edis", "type": "displacement",
+      "options": { "height": "displace-cube/assets/Bricks113A/Bricks113A_1K-JPG_Displacement.jpg" } },
+    { "path": "paving_stones.edis", "type": "displacement",
+      "options": { "height": "displace-cube/assets/PavingStones138/PavingStones138_1K-JPG_Displacement.jpg" } }
+  ]
+}

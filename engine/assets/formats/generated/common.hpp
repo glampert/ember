@@ -42,7 +42,7 @@ enum class AssetType : u8
     Blob = 10,
     // `.emat`: a bump material's colour and normal-index maps, and its normals.
     Material = 11,
-    // `.edsp`: a displacement's points at four levels, and its relief.
+    // `.edis`: a displacement's points at four levels, and its relief.
     Displacement = 12,
 };
 

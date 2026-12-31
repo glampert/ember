@@ -1,0 +1,14 @@
+{
+  "root": "assets",
+  "assets": [
+    { "path": "bricks.emat", "type": "material",
+      "options": { "color": "Bricks113A/Bricks113A_1K-JPG_Color.jpg",
+                   "normal": "Bricks113A/Bricks113A_1K-JPG_NormalGL.jpg" } },
+    { "path": "paving_stones.emat", "type": "material",
+      "options": { "color": "PavingStones138/PavingStones138_1K-JPG_Color.jpg",
+                   "normal": "PavingStones138/PavingStones138_1K-JPG_NormalGL.jpg" } },
+    { "path": "diamond_plate.emat", "type": "material",
+      "options": { "color": "DiamondPlate008C/DiamondPlate008C_1K-JPG_Color.jpg",
+                   "normal": "DiamondPlate008C/DiamondPlate008C_1K-JPG_NormalGL.jpg" } }
+  ]
+}

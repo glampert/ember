@@ -330,7 +330,8 @@ streaming heap can take over. Each phase gets its own plan.
   - PC: `engine/assets/decode/gs_swizzle` (to R8 + palette, or RGBA8) for the loader, host tests
     and capture comparison.
   - bump-cube, material-test and displace-cube move from `ember_add_material` and
-    `ember_add_displacement` to packages, their references unchanged. If the M3 console run has
+    `ember_add_displacement` to packages (`.emat` materials and `.edis` displacement maps), their
+    references unchanged. If the M3 console run has
     settled bump-cube's uploads (`SIZE 256` or 32/16), the cooked materials follow it.
 - [ ] **A4. `ember-vif` and static meshes.**
   - `ember-vif`: a VIF packet builder and decoder mirroring `gfx::vif` bit for bit, checked

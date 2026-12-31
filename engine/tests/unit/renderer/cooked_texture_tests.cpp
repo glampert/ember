@@ -7,16 +7,17 @@
 //        pixel for pixel with the level the GS must sample, decoded from the cooked memory image:
 //        a mipmapped Indexed8 texture at levels 0 to 3 (K from its sprites' texels a pixel), placed
 //        after another texture so its levels relocate; Indexed4, Rgba5551 and Rgba32 at their own
-//        levels; the fallback kept resident with its texture. The PC runs headless and skips
-//        without a Vulkan device, as the Textures tests do.
+//        levels; the fallback kept resident with its texture; a cooked material's colour map drawn
+//        against its indices and CLUT, and a cooked displacement made into a surface. The PC runs
+//        headless and skips without a Vulkan device, as the Textures tests do.
 // ================================================================================================
 
 #include "ember/engine/assets/asset_id.hpp"
 #include "ember/engine/assets/decode/gs_swizzle.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/mem/mem.hpp"
+#include "ember/engine/renderer/render_assets.hpp"
 #include "ember/engine/renderer/renderer.hpp"
-#include "ember/engine/renderer/texture_asset.hpp"
 #include "ember/engine/sys/window.hpp"
 #include "ember/engine/test/test.hpp"
 
@@ -33,6 +34,7 @@ namespace
 {
 
 constexpr const char* kTexturePackage = "data/packages/ember-unit-tests/textures.epk";
+constexpr const char* kSurfacePackage = "data/packages/ember-unit-tests/surfaces.epk";
 
 constexpr assets::AssetId kProbe = assets::asset_id("probe.png");
 constexpr assets::AssetId kProbeFallback = assets::asset_id("probe.png#fallback");
@@ -83,7 +85,7 @@ struct Session
         config.gpu_validation = true;
 #endif // EMBER_PLATFORM_PC
         ok = s_renderer.init(config, s_window) && reader.init(16, 4) && manager.init({}, reader) &&
-             manager.mount(kTexturePackage);
+             manager.mount(kTexturePackage) && manager.mount(kSurfacePackage);
         if (ok)
         {
             register_asset_loaders(manager, s_renderer);
@@ -400,4 +402,58 @@ EMBER_TEST(Textures, CookedFallbackStaysWithItsTexture)
     session.manager.release(asset);
     EMBER_CHECK(session.manager.state(kProbe) == assets::State::Unloaded);
     EMBER_CHECK(session.manager.state(kProbeFallback) == assets::State::Unloaded);
+}
+
+EMBER_TEST(Textures, CookedMaterialsAndDisplacementsLoad)
+{
+    if (!available("Textures.CookedMaterialsAndDisplacementsLoad"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    assets::Asset<MaterialAsset> material_asset =
+        session.manager.request<MaterialAsset>(assets::asset_id("bricks.emat"));
+    assets::Asset<DisplacementAsset> displacement_asset =
+        session.manager.request<DisplacementAsset>(assets::asset_id("bricks.edis"));
+    session.manager.wait_all();
+    const MaterialAsset* material = session.manager.get(material_asset);
+    const DisplacementAsset* displacement = session.manager.get(displacement_asset);
+    EMBER_REQUIRE(material != nullptr && displacement != nullptr);
+
+    EMBER_CHECK(material->color.is_valid() && material->color_palette.is_valid() && material->normal.is_valid());
+    EMBER_CHECK_EQ(material->normals.size(), 256u);
+    EMBER_CHECK(displacement->relief.is_valid());
+    EMBER_CHECK_EQ(displacement->image.size, 128u);
+    EMBER_CHECK_EQ(displacement->image.levels[3].size(), displacement_level_points(8));
+    EMBER_CHECK(displacement->image.relief_normals != nullptr && displacement->image.relief_normal_count > 0);
+
+    // The colour map 1:1 through its palette: every texel its CLUT's colour.
+    Image capture;
+    frame(capture,
+          [&](Canvas& canvas)
+          {
+              canvas.sprite({ .texture = material->color,
+                              .palette = material->color_palette,
+                              .dst = { 0, 0, 128, 128 },
+                              .uv = { 0, 0, 128, 128 } });
+          });
+    EMBER_REQUIRE(capture.valid());
+
+    TextureAsset colour;
+    colour.format = TextureFormat::Indexed8;
+    colour.file = material->file.color;
+    DecodedLevel level;
+    EMBER_REQUIRE(decode_level(colour, 0, level));
+    EMBER_CHECK_EQ(mismatches(capture, 0, 0, level, "bricks"), 0u);
+
+    // The displacement makes a surface (its points used where the cooked file holds them).
+    const TangentFrame face{ { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } };
+    const DisplacedSurfaceId surface = s_renderer.create_displaced_surface({ &displacement->image, face, {}, 1.0f });
+    EMBER_CHECK(surface.is_valid());
+    s_renderer.destroy_displaced_surface(surface);
+
+    session.manager.release(material_asset);
+    session.manager.release(displacement_asset);
 }

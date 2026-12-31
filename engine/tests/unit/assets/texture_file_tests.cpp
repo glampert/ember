@@ -13,6 +13,7 @@
 #include "ember/engine/assets/texture_file.hpp"
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/test/test.hpp"
+#include "ember/engine/tests/unit/assets/captured_files.hpp"
 
 #include <cstring>
 
@@ -30,77 +31,7 @@ constexpr AssetId kNibbles = asset_id("nibbles.png");
 constexpr AssetId kCells = asset_id("cells.png");
 constexpr AssetId kGlass = asset_id("glass.png");
 
-// A cooked file kept by the test's loader: the loader copies what it is given.
-struct Captured
-{
-    mem::UniquePtr<u8[]> bytes;
-    usize size = 0;
-
-    std::span<const u8> file() const { return { bytes.get(), size }; }
-    std::span<u8> mutable_file() { return { bytes.get(), size }; }
-};
-
-void* capture_file(const LoadContext& context)
-{
-    Captured* const captured = mem::create<Captured>(mem::Tag::Assets);
-    captured->bytes = mem::make_unique<u8[]>(mem::Tag::Assets, context.file.size(), mem::Alignment::Align16);
-    captured->size = context.file.size();
-    std::memcpy(captured->bytes.get(), context.file.data(), context.file.size());
-    return captured;
-}
-
-void release_file(void* object, const UnloadContext&)
-{
-    mem::destroy(static_cast<Captured*>(object));
-}
-
-struct Fixture
-{
-    sys::fs::AsyncReader reader;
-    AssetManager manager;
-
-    bool init()
-    {
-        if (!reader.init(16, 4) || !manager.init({}, reader) || !manager.mount(kTexturePackage))
-        {
-            return false;
-        }
-        manager.register_loader(AssetType::Texture,
-                                { kTextureMagic, kTextureVersion, mem::Tag::Assets, capture_file, release_file });
-        manager.set_mode(Mode::BlockingAtFence);
-        return true;
-    }
-
-    ~Fixture()
-    {
-        manager.shutdown();
-        reader.shutdown();
-    }
-};
-
-} // namespace
-
-namespace ember::assets
-{
-
-template<>
-struct AssetTraits<Captured>
-{
-    static constexpr AssetType kType = AssetType::Texture;
-};
-
-} // namespace ember::assets
-
-namespace
-{
-
-// The file of `id` through `fixture`'s manager, held by `out` until released.
-const Captured* load_file(Fixture& fixture, AssetId id, Asset<Captured>& out)
-{
-    out = fixture.manager.request<Captured>(id);
-    fixture.manager.wait_all();
-    return fixture.manager.get(out);
-}
+using Texture = test_fixtures::Captured<AssetType::Texture>;
 
 u32 rect_blocks(const TextureFile& file)
 {
@@ -126,15 +57,15 @@ TextureRect& rect_of(std::span<u8> file, u32 i)
 
 EMBER_TEST(Etex, ParsesTheCookedTextures)
 {
-    Fixture fixture;
-    EMBER_REQUIRE(fixture.init());
+    test_fixtures::CapturedPackage fixture;
+    EMBER_REQUIRE(fixture.init(kTexturePackage));
 
-    Asset<Captured> assets[5];
-    const Captured* probe = load_file(fixture, kProbe, assets[0]);
-    const Captured* fallback = load_file(fixture, kProbeFallback, assets[1]);
-    const Captured* nibbles = load_file(fixture, kNibbles, assets[2]);
-    const Captured* cells = load_file(fixture, kCells, assets[3]);
-    const Captured* glass = load_file(fixture, kGlass, assets[4]);
+    Asset<Texture> assets[5];
+    const Texture* probe = fixture.load(kProbe, assets[0]);
+    const Texture* fallback = fixture.load(kProbeFallback, assets[1]);
+    const Texture* nibbles = fixture.load(kNibbles, assets[2]);
+    const Texture* cells = fixture.load(kCells, assets[3]);
+    const Texture* glass = fixture.load(kGlass, assets[4]);
     EMBER_REQUIRE(probe != nullptr && fallback != nullptr && nibbles != nullptr && cells != nullptr &&
                   glass != nullptr);
 
@@ -197,17 +128,15 @@ EMBER_TEST(Etex, ParsesTheCookedTextures)
 
 EMBER_TEST(Etex, RefusesDamagedFiles)
 {
-    Fixture fixture;
-    EMBER_REQUIRE(fixture.init());
+    test_fixtures::CapturedPackage fixture;
+    EMBER_REQUIRE(fixture.init(kTexturePackage));
 
-    Asset<Captured> asset;
-    const Captured* probe = load_file(fixture, kProbe, asset);
+    Asset<Texture> asset;
+    const Texture* probe = fixture.load(kProbe, asset);
     EMBER_REQUIRE(probe != nullptr);
 
     // A copy for each damage, checked against the result it must give.
-    Captured copy;
-    copy.bytes = mem::make_unique<u8[]>(mem::Tag::Assets, probe->size, mem::Alignment::Align16);
-    copy.size = probe->size;
+    Texture copy = probe->copy();
     const auto damaged = [&](auto damage)
     {
         std::memcpy(copy.bytes.get(), probe->bytes.get(), probe->size);

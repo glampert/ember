@@ -8,14 +8,7 @@
 
 ember_add_game_executable(bump-cube SOURCES main.cpp IRX_MODULES ps2kbd)
 
-set(assets "${CMAKE_CURRENT_SOURCE_DIR}/assets")
-foreach(entry "Bricks|Bricks113A" "PavingStones|PavingStones138" "DiamondPlate|DiamondPlate008C")
-    string(REPLACE "|" ";" parts "${entry}")
-    list(GET parts 0 name)
-    list(GET parts 1 id)
-    ember_add_material(bump-cube NAME ${name}
-        COLOR "${assets}/${id}/${id}_1K-JPG_Color.jpg"
-        NORMAL "${assets}/${id}/${id}_1K-JPG_NormalGL.jpg")
-endforeach()
+# The materials, cooked from ambientCG's maps in assets/ (D-71).
+ember_add_package(bump-cube MANIFEST bump-cube.package.json)
 
 ember_add_game_references(bump-cube DIR "${CMAKE_CURRENT_SOURCE_DIR}/references")

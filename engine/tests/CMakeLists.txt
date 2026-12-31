@@ -16,6 +16,7 @@ ember_add_test_executable(ember-unit-tests
         unit/assets/gs_swizzle_tests.cpp
         unit/assets/package_tests.cpp
         unit/assets/read_plan_tests.cpp
+        unit/assets/surface_files_tests.cpp
         unit/assets/texture_file_tests.cpp
         unit/bits_tests.cpp
         unit/compression/compression_tests.cpp
@@ -67,7 +68,6 @@ ember_add_test_executable(ember-unit-tests
         unit/renderer/image_tests.cpp
         unit/renderer/lighting_tests.cpp
         unit/renderer/palette_lighting_tests.cpp
-        unit/renderer/material_tests.cpp
         unit/renderer/scene_tests.cpp
         unit/renderer/static_mesh_builder_tests.cpp
         unit/renderer/texture_lod_tests.cpp
@@ -94,11 +94,6 @@ ember_add_test_executable(ember-unit-tests
     # boot data ends embedded starts (unit/sys/iop_tests.cpp).
     IRX_MODULES libsd)
 
-# bump-cube's bricks, baked small (unit/renderer/material_tests.cpp): what ember_add_material makes.
-set(bricks "${EMBER_ROOT}/samples/bump-cube/assets/Bricks113A")
-ember_add_material(ember-unit-tests NAME TestBricks SIZE 128
-    COLOR "${bricks}/Bricks113A_1K-JPG_Color.jpg" NORMAL "${bricks}/Bricks113A_1K-JPG_NormalGL.jpg")
-
 # The PC Vulkan layer and backend: pure helpers, then a headless device (skipped without one).
 if(EMBER_PC_RENDERER_VK)
     target_sources(ember-unit-tests PRIVATE unit/gfx/vk_tests.cpp unit/renderer/pc_backend_tests.cpp)
@@ -109,3 +104,4 @@ endif()
 ember_add_package(ember-unit-tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/a.package.json")
 ember_add_package(ember-unit-tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/b.package.json")
 ember_add_package(ember-unit-tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/textures.package.json")
+ember_add_package(ember-unit-tests MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/data/assets/surfaces.package.json")

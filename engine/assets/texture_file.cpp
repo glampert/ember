@@ -7,9 +7,13 @@
 
 #include "ember/engine/assets/texture_file.hpp"
 
+#include "ember/engine/assert.hpp"
 #include "ember/engine/assets/decode/gs_swizzle.hpp"
 #include "ember/engine/assets/file_header.hpp"
 #include "ember/engine/bits.hpp"
+#include "ember/engine/mem/mem.hpp"
+
+#include <cstring>
 
 namespace ember::assets
 {
@@ -33,10 +37,12 @@ decode::GsPsm psm_of(TexelFormat format)
     return decode::GsPsm::Ct32;
 }
 
-// A whole CLUT for either indexed format: the renderer copies it into a palette slot as it is.
-u32 palette_colors_of(TexelFormat format)
+// A whole CLUT for either indexed format (the renderer copies it into a palette slot as it is),
+// unless the game makes the palette (kTextureNoPalette).
+u32 palette_colors_of(TexelFormat format, u16 flags)
 {
-    return format == TexelFormat::Indexed8 || format == TexelFormat::Indexed4 ? 256u : 0u;
+    const bool indexed = format == TexelFormat::Indexed8 || format == TexelFormat::Indexed4;
+    return indexed && (flags & kTextureNoPalette) == 0 ? 256u : 0u;
 }
 
 // A section of `bytes` at `offset` lies in a file of `size` (u64: no u32 sum wraps).
@@ -159,7 +165,9 @@ TextureFileCheck parse_texture_file(std::span<const u8> file, TextureFile& out)
         return TextureFileCheck::BadLevels;
     }
 
-    if (header.palette_colors != palette_colors_of(header.format)) [[unlikely]]
+    const bool no_palette_direct = (header.file.flags & kTextureNoPalette) != 0 &&
+                                   (header.format == TexelFormat::Rgba32 || header.format == TexelFormat::Rgba5551);
+    if (header.palette_colors != palette_colors_of(header.format, header.file.flags) || no_palette_direct) [[unlikely]]
     {
         return TextureFileCheck::BadPalette;
     }
@@ -209,6 +217,43 @@ TextureFileCheck parse_texture_file(std::span<const u8> file, TextureFile& out)
     out.rects = rects;
     out.upload = file.subspan(header.upload_offset, static_cast<usize>(header.upload_qwords) * 16u);
     return TextureFileCheck::Ok;
+}
+
+bool decode_texture_level(const TextureFile& file, u32 level, std::span<u8> out, mem::Tag tag)
+{
+    using namespace decode;
+    EMBER_ASSERT(file.header != nullptr && level < file.levels.size());
+
+    const TextureLevel& info = file.levels[level];
+    const GsPsm psm = psm_of(file.header->format);
+    if (out.size() < linear_bytes(psm, info.width, info.height)) [[unlikely]]
+    {
+        return false;
+    }
+
+    // The memory image as the GS would hold it: each rect written as PSMCT32 at DBW 1.
+    const usize memory_bytes = static_cast<usize>(file.header->blocks) * kGsBlockBytes;
+    const mem::UniquePtr<u8[]> memory = mem::make_unique<u8[]>(tag, memory_bytes);
+    const std::span<u8> image{ memory.get(), memory_bytes };
+
+    for (const TextureRect& rect : file.rects)
+    {
+        const u8* words = file.upload.data() + static_cast<usize>(rect.qword_offset) * 16u;
+        for (u32 y = 0; y < rect.height; ++y)
+        {
+            for (u32 x = 0; x < rect.width; ++x, words += 4)
+            {
+                u32 word;
+                std::memcpy(&word, words, 4);
+                if (!write_gs_pixel(image, GsPsm::Ct32, rect.block, 1, rect.x + x, rect.y + y, word)) [[unlikely]]
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return decode_level(image, psm, info.block, info.buffer_width, info.width, info.height, out);
 }
 
 } // namespace ember::assets

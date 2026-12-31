@@ -4,18 +4,18 @@
 // File: material.rs
 // Brief: A material (R4, D-64): a colour map as a k-means palette of 256 colours and an index a
 //        texel (no dither), and a NormalGL map as 256 k-means unit normals and an index a texel,
-//        both square and a power of two, written as <stem>.material.cpp/.hpp holding a
-//        renderer::MaterialImage (engine/renderer/material_image.hpp).
+//        both square and a power of two, cooked into an `.emat` (ember-formats material.rs) that
+//        the engine loads as a renderer::MaterialAsset.
 // ================================================================================================
 
 use crate::decode::Rgba;
-use crate::emit::{self, Sources};
-use crate::{normals, quantize, resample};
+use crate::{cooked, emit, normals, quantize, resample, texture};
 use anyhow::{Result, ensure};
-use std::fmt::Write as _;
+use ember_formats::common::FileHeader;
+use ember_formats::material::MaterialHeader;
 use std::path::Path;
 
-/// A palette's colours and normals (Indexed8: MaterialImage's formats).
+/// A palette's colours and normals (Indexed8).
 pub const COLOURS: usize = 256;
 pub const NORMALS: usize = 256;
 /// k-means passes at most; both stop sooner once nothing moves.
@@ -56,113 +56,72 @@ pub fn bake(color: &Rgba, normal: &Rgba, size: usize) -> Result<Material> {
     })
 }
 
-/// What the generated files name.
-pub struct MaterialOut<'a> {
-    /// The symbol is `ember::material::k<name>`.
-    pub name: &'a str,
-    /// The files are `<stem>.material.cpp` and `.hpp`.
-    pub stem: &'a str,
-    /// The sources' file names, for the banner.
-    pub color_file: &'a str,
-    pub normal_file: &'a str,
-    pub material: &'a Material,
-}
-
-/// A float as C++ prints it back exactly: Rust's shortest round-trip form, with an `f`.
-fn float_literal(value: f64) -> String {
-    format!("{:?}f", value as f32)
-}
-
-/// The C++ declaration and definition: the index arrays aligned for DMA (64 bytes), the palette
-/// in the GS scale (alpha 0x80) and in linear order (Renderer::create_palette reorders for CSM1).
-pub fn sources(out: &MaterialOut) -> Sources {
-    let MaterialOut {
-        name,
-        stem,
-        color_file,
-        normal_file,
-        material,
-    } = *out;
-    let symbol = format!("k{name}");
-    let inputs = format!("{color_file} and {normal_file}");
+/// The material as an `.emat` (ember-formats material.rs): its normals, then the colour map's
+/// `.etex` (its CLUT from the palette) and the normal-index map's (no palette: the game lights one
+/// every frame), level 0 each.
+pub fn cook(material: &Material) -> Result<Vec<u8>> {
     let size = material.size;
-
-    let mut header = emit::banner(&format!("{stem}.material.hpp"), &inputs);
-    let _ = write!(
-        header,
-        "#pragma once\n\
-         \n\
-         #include \"ember/engine/renderer/material_image.hpp\"\n\
-         \n\
-         namespace ember::material\n\
-         {{\n\
-         extern const renderer::MaterialImage {symbol};\n\
-         }} // namespace ember::material\n"
+    let color =
+        texture::indexed_etex(size, size, &material.color_indices, Some(&material.palette))?;
+    let normal = texture::indexed_etex(size, size, &material.normal_indices, None)?;
+    ensure!(
+        material.normals.len() <= NORMALS,
+        "a material has {NORMALS} normals at most"
     );
 
-    let mut palette = String::new();
-    for [r, g, b] in &material.palette {
-        let _ = writeln!(palette, "    {{ {r}, {g}, {b}, 0x80 }},");
-    }
-    let mut normals = String::new();
-    for n in &material.normals {
-        let _ = writeln!(
-            normals,
-            "    {{ {}, {}, {} }},",
-            float_literal(n[0]),
-            float_literal(n[1]),
-            float_literal(n[2])
-        );
-    }
+    let mut out = vec![0u8; std::mem::size_of::<MaterialHeader>()];
+    let normals_offset = out.len();
+    cooked::put_normals(&mut out, &material.normals);
+    let color_offset = cooked::put_aligned(&mut out, &color);
+    let normal_offset = cooked::put_aligned(&mut out, &normal);
 
-    let texels = size * size;
-    let mut source = emit::banner(&format!("{stem}.material.cpp"), &inputs);
-    let _ = write!(
-        source,
-        "// The sources' license is in their folder (ATTRIBUTION.md).\n\
-         \n\
-         #include \"material/{stem}.material.hpp\"\n\
-         \n\
-         namespace ember::material\n\
-         {{\n\
-         namespace\n\
-         {{\n\
-         \n\
-         alignas(64) const u8 kColorIndices[{texels}] = {{\n\
-         {}}};\n\
-         \n\
-         alignas(64) const u8 kNormalIndices[{texels}] = {{\n\
-         {}}};\n\
-         \n\
-         const renderer::PaletteColor kColorPalette[{}] = {{\n\
-         {palette}}};\n\
-         \n\
-         const Vec3 kNormals[{}] = {{\n\
-         {normals}}};\n\
-         \n\
-         }} // namespace\n\
-         \n\
-         const renderer::MaterialImage {symbol} = {{\n    \
-         \"{name}\",\n    \
-         {size}, {size},\n    \
-         renderer::TextureFormat::Indexed8, {{ kColorIndices, sizeof(kColorIndices) }}, kColorPalette,\n    \
-         renderer::TextureFormat::Indexed8, {{ kNormalIndices, sizeof(kNormalIndices) }}, kNormals, {},\n\
-         }};\n\
-         \n\
-         }} // namespace ember::material\n",
-        emit::decimal_rows(&material.color_indices),
-        emit::decimal_rows(&material.normal_indices),
-        material.palette.len(),
-        material.normals.len(),
-        material.normals.len(),
-    );
-
-    Sources { header, source }
+    let mut header = MaterialHeader {
+        file: FileHeader::default(),
+        width: size as u16,
+        height: size as u16,
+        normal_count: material.normals.len() as u16,
+        reserved: 0,
+        normals_offset: normals_offset as u32,
+        color_offset: color_offset as u32,
+        color_bytes: color.len() as u32,
+        normal_offset: normal_offset as u32,
+        normal_bytes: normal.len() as u32,
+        reserved2: 0,
+    };
+    cooked::finish(&mut out, &mut header, |h| &mut h.file, 0);
+    Ok(out)
 }
 
-/// Writes `<stem>.material.hpp` and `.cpp` into `dir`.
-pub fn write_sources(dir: &Path, out: &MaterialOut) -> Result<()> {
-    emit::write_sources(dir, out.stem, "material", &sources(out))
+/// An `.emat` read back (tests): its header, normals and both maps.
+pub struct ReadMaterial {
+    pub header: MaterialHeader,
+    pub normals: Vec<[f32; 3]>,
+    pub color: texture::ReadTexture,
+    pub normal: texture::ReadTexture,
+}
+
+pub fn read(file: &[u8]) -> Result<ReadMaterial> {
+    let header: MaterialHeader = cooked::header(file, b"EMAT")?;
+    Ok(ReadMaterial {
+        header,
+        normals: cooked::normals(
+            file,
+            header.normals_offset,
+            usize::from(header.normal_count),
+        )?,
+        color: texture::read(cooked::section(
+            file,
+            header.color_offset,
+            header.color_bytes as usize,
+            "colour map",
+        )?)?,
+        normal: texture::read(cooked::section(
+            file,
+            header.normal_offset,
+            header.normal_bytes as usize,
+            "normal map",
+        )?)?,
+    })
 }
 
 /// `<stem>.color.png` (the quantized colour map) and `<stem>.normals.png` (each texel's palette
@@ -236,39 +195,38 @@ mod tests {
     }
 
     #[test]
-    fn the_generated_cpp_names_its_arrays_and_symbol() {
+    fn the_emat_holds_the_baked_material() {
         let material = Material {
-            size: 2,
+            size: 8,
             palette: vec![[1, 2, 3], [4, 5, 6]],
-            color_indices: vec![0, 1, 1, 0],
+            color_indices: (0..64).map(|i| (i % 2) as u8).collect(),
             normals: vec![[0.0, 0.0, 1.0], [-0.6, 0.0, 0.8]],
-            normal_indices: vec![1, 0, 0, 1],
+            normal_indices: (0..64).map(|i| ((i / 8) % 2) as u8).collect(),
         };
-        let text = sources(&MaterialOut {
-            name: "Bricks",
-            stem: "bricks",
-            color_file: "c.jpg",
-            normal_file: "n.jpg",
-            material: &material,
-        });
-        assert!(
-            text.header
-                .contains("extern const renderer::MaterialImage kBricks;\n")
+        let file = cook(&material).unwrap();
+        let read = read(&file).unwrap();
+
+        assert_eq!((read.header.width, read.header.height), (8, 8));
+        assert_eq!(read.normals, vec![[0.0, 0.0, 1.0], [-0.6f32, 0.0, 0.8f32]]);
+        assert_eq!(read.header.normals_offset % 4, 0);
+        assert_eq!(read.header.color_offset % 16, 0);
+        assert_eq!(read.header.normal_offset % 16, 0);
+        assert_eq!(read.header.file.payload_bytes as usize, file.len() - 16);
+        assert_eq!(
+            read.header.file.payload_hash,
+            ember_formats::hash::fnv1a32(&file[16..])
         );
-        assert!(
-            text.source
-                .contains("#include \"material/bricks.material.hpp\"\n")
+
+        // The colour map with its CLUT, the normal map without one, level 0 each.
+        let index = |units: &[u32]| units.iter().map(|&u| u as u8).collect::<Vec<_>>();
+        assert_eq!(read.color.header.levels, 1);
+        assert_eq!(index(&read.color.levels[0]), material.color_indices);
+        assert_eq!(read.color.palette[1], [4, 5, 6, 0x80]);
+        assert_eq!(read.normal.header.palette_colors, 0);
+        assert_eq!(
+            read.normal.header.file.flags,
+            ember_formats::texture::FLAG_NO_PALETTE
         );
-        assert!(
-            text.source
-                .contains("alignas(64) const u8 kColorIndices[4] = {\n0,1,1,0,\n};")
-        );
-        assert!(
-            text.source
-                .contains("alignas(64) const u8 kNormalIndices[4] = {\n1,0,0,1,\n};")
-        );
-        assert!(text.source.contains("    { 4, 5, 6, 0x80 },\n"));
-        assert!(text.source.contains("    { -0.6f, 0.0f, 0.8f },\n"));
-        assert!(text.source.contains("kNormals, 2,\n};"));
+        assert_eq!(index(&read.normal.levels[0]), material.normal_indices);
     }
 }

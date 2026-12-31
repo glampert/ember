@@ -28,6 +28,8 @@ pub fn modules() -> Vec<Module> {
         crate::package::module(),
         crate::raw::module(),
         crate::texture::module(),
+        crate::material::module(),
+        crate::displacement::module(),
     ]
 }
 
@@ -363,7 +365,9 @@ mod tests {
         ("Package", 2, 0x75c2_8c7a),
         ("Blob", 2, 0xc12a_519e),
         ("Json", 2, 0xc12a_519e),
-        ("Texture", 2, 0xd751_515d),
+        ("Texture", 3, 0x5074_0614),
+        ("Material", 1, 0x16d6_fd0b),
+        ("Displacement", 1, 0xecfa_1a94),
     ];
 
     #[test]

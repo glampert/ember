@@ -18,8 +18,8 @@ use crate::resample::{Picture, average};
 use anyhow::{Result, bail, ensure};
 use ember_formats::common::{AssetId, FileHeader};
 use ember_formats::texture::{
-    FLAG_HAS_FALLBACK, FLAG_IS_FALLBACK, MAX_LEVELS, TexelFormat, TextureHeader, TextureLevel,
-    TextureRect,
+    FLAG_HAS_FALLBACK, FLAG_IS_FALLBACK, FLAG_NO_PALETTE, MAX_LEVELS, TexelFormat, TextureHeader,
+    TextureLevel, TextureRect,
 };
 use ember_gs::{GsMemory, Psm, csm1, mip_layout, rectangles};
 
@@ -249,16 +249,90 @@ fn write_etex(
     flags: u16,
     fallback: AssetId,
 ) -> Vec<u8> {
+    let units: Vec<LevelUnits> = pyramid[first..first + levels]
+        .iter()
+        .map(|level| LevelUnits {
+            width: level.width,
+            height: level.height,
+            units: texel_units(level, format, palette),
+        })
+        .collect();
+    let clut = match format {
+        TexelFormat::Indexed8 | TexelFormat::Indexed4 => Some(palette),
+        _ => None,
+    };
+    etex_from_units(&units, format, clut, flags, fallback)
+}
+
+/// A level's texels as the GS units its format stores, row by row.
+struct LevelUnits {
+    width: usize,
+    height: usize,
+    units: Vec<u32>,
+}
+
+/// An Indexed8 `.etex` of one level from its indices (`width` x `height`, powers of two from 8 to
+/// 1024): with `palette`'s CLUT, or none (FLAG_NO_PALETTE) for an index map whose palette the
+/// game makes, as a material's normals and a displacement's relief are.
+pub fn indexed_etex(
+    width: usize,
+    height: usize,
+    indices: &[u8],
+    palette: Option<&[[u8; 3]]>,
+) -> Result<Vec<u8>> {
+    let side = |n: usize| n.is_power_of_two() && (MIN_SIZE..=MAX_SIZE).contains(&n);
+    ensure!(
+        side(width) && side(height) && indices.len() == width * height,
+        "an index map is powers of two from {MIN_SIZE} to {MAX_SIZE} a side with an index a texel, \
+         not {width}x{height} with {}",
+        indices.len()
+    );
+    ensure!(
+        palette.is_none_or(|p| p.len() <= CLUT_COLORS),
+        "a CLUT holds {CLUT_COLORS} colours"
+    );
+    let level = LevelUnits {
+        width,
+        height,
+        units: indices.iter().map(|&i| u32::from(i)).collect(),
+    };
+    let flags = if palette.is_none() {
+        FLAG_NO_PALETTE
+    } else {
+        0
+    };
+    Ok(etex_from_units(
+        &[level],
+        TexelFormat::Indexed8,
+        palette,
+        flags,
+        AssetId::default(),
+    ))
+}
+
+/// The `.etex` of `levels` (level 0 first): their memory image, its rectangles, and `palette` as
+/// the CLUT (indexed formats; None leaves it out).
+fn etex_from_units(
+    levels: &[LevelUnits],
+    format: TexelFormat,
+    palette: Option<&[[u8; 3]]>,
+    flags: u16,
+    fallback: AssetId,
+) -> Vec<u8> {
     let psm = psm_of(format);
-    let base = &pyramid[first];
-    let layout = mip_layout(psm, base.width as u32, base.height as u32, levels as u32);
+    let base = &levels[0];
+    let layout = mip_layout(
+        psm,
+        base.width as u32,
+        base.height as u32,
+        levels.len() as u32,
+    );
 
     let mut memory = GsMemory::new(layout.blocks);
     let mut level_table = [TextureLevel::default(); MAX_LEVELS];
-    for (l, slot) in level_table.iter_mut().enumerate().take(levels) {
-        let level = &pyramid[first + l];
+    for (l, (slot, level)) in level_table.iter_mut().zip(levels).enumerate() {
         let (bp, bw) = (layout.tbp[l], layout.tbw[l]);
-        for (i, unit) in texel_units(level, format, palette).into_iter().enumerate() {
+        for (i, &unit) in level.units.iter().enumerate() {
             let (x, y) = ((i % level.width) as u32, (i / level.width) as u32);
             assert!(
                 memory.write(psm, bp, bw, x, y, unit),
@@ -299,13 +373,13 @@ fn write_etex(
 
     // An indexed texture's CLUT as the renderer's palette slot holds it: all 256 words (Indexed4
     // reads the first 16 colours: CSM1's first 8 x 2 of the slot), the unused ones black.
-    let clut: Vec<u32> = match format {
-        TexelFormat::Indexed8 | TexelFormat::Indexed4 => {
+    let clut: Vec<u32> = match palette {
+        Some(palette) => {
             let mut colors = palette.to_vec();
             colors.resize(CLUT_COLORS, [0, 0, 0]);
             quantize::gs_clut(&colors)
         }
-        _ => Vec::new(),
+        None => Vec::new(),
     };
     let header_bytes = std::mem::size_of::<TextureHeader>();
     let palette_offset = header_bytes;
@@ -319,7 +393,7 @@ fn write_etex(
         width: base.width as u16,
         height: base.height as u16,
         format,
-        levels: levels as u8,
+        levels: levels.len() as u8,
         palette_colors: clut.len() as u16,
         blocks: layout.blocks,
         rect_count: rects.len() as u32,

@@ -43,18 +43,6 @@ pub fn hex_rows<T: Copy + Into<u64>>(values: &[T], per_row: usize, digits: usize
     out
 }
 
-/// Bytes as compact decimal, 64 a row: the smallest text for the large index arrays.
-pub fn decimal_rows(values: &[u8]) -> String {
-    let mut out = String::with_capacity(values.len() * 4);
-    for row in values.chunks(64) {
-        for v in row {
-            let _ = write!(out, "{v},");
-        }
-        out.push('\n');
-    }
-    out
-}
-
 /// Writes `<stem>.<kind>.hpp` and `.cpp` into `dir`. Always rewritten, even when the bytes are the
 /// same: the build compares their times with the inputs' and the tool's.
 pub fn write_sources(dir: &Path, stem: &str, kind: &str, text: &Sources) -> Result<()> {
@@ -89,7 +77,6 @@ mod tests {
             hex_rows(&[1u8, 2, 255], 2, 2),
             "    0x01, 0x02,\n    0xFF,\n"
         );
-        assert_eq!(decimal_rows(&[0, 7, 255]), "0,7,255,\n");
         assert!(banner("a.cpp", "b.png").contains("// File: a.cpp\n"));
     }
 }

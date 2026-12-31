@@ -5,8 +5,8 @@
 // Brief: A displacement map (R6, D-66): a height map baked into the points VU1's Displace program
 //        moves out along a surface's normal (and the PC's displaced.vert), at four levels of
 //        detail, with the relief the points leave out as a normal map of 256 k-means normals,
-//        written as <stem>.displacement.cpp/.hpp holding a renderer::DisplacementImage
-//        (engine/renderer/displacement_image.hpp).
+//        cooked into an `.edis` (ember-formats displacement.rs) that the engine loads as a
+//        renderer::DisplacementAsset.
 //
 // A surface is square and split into PATCHES x PATCHES patches. At level L a patch is L x L
 // quads, so the surface has 8L + 1 points a side; a point's height is the map box-filtered over
@@ -31,10 +31,10 @@
 // ================================================================================================
 
 use crate::decode::Rgba;
-use crate::emit::{self, Sources};
-use crate::{normals, resample};
+use crate::{cooked, emit, normals, resample, texture};
 use anyhow::{Result, ensure};
-use std::fmt::Write as _;
+use ember_formats::common::FileHeader;
+use ember_formats::displacement::DisplacementHeader;
 use std::path::Path;
 
 /// Patches along each side of a surface.
@@ -331,131 +331,94 @@ pub fn bake(height: &Rgba, size: usize, depth: f64, edge_fade: f64) -> Result<Di
     })
 }
 
-/// What the generated files name.
-pub struct DisplacementOut<'a> {
-    /// The symbol is `ember::displacement::k<name>`.
-    pub name: &'a str,
-    /// The files are `<stem>.displacement.cpp` and `.hpp`.
-    pub stem: &'a str,
-    /// The source's file name, for the banner.
-    pub height_file: &'a str,
-    pub displacement: &'a Displacement,
-}
-
-/// A float as C++ prints it back exactly: Rust's shortest round-trip form, with an `f`.
-fn float_literal(value: f64) -> String {
-    format!("{:?}f", value as f32)
-}
-
-fn point_rows(points: &[Point]) -> String {
-    let mut out = String::with_capacity(points.len() * 24);
-    for row in points.chunks(8) {
-        for [h, gu, gv, w] in row {
-            let _ = write!(out, "{{{h},{gu},{gv},{w}}},");
-        }
-        out.push('\n');
-    }
-    out
-}
-
-/// The C++ declaration and definition: every array aligned for DMA (64 bytes), a level's patches
-/// whole qwords each.
-pub fn sources(out: &DisplacementOut) -> Sources {
-    let DisplacementOut {
-        name,
-        stem,
-        height_file,
-        displacement,
-    } = *out;
-    let symbol = format!("k{name}");
+/// The displacement as an `.edis` (ember-formats displacement.rs): each level's points
+/// (16-byte aligned, used in place), the relief's normals, then the relief as an `.etex` (no
+/// palette: the game lights one every frame).
+pub fn cook(displacement: &Displacement) -> Result<Vec<u8>> {
     let size = displacement.size;
-
-    let mut header = emit::banner(&format!("{stem}.displacement.hpp"), height_file);
-    let _ = write!(
-        header,
-        "#pragma once\n\
-         \n\
-         #include \"ember/engine/renderer/displacement_image.hpp\"\n\
-         \n\
-         namespace ember::displacement\n\
-         {{\n\
-         extern const renderer::DisplacementImage {symbol};\n\
-         }} // namespace ember::displacement\n"
+    ensure!(
+        displacement.levels.len() == LEVELS.len(),
+        "a displacement has {} levels",
+        LEVELS.len()
     );
-
-    let mut arrays = String::new();
-    let mut spans = String::new();
-    for level in &displacement.levels {
-        let _ = write!(
-            arrays,
-            "alignas(64) const renderer::DisplacementPoint kLevel{}[{}] = {{\n{}}};\n\n",
-            level.quads,
-            level.points.len(),
-            point_rows(&level.points)
-        );
-        let _ = write!(
-            spans,
-            " {{ kLevel{0}, {1} }},",
-            level.quads,
-            level.points.len()
-        );
-    }
-
-    let mut normals = String::new();
-    for n in &displacement.normals {
-        let _ = writeln!(
-            normals,
-            "    {{ {}, {}, {} }},",
-            float_literal(n[0]),
-            float_literal(n[1]),
-            float_literal(n[2])
-        );
-    }
-
-    let texels = size * size;
-    let mut source = emit::banner(&format!("{stem}.displacement.cpp"), height_file);
-    let _ = write!(
-        source,
-        "// The source's license is in its folder (ATTRIBUTION.md).\n\
-         \n\
-         #include \"displacement/{stem}.displacement.hpp\"\n\
-         \n\
-         namespace ember::displacement\n\
-         {{\n\
-         namespace\n\
-         {{\n\
-         \n\
-         {arrays}\
-         alignas(64) const u8 kReliefIndices[{texels}] = {{\n\
-         {}}};\n\
-         \n\
-         const Vec3 kReliefNormals[{}] = {{\n\
-         {normals}}};\n\
-         \n\
-         }} // namespace\n\
-         \n\
-         const renderer::DisplacementImage {symbol} = {{\n    \
-         \"{name}\",\n    \
-         {size},\n    \
-         {}, {},\n    \
-         {{{spans} }},\n    \
-         renderer::TextureFormat::Indexed8, {{ kReliefIndices, sizeof(kReliefIndices) }}, kReliefNormals, {},\n\
-         }};\n\
-         \n\
-         }} // namespace ember::displacement\n",
-        emit::decimal_rows(&displacement.normal_indices),
-        displacement.normals.len(),
-        float_literal(displacement.gradient_scale),
-        float_literal(displacement.depth),
-        displacement.normals.len(),
+    ensure!(
+        displacement.normals.len() <= NORMALS,
+        "a relief has {NORMALS} normals at most"
     );
+    let relief = texture::indexed_etex(size, size, &displacement.normal_indices, None)?;
 
-    Sources { header, source }
+    let mut out = vec![0u8; std::mem::size_of::<DisplacementHeader>()];
+    let mut level_offset = [0u32; LEVELS.len()];
+    let mut level_points = [0u32; LEVELS.len()];
+    for (l, level) in displacement.levels.iter().enumerate() {
+        let bytes: Vec<u8> = level
+            .points
+            .iter()
+            .flat_map(|p| p.map(i16::to_le_bytes))
+            .flatten()
+            .collect();
+        level_offset[l] = cooked::put_aligned(&mut out, &bytes) as u32;
+        level_points[l] = level.points.len() as u32;
+    }
+    let relief_normals_offset = out.len();
+    cooked::put_normals(&mut out, &displacement.normals);
+    let relief_offset = cooked::put_aligned(&mut out, &relief);
+
+    let mut header = DisplacementHeader {
+        file: FileHeader::default(),
+        size: size as u16,
+        relief_normal_count: displacement.normals.len() as u16,
+        gradient_scale: displacement.gradient_scale as f32,
+        depth: displacement.depth as f32,
+        level_offset,
+        level_points,
+        relief_normals_offset: relief_normals_offset as u32,
+        relief_offset: relief_offset as u32,
+        relief_bytes: relief.len() as u32,
+        reserved: 0,
+    };
+    cooked::finish(&mut out, &mut header, |h| &mut h.file, 0);
+    Ok(out)
 }
 
-/// Writes `<stem>.displacement.hpp` and `.cpp` into `dir`.
-pub fn write_sources(dir: &Path, out: &DisplacementOut) -> Result<()> {
-    emit::write_sources(dir, out.stem, "displacement", &sources(out))
+/// An `.edis` read back (tests): its header, points, relief normals and relief.
+pub struct ReadDisplacement {
+    pub header: DisplacementHeader,
+    pub levels: Vec<Vec<Point>>,
+    pub normals: Vec<[f32; 3]>,
+    pub relief: texture::ReadTexture,
+}
+
+pub fn read(file: &[u8]) -> Result<ReadDisplacement> {
+    let header: DisplacementHeader = cooked::header(file, b"EDIS")?;
+    let mut levels = Vec::new();
+    for l in 0..LEVELS.len() {
+        let points = header.level_points[l] as usize;
+        let bytes = cooked::section(file, header.level_offset[l], points * 8, "level")?;
+        levels.push(
+            bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|p| [0, 2, 4, 6].map(|i| i16::from_le_bytes([p[i], p[i + 1]])))
+                .collect(),
+        );
+    }
+    Ok(ReadDisplacement {
+        header,
+        levels,
+        normals: cooked::normals(
+            file,
+            header.relief_normals_offset,
+            usize::from(header.relief_normal_count),
+        )?,
+        relief: texture::read(cooked::section(
+            file,
+            header.relief_offset,
+            header.relief_bytes as usize,
+            "relief",
+        )?)?,
+    })
 }
 
 /// `<stem>.relief.png` (each texel's palette normal as RGB, NormalGL's encoding) and
@@ -611,30 +574,31 @@ mod tests {
     }
 
     #[test]
-    fn the_generated_cpp_names_its_arrays_and_symbol() {
+    fn the_edis_holds_the_baked_map() {
         let d = bake(&image(128, |u, v| u * v), 128, 0.05, 0.0625).unwrap();
-        let text = sources(&DisplacementOut {
-            name: "Bricks",
-            stem: "bricks",
-            height_file: "h.jpg",
-            displacement: &d,
-        });
-        assert!(
-            text.header
-                .contains("extern const renderer::DisplacementImage kBricks;\n")
+        let file = cook(&d).unwrap();
+        let read = read(&file).unwrap();
+
+        assert_eq!(read.header.size, 128);
+        assert_eq!(read.header.level_points, [256, 640, 1664, 5248]);
+        for (l, level) in d.levels.iter().enumerate() {
+            assert_eq!(read.header.level_offset[l] % 16, 0, "qword-aligned for DMA");
+            assert_eq!(read.levels[l], level.points);
+        }
+        assert_eq!(read.header.gradient_scale, d.gradient_scale as f32);
+        assert_eq!(read.header.depth, 0.05f32);
+        let normals: Vec<[f32; 3]> = d.normals.iter().map(|n| n.map(|c| c as f32)).collect();
+        assert_eq!(read.normals, normals);
+
+        assert_eq!(
+            read.relief.header.file.flags,
+            ember_formats::texture::FLAG_NO_PALETTE
         );
-        assert!(
-            text.source
-                .contains("#include \"displacement/bricks.displacement.hpp\"\n")
+        let indices: Vec<u8> = read.relief.levels[0].iter().map(|&u| u as u8).collect();
+        assert_eq!(indices, d.normal_indices);
+        assert_eq!(
+            read.header.file.payload_hash,
+            ember_formats::hash::fnv1a32(&file[16..])
         );
-        assert!(
-            text.source
-                .contains("alignas(64) const renderer::DisplacementPoint kLevel8[5248] = {\n")
-        );
-        assert!(text.source.contains(
-            "{ { kLevel1, 256 }, { kLevel2, 640 }, { kLevel4, 1664 }, { kLevel8, 5248 }, },\n"
-        ));
-        let count = format!("kReliefNormals, {},\n}};", d.normals.len());
-        assert!(text.source.contains(&count));
     }
 }

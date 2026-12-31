@@ -13,12 +13,17 @@
 //       { "path": "config.json", "type": "json" },
 //       { "path": "fonts/ter-u16b.bdf", "type": "blob", "compress": "auto" },
 //       { "path": "walls/bricks.png", "type": "texture",
-//         "options": { "format": "indexed8", "mips": true, "size": 256 } }
+//         "options": { "format": "indexed8", "mips": true, "size": 256 } },
+//       { "path": "bricks.emat", "type": "material",
+//         "options": { "color": "bricks/Color.jpg", "normal": "bricks/NormalGL.jpg", "size": 512 } },
+//       { "path": "bricks.edis", "type": "displacement",
+//         "options": { "height": "bricks/Displacement.jpg", "depth": 0.06, "edge_fade": 0.0625 } }
 //     ]
 //   }
 //
 // A texture larger than 32 x 32 also makes `<path>#fallback` (its small levels), packed right
-// after it. Options are the kind's own; a kind without options refuses any.
+// after it. Options are the kind's own; a kind without options refuses any. A material's or a
+// displacement's path is only its name: its sources are the maps its options name.
 //
 // The cache (`--cache`) holds each asset's entries as stored, keyed by FNV-1a 64 of the cooker's
 // version, every cooked format's version and layout hash (so a format change misses by itself),
@@ -50,6 +55,44 @@ pub enum Kind {
     Json,
     Blob,
     Texture,
+    Material,
+    Displacement,
+}
+
+/// A material's options: its two maps (paths under the manifest's root) and their size.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+struct MaterialSpec {
+    color: String,
+    normal: String,
+    #[serde(default = "default_surface_size")]
+    size: usize,
+}
+
+/// A displacement's options: its height map, the relief's size, the depth its normals are made
+/// at, and the share of the side its heights fade over (ember-tex displacement's defaults).
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+struct DisplacementSpec {
+    height: String,
+    #[serde(default = "default_surface_size")]
+    size: usize,
+    #[serde(default = "default_depth")]
+    depth: f64,
+    #[serde(default = "default_edge_fade")]
+    edge_fade: f64,
+}
+
+fn default_surface_size() -> usize {
+    512
+}
+
+fn default_depth() -> f64 {
+    0.06
+}
+
+fn default_edge_fade() -> f64 {
+    0.0625
 }
 
 /// A texture's options (`"options": { ... }` in its manifest entry).
@@ -109,17 +152,39 @@ pub struct AssetSpec {
 }
 
 impl AssetSpec {
+    fn options_as<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+        serde_json::from_value(serde_json::Value::Object(self.options.clone())).context("options")
+    }
+
     /// The texture options, checked; an error for options on a kind without any.
     fn texture_options(&self) -> Result<TextureOptions> {
-        let spec: TextureSpec =
-            serde_json::from_value(serde_json::Value::Object(self.options.clone()))
-                .context("options")?;
-        spec.options().context("options")
+        self.options_as::<TextureSpec>()?
+            .options()
+            .context("options")
+    }
+
+    /// The files the asset is cooked from, under the manifest's root: its own path, or for a
+    /// material or a displacement the maps its options name (its path is then only its name).
+    fn source_paths(&self) -> Result<Vec<String>> {
+        let paths = match self.kind {
+            Kind::Json | Kind::Blob | Kind::Texture => vec![self.path.clone()],
+            Kind::Material => {
+                let spec: MaterialSpec = self.options_as()?;
+                vec![spec.color, spec.normal]
+            }
+            Kind::Displacement => vec![self.options_as::<DisplacementSpec>()?.height],
+        };
+        for path in &paths {
+            ember_formats::asset_id::check_asset_path(path)
+                .with_context(|| format!("source `{path}`"))?;
+        }
+        Ok(paths)
     }
 
     fn check_options(&self) -> Result<()> {
         match self.kind {
             Kind::Texture => self.texture_options().map(|_| ()),
+            Kind::Material | Kind::Displacement => self.source_paths().map(|_| ()),
             Kind::Json | Kind::Blob => {
                 ensure!(
                     self.options.is_empty(),
@@ -184,8 +249,13 @@ impl Manifest {
         })
     }
 
-    pub fn source(&self, spec: &AssetSpec) -> PathBuf {
-        self.root.join(&spec.path)
+    /// The asset's source files (checked when the manifest loaded).
+    pub fn sources(&self, spec: &AssetSpec) -> Vec<PathBuf> {
+        spec.source_paths()
+            .unwrap_or_default()
+            .iter()
+            .map(|path| self.root.join(path))
+            .collect()
     }
 }
 
@@ -206,13 +276,21 @@ pub struct CookedEntry {
     pub file: Vec<u8>,
 }
 
-/// One asset's entries (its own first) from its source bytes.
-pub fn cook_asset(
-    spec: &AssetSpec,
-    id: AssetId,
-    source: &Path,
-    input: &[u8],
-) -> Result<Vec<CookedEntry>> {
+/// A source file as read.
+pub struct Source {
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+}
+
+fn image_of(source: &Source) -> Result<ember_tex::decode::Rgba> {
+    ember_tex::decode::decode(&source.bytes)
+        .with_context(|| format!("{}: not an image", source.path.display()))
+}
+
+/// One asset's entries (its own first) from its sources (Manifest::sources' order).
+pub fn cook_asset(spec: &AssetSpec, id: AssetId, sources: &[Source]) -> Result<Vec<CookedEntry>> {
+    let source = sources[0].path.as_path();
+    let input = sources[0].bytes.as_slice();
     let one = |asset_type, file| {
         vec![CookedEntry {
             id,
@@ -227,9 +305,30 @@ pub fn cook_asset(
             Ok(one(AssetType::Json, with_header::<JsonHeader>(input)))
         }
         Kind::Blob => Ok(one(AssetType::Blob, with_header::<BlobHeader>(input))),
+        Kind::Material => {
+            let spec: MaterialSpec = spec.options_as()?;
+            let baked = ember_tex::material::bake(
+                &image_of(&sources[0])?,
+                &image_of(&sources[1])?,
+                spec.size,
+            )?;
+            Ok(one(AssetType::Material, ember_tex::material::cook(&baked)?))
+        }
+        Kind::Displacement => {
+            let spec: DisplacementSpec = spec.options_as()?;
+            let baked = ember_tex::displacement::bake(
+                &image_of(&sources[0])?,
+                spec.size,
+                spec.depth,
+                spec.edge_fade,
+            )?;
+            Ok(one(
+                AssetType::Displacement,
+                ember_tex::displacement::cook(&baked)?,
+            ))
+        }
         Kind::Texture => {
-            let image = ember_tex::decode::decode(input)
-                .with_context(|| format!("{}: not an image", source.display()))?;
+            let image = image_of(&sources[0])?;
             let fallback_id = asset_id(&format!("{}#fallback", spec.path))?;
             let cooked = ember_tex::texture::cook(&image, &spec.texture_options()?, fallback_id)
                 .with_context(|| format!("{}", source.display()))?;
@@ -256,7 +355,8 @@ fn format_identity() -> String {
         .join(",")
 }
 
-fn cache_key(spec: &AssetSpec, input: &[u8]) -> u64 {
+/// Each source's length (u64) and bytes, in order: two sources cannot run into one another.
+fn cache_key(spec: &AssetSpec, sources: &[Source]) -> u64 {
     let identity = format!(
         "ember-cook {COOKER_VERSION} [{}] {:?} {:?} {} {}",
         format_identity(),
@@ -265,11 +365,18 @@ fn cache_key(spec: &AssetSpec, input: &[u8]) -> u64 {
         serde_json::Value::Object(spec.options.clone()),
         spec.path
     );
-    identity
+    let mut hash = identity
         .bytes()
         .chain([0u8])
-        .chain(input.iter().copied())
-        .fold(FNV1A64_BASIS, fnv1a64_byte)
+        .fold(FNV1A64_BASIS, fnv1a64_byte);
+    for source in sources {
+        hash = (source.bytes.len() as u64)
+            .to_le_bytes()
+            .into_iter()
+            .chain(source.bytes.iter().copied())
+            .fold(hash, fnv1a64_byte);
+    }
+    hash
 }
 
 /// A prepared entry of an asset: its id and type, and how it is stored.
@@ -360,18 +467,24 @@ pub fn cook(manifest: &Manifest, cache: Option<&Path>) -> Result<CookOutput> {
         .assets
         .par_iter()
         .map(|(spec, id)| -> Result<(Vec<PreparedEntry>, bool)> {
-            let source = manifest.source(spec);
-            let input = fs::read(&source).with_context(|| {
-                format!(
-                    "{}: asset `{}` ({})",
-                    manifest.path.display(),
-                    spec.path,
-                    source.display()
-                )
-            })?;
+            let sources = manifest
+                .sources(spec)
+                .into_iter()
+                .map(|path| {
+                    let bytes = fs::read(&path).with_context(|| {
+                        format!(
+                            "{}: asset `{}` ({})",
+                            manifest.path.display(),
+                            spec.path,
+                            path.display()
+                        )
+                    })?;
+                    Ok(Source { path, bytes })
+                })
+                .collect::<Result<Vec<_>>>()?;
 
             let cache_file =
-                cache.map(|dir| dir.join(format!("{:016x}.cooked", cache_key(spec, &input))));
+                cache.map(|dir| dir.join(format!("{:016x}.cooked", cache_key(spec, &sources))));
             if let Some(hit) = cache_file
                 .as_ref()
                 .and_then(|file| fs::read(file).ok())
@@ -380,7 +493,7 @@ pub fn cook(manifest: &Manifest, cache: Option<&Path>) -> Result<CookOutput> {
                 return Ok((hit, true));
             }
 
-            let entries: Vec<PreparedEntry> = cook_asset(spec, *id, &source, &input)
+            let entries: Vec<PreparedEntry> = cook_asset(spec, *id, &sources)
                 .with_context(|| format!("{}: asset `{}`", manifest.path.display(), spec.path))?
                 .into_iter()
                 .map(|entry| PreparedEntry {
@@ -413,7 +526,7 @@ pub fn cook(manifest: &Manifest, cache: Option<&Path>) -> Result<CookOutput> {
         manifest
             .assets
             .iter()
-            .map(|(spec, _)| manifest.source(spec)),
+            .flat_map(|(spec, _)| manifest.sources(spec)),
     );
     Ok(CookOutput {
         package: builder.build()?,
@@ -684,8 +797,89 @@ mod tests {
             compress: Compress::Auto,
             options: serde_json::Map::new(),
         };
-        assert_eq!(cache_key(&spec, b"x"), cache_key(&spec, b"x"));
-        assert_ne!(cache_key(&spec, b"x"), cache_key(&spec, b"y"));
+        let source = |bytes: &[u8]| Source {
+            path: PathBuf::from("a.png"),
+            bytes: bytes.to_vec(),
+        };
+        let key = |sources: &[&[u8]]| {
+            let sources: Vec<Source> = sources.iter().map(|b| source(b)).collect();
+            cache_key(&spec, &sources)
+        };
+        assert_eq!(key(&[b"x"]), key(&[b"x"]));
+        assert_ne!(key(&[b"x"]), key(&[b"y"]));
+        assert_ne!(
+            key(&[b"ab", b"c"]),
+            key(&[b"a", b"bc"]),
+            "sources do not run together"
+        );
+    }
+
+    #[test]
+    fn cooks_materials_and_displacements_from_their_maps() {
+        let dir = scratch("cook-surfaces");
+        fs::create_dir_all(dir.join("maps")).unwrap();
+        png(&dir.join("maps/color.png"), 16, 16, |x, y| {
+            [(x * 16) as u8, (y * 16) as u8, 60, 255]
+        });
+        png(&dir.join("maps/normal.png"), 16, 16, |x, _| {
+            [128 + (x as u8) * 4, 128, 255, 255]
+        });
+        png(&dir.join("maps/height.png"), 32, 32, |x, y| {
+            [((x + y) * 4) as u8, 0, 0, 255]
+        });
+        let manifest = dir.join("m.json");
+        fs::write(
+            &manifest,
+            r#"{ "assets": [
+                { "path": "walls.emat", "type": "material",
+                  "options": { "color": "maps/color.png", "normal": "maps/normal.png", "size": 8 } },
+                { "path": "walls.edis", "type": "displacement",
+                  "options": { "height": "maps/height.png", "size": 128 } } ] }"#,
+        )
+        .unwrap();
+
+        let loaded = Manifest::load(&manifest).unwrap();
+        let output = cook(&loaded, None).unwrap();
+        assert_eq!(output.inputs.len(), 4, "the manifest and the three maps");
+        assert!(
+            output.inputs[1].ends_with("maps/color.png")
+                && output.inputs[2].ends_with("maps/normal.png")
+        );
+
+        let view = read_package(&output.package).unwrap();
+        let material = view.find(asset_id("walls.emat").unwrap()).unwrap();
+        let displacement = view.find(asset_id("walls.edis").unwrap()).unwrap();
+        assert_eq!(material.asset_type, AssetType::Material);
+        assert_eq!(displacement.asset_type, AssetType::Displacement);
+
+        let read = ember_tex::material::read(&view.contents(material).unwrap()).unwrap();
+        assert_eq!((read.header.width, read.header.height), (8, 8));
+        let read = ember_tex::displacement::read(&view.contents(displacement).unwrap()).unwrap();
+        assert_eq!(read.header.size, 128);
+        assert_eq!(
+            read.header.depth, 0.06f32,
+            "ember-tex displacement's default"
+        );
+
+        // A changed map misses the cache; the other asset still hits.
+        let cache = dir.join("cache");
+        assert_eq!(cook(&loaded, Some(&cache)).unwrap().cache_hits, 0);
+        png(&dir.join("maps/normal.png"), 16, 16, |_, y| {
+            [128, 128 + (y as u8) * 4, 255, 255]
+        });
+        assert_eq!(cook(&loaded, Some(&cache)).unwrap().cache_hits, 1);
+    }
+
+    #[test]
+    fn a_surface_names_its_maps() {
+        let path = Path::new("m.json");
+        let error = |text: &str| format!("{:#}", Manifest::parse(path, text).unwrap_err());
+        assert!(error(r#"{ "assets": [ { "path": "a", "type": "material", "options": { "color": "c.png" } } ] }"#)
+            .contains("missing field `normal`"));
+        assert!(error(r#"{ "assets": [ { "path": "a", "type": "displacement", "options": { "height": "../h.png" } } ] }"#)
+            .contains("source `../h.png`"));
+        assert!(error(r#"{ "assets": [ { "path": "a", "type": "displacement", "options": { "height": "h.png", "fade": 1 } } ] }"#)
+            .contains("unknown field"));
     }
 
     #[test]

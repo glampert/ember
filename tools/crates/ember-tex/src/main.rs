@@ -2,9 +2,9 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: main.rs
-// Brief: ember-tex's command line: `splash` (cmake/EmberSplash.cmake), `material` and
-//        `displacement` (cmake/EmberTex.cmake), each baking C++ sources the build compiles in, and
-//        `texture`, an image cooked to an .etex (ember-cook's `texture` kind does the same).
+// Brief: ember-tex's command line: `splash` (cmake/EmberSplash.cmake), baking C++ sources the
+//        build compiles in; `texture`, `material` and `displacement`, cooking an .etex, .emat or
+//        .edis (ember-cook's kinds of the same names do the same inside a package).
 // ================================================================================================
 
 use anyhow::{Context, Result, bail, ensure};
@@ -27,9 +27,9 @@ struct Cli {
 enum Command {
     /// An image into a boot splash source file (a 512x192 8-bit palette image).
     Splash(SplashArgs),
-    /// A colour map and a NormalGL map into a material source file.
+    /// A colour map and a NormalGL map into an .emat material.
     Material(MaterialArgs),
-    /// A height map into a displacement source file (points at four levels, and the relief).
+    /// A height map into an .edis displacement map (points at four levels, and the relief).
     Displacement(DisplacementArgs),
     /// An image into an .etex texture (mips, GS memory image), and its fallback.
     Texture(TextureArgs),
@@ -65,19 +65,13 @@ struct MaterialArgs {
     /// The normal map, NormalGL (+y up the image).
     #[arg(long)]
     normal: PathBuf,
-    /// The material's name, PascalCase: the symbol is ember::material::k<Name>.
+    /// The .emat to write.
     #[arg(long)]
-    name: String,
-    /// Where <stem>.material.cpp and .hpp go.
-    #[arg(long)]
-    output_dir: PathBuf,
-    /// The generated files' name, snake_case.
-    #[arg(long)]
-    stem: String,
+    output: PathBuf,
     /// The baked maps' width and height: a power of two from 128 (an Indexed8 texture) to 1024.
     #[arg(long, default_value_t = 512)]
     size: usize,
-    /// Also write <stem>.color.png and <stem>.normals.png here.
+    /// Also write <stem>.color.png and <stem>.normals.png here (the output's stem).
     #[arg(long)]
     preview_dir: Option<PathBuf>,
 }
@@ -87,15 +81,9 @@ struct DisplacementArgs {
     /// The height map (PNG, JPEG or TGA; its first channel, black low).
     #[arg(long)]
     height: PathBuf,
-    /// The map's name, PascalCase: the symbol is ember::displacement::k<Name>.
+    /// The .edis to write.
     #[arg(long)]
-    name: String,
-    /// Where <stem>.displacement.cpp and .hpp go.
-    #[arg(long)]
-    output_dir: PathBuf,
-    /// The generated files' name, snake_case.
-    #[arg(long)]
-    stem: String,
+    output: PathBuf,
     /// The relief map's width and height: a power of two from 128 to 1024.
     #[arg(long, default_value_t = 512)]
     size: usize,
@@ -105,7 +93,7 @@ struct DisplacementArgs {
     /// The share of the side over which heights fade to 0 at the borders (0 to 0.5).
     #[arg(long, default_value_t = 0.0625)]
     edge_fade: f64,
-    /// Also write <stem>.relief.png and <stem>.heights.png here.
+    /// Also write <stem>.relief.png and <stem>.heights.png here (the output's stem).
     #[arg(long)]
     preview_dir: Option<PathBuf>,
 }
@@ -200,8 +188,17 @@ fn run_splash(args: &SplashArgs) -> Result<()> {
     Ok(())
 }
 
+fn stem_of(path: &Path) -> String {
+    path.file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))
+}
+
 fn run_material(args: &MaterialArgs) -> Result<()> {
-    check_names(&args.name, &args.stem)?;
     ensure!(
         args.size.is_power_of_two() && (128..=1024).contains(&args.size),
         "--size is a power of two from 128 to 1024, not {}",
@@ -211,38 +208,20 @@ fn run_material(args: &MaterialArgs) -> Result<()> {
     let normal = decode::read(&args.normal)?;
 
     let baked = material::bake(&color, &normal, args.size)?;
-    material::write_sources(
-        &args.output_dir,
-        &material::MaterialOut {
-            name: &args.name,
-            stem: &args.stem,
-            color_file: &file_name(&args.color),
-            normal_file: &file_name(&args.normal),
-            material: &baked,
-        },
-    )?;
+    write_file(&args.output, &material::cook(&baked)?)?;
     if let Some(dir) = &args.preview_dir {
-        material::write_previews(dir, &args.stem, &baked)?;
+        material::write_previews(dir, &stem_of(&args.output), &baked)?;
     }
     Ok(())
 }
 
 fn run_displacement(args: &DisplacementArgs) -> Result<()> {
-    check_names(&args.name, &args.stem)?;
     let height = decode::read(&args.height)?;
 
     let baked = displacement::bake(&height, args.size, args.depth, args.edge_fade)?;
-    displacement::write_sources(
-        &args.output_dir,
-        &displacement::DisplacementOut {
-            name: &args.name,
-            stem: &args.stem,
-            height_file: &file_name(&args.height),
-            displacement: &baked,
-        },
-    )?;
+    write_file(&args.output, &displacement::cook(&baked)?)?;
     if let Some(dir) = &args.preview_dir {
-        displacement::write_previews(dir, &args.stem, &baked)?;
+        displacement::write_previews(dir, &stem_of(&args.output), &baked)?;
     }
     Ok(())
 }
@@ -260,10 +239,9 @@ fn run_texture(args: &TextureArgs) -> Result<()> {
     };
 
     let cooked = texture::cook(&image, &options, asset_id(&format!("{path}#fallback"))?)?;
-    std::fs::write(&args.output, &cooked.texture)
-        .with_context(|| format!("writing {}", args.output.display()))?;
+    write_file(&args.output, &cooked.texture)?;
     if let (Some(out), Some(bytes)) = (&args.fallback_output, &cooked.fallback) {
-        std::fs::write(out, bytes).with_context(|| format!("writing {}", out.display()))?;
+        write_file(out, bytes)?;
     }
     Ok(())
 }

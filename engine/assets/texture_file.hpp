@@ -16,6 +16,7 @@
 #pragma once
 
 #include "ember/engine/assets/formats/generated/texture.hpp"
+#include "ember/engine/mem/tag.hpp"
 #include "ember/engine/types.hpp"
 
 #include <span>
@@ -39,7 +40,7 @@ enum class TextureFileCheck : u8
     BadFormat,    // no such TexelFormat
     BadSize,      // a side that is not a power of two from 1 to 1024
     BadLevels,    // a level count, size or buffer width the format does not allow
-    BadPalette,   // a palette size that does not go with the format
+    BadPalette,   // a palette size that does not go with the format (or its kTextureNoPalette flag)
     BadSection,   // the palette, the rects or the upload outside the file, or misaligned
     BadRect,      // a rect outside its page, the image or the upload
     BadCoverage,  // the rects do not cover the image's blocks once each
@@ -50,5 +51,11 @@ const char* texture_file_check_name(TextureFileCheck check);
 
 // Reads `file` (the whole cooked file) into `out`, which points into it.
 TextureFileCheck parse_texture_file(std::span<const u8> file, TextureFile& out);
+
+// Level `level`'s texels as an IMAGE transfer carries them (gs_swizzle.hpp's linear layout: PSMT8 a
+// byte, PSMT4 two a byte, PSMCT16 two bytes, PSMCT32 four), from the memory image the rects make
+// (a scratch of the image's size, allocated under `tag`). False when `out` is too small. Load
+// time and tests: the PC's texture upload, material-test's check.
+bool decode_texture_level(const TextureFile& file, u32 level, std::span<u8> out, mem::Tag tag);
 
 } // namespace ember::assets

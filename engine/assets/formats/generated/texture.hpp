@@ -28,6 +28,10 @@ constexpr u16 kTextureHasFallback = 1;
 // FileHeader flags: this is a fallback entry.
 constexpr u16 kTextureIsFallback = 2;
 
+// FileHeader flags: an indexed texture without a CLUT, whose palette the game
+// makes (a normal-index map, lit into a palette every frame).
+constexpr u16 kTextureNoPalette = 4;
+
 // How a texture's texels are stored: renderer::TextureFormat, value for value.
 enum class TexelFormat : u8
 {
@@ -92,7 +96,8 @@ static_assert(offsetof(TextureRect, qword_offset) == 12);
 // The start of a texture file.
 struct TextureHeader
 {
-    // flags: has a fallback, is one (FLAG_HAS_FALLBACK, FLAG_IS_FALLBACK).
+    // flags: has a fallback, is one, has no palette (FLAG_HAS_FALLBACK, FLAG_IS_FALLBACK,
+    // FLAG_NO_PALETTE).
     FileHeader file;
     // The fallback entry's id when FLAG_HAS_FALLBACK is set, else 0.
     AssetId fallback;
@@ -102,7 +107,7 @@ struct TextureHeader
     TexelFormat format;
     // 1 to 7.
     u8 levels;
-    // 0 for the direct formats, 256 for the indexed ones.
+    // 0 for the direct formats (and FLAG_NO_PALETTE), 256 for the indexed ones.
     u16 palette_colors;
     // The memory image's length in blocks.
     u32 blocks;
@@ -140,7 +145,7 @@ static_assert(offsetof(TextureHeader, reserved) == 140);
 
 // Texture: the file's first four bytes, the version this engine loads, the layout's hash.
 constexpr u32 kTextureMagic = make_4cc('E', 'T', 'E', 'X');
-constexpr u16 kTextureVersion = 2;
-constexpr u32 kTextureLayoutHash = 0xd751515du;
+constexpr u16 kTextureVersion = 3;
+constexpr u32 kTextureLayoutHash = 0x50740614u;
 
 } // namespace ember::assets

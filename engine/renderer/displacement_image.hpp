@@ -2,25 +2,23 @@
 // Ember Engine: A PlayStation 2 Game Engine
 // License: MIT OR Apache-2.0
 // File: displacement_image.hpp
-// Brief: A displacement map baked at build time (R6, D-66; `ember-tex displacement`,
-//        cmake/EmberTex.cmake): a square surface's height-map points at four levels of detail, which
-//        VU1's Displace program (and the PC's displaced.vert) moves out along the surface's normal,
-//        and the relief they leave out as an indexed normal map with a palette of unit normals, lit
-//        on the EE every frame as bump-cube lights its normal maps (D-65).
+// Brief: A displacement map (R6, D-66; cooked by ember-cook's `displacement` kind into an `.edis`,
+//        loaded as a renderer::DisplacementAsset, D-71): a square surface's height-map points at
+//        four levels of detail, which VU1's Displace program (and the PC's displaced.vert) moves
+//        out along the surface's normal, and the normals of the relief they leave out, lit on the
+//        EE every frame into a palette for the asset's relief texture as bump-cube lights its
+//        normal maps (D-65).
 //
-//   ember_add_displacement(my-game NAME Bricks HEIGHT assets/Bricks_Displacement.jpg)
-//   #include "displacement/bricks.displacement.hpp"
-//   const DisplacementImage& bricks = ember::displacement::kBricks;
-//   const DisplacedSurfaceId face = renderer.create_displaced_surface({ &bricks, frame, centre, 1.0f });
-//   const TextureId relief = renderer.create_texture({ bricks.relief_format, bricks.size, bricks.size,
-//                                                      bricks.relief_indices });
+//   const renderer::DisplacementAsset* bricks = assets().get(m_bricks);
+//   const DisplacedSurfaceId face = renderer.create_displaced_surface({ &bricks->image, frame, centre, 1.0f });
+//   pass.texture = bricks->relief; // through a palette lit from bricks->image.relief_normals
 //
 // A surface is kDisplacementPatches x kDisplacementPatches patches. At a level of L quads a patch
 // side (1, 2, 4 or 8), each patch is (L + 1)^2 points row by row (u across, v down the image),
 // its edge points repeated so it is one DMA transfer, padded to whole qwords: the patches follow
 // one another, row by row, in that level's array. The borders' heights are exactly 0, so surfaces
-// that meet at an edge share their border points at every level. The arrays are static, aligned
-// for DMA and borrowed by the renderer, as a texture's pixels are.
+// that meet at an edge share their border points at every level. The arrays are aligned for DMA
+// (in a cooked file, or a test's memory) and borrowed by the renderer, as a texture's pixels are.
 // ================================================================================================
 #pragma once
 
@@ -87,11 +85,9 @@ struct DisplacementImage
     // Level i has 1 << i quads a patch side: displacement_level_points(1 << i) points each.
     std::span<const DisplacementPoint> levels[kDisplacementLevels];
 
-    // The relief the points leave out: an index a texel into `relief_normals`, unit tangent-space
+    // The relief the points leave out (an index map, its texture the asset's): unit tangent-space
     // normals at `depth` (NormalGL: +x along u, +y up the image, +z out); renderer::scale_relief
     // takes them to the height a frame draws at.
-    TextureFormat relief_format = TextureFormat::Indexed8;
-    std::span<const u8> relief_indices;
     const Vec3* relief_normals = nullptr;
     u16 relief_normal_count = 0; // at most 256 for Indexed8
 };

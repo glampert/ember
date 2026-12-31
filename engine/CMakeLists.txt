@@ -12,6 +12,7 @@ add_library(ember_engine STATIC
     assets/file_header.cpp
     assets/package.cpp
     assets/read_plan.cpp
+    assets/surface_files.cpp
     assets/texture_file.cpp
     compression/compression.cpp
     containers/fixed_string.cpp
@@ -68,7 +69,7 @@ add_library(ember_engine STATIC
     renderer/palette_lighting.cpp
     renderer/renderer.cpp
     renderer/static_mesh_builder.cpp
-    renderer/texture_asset.cpp
+    renderer/render_assets.cpp
     renderer/texture_lod.cpp
     test/test.cpp)
 add_library(ember::engine ALIAS ember_engine)

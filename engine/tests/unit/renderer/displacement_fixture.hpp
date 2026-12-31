@@ -19,7 +19,6 @@ struct TestDisplacement
     static constexpr u32 kMaxPoints = renderer::displacement_level_points(renderer::kDisplacementMaxQuads);
 
     alignas(64) renderer::DisplacementPoint points[renderer::kDisplacementLevels][kMaxPoints] = {};
-    alignas(64) u8 relief[128 * 128] = {};
     Vec3 relief_normals[1] = { { 0.0f, 0.0f, 1.0f } };
     renderer::DisplacementImage image;
 
@@ -66,8 +65,6 @@ struct TestDisplacement
         image.size = 128;
         image.gradient_scale = gradient_scale;
         image.depth = 0.05f;
-        image.relief_format = renderer::TextureFormat::Indexed8;
-        image.relief_indices = { relief, sizeof(relief) };
         image.relief_normals = relief_normals;
         image.relief_normal_count = 1;
     }

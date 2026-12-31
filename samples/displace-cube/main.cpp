@@ -14,10 +14,10 @@
 //
 // The scene: six displaced surfaces (renderer::create_displaced_surface), one a face, each of 8 x 8
 // patches; ambientCG's Bricks113A on the faces across x and z and PavingStones138 on those across y,
-// so the three in view show both. Each face's points come from ember-tex's bake of the material's
-// height map (ember_add_displacement), whose heights fall to 0 at the face's edges, so the faces
-// meet. bump-cube's warm point light orbits the cube over a cool fill and a sky/ground hemisphere;
-// a glow sprite marks it. The stones' height pulses in and out, as maxsdk's does.
+// so the three in view show both. Each face's points come from the material's height map, cooked
+// into an `.edis` in displace-cube.epk with the materials (D-71), whose heights fall to 0 at the
+// face's edges, so the faces meet. bump-cube's warm point light orbits the cube over a cool fill and a sky/ground
+// hemisphere; a glow sprite marks it. The stones' height pulses in and out, as maxsdk's does.
 //
 // Each frame, every face turned to the eye draws through VU1's Displace (displaced.vert on the PC),
 // its points lit per vertex, then:
@@ -42,6 +42,7 @@
 //                 user/captures/. With --bless it writes new references.
 // ================================================================================================
 
+#include "ember/engine/assets/asset_id.hpp"
 #include "ember/engine/game/game.hpp"
 #include "ember/engine/game/smoketest.hpp"
 #include "ember/engine/log.hpp"
@@ -50,18 +51,13 @@
 #include "ember/engine/math/vector.hpp"
 #include "ember/engine/renderer/displacement.hpp"
 #include "ember/engine/renderer/lighting.hpp"
-#include "ember/engine/renderer/material_image.hpp"
 #include "ember/engine/renderer/palette_lighting.hpp"
+#include "ember/engine/renderer/render_assets.hpp"
 #include "ember/engine/renderer/static_mesh_builder.hpp"
 #include "ember/engine/sys/cmdline.hpp"
 #include "ember/engine/sys/input/keyboard.hpp"
 #include "ember/engine/sys/input/pads.hpp"
 #include "ember/engine/sys/input/replay.hpp"
-
-#include "displacement/bricks.displacement.hpp"
-#include "displacement/paving_stones.displacement.hpp"
-#include "material/bricks.material.hpp"
-#include "material/paving_stones.material.hpp"
 
 using namespace ember;
 using namespace ember::renderer;
@@ -96,8 +92,12 @@ constexpr u32 kLevelCount = sizeof(kLevels) / sizeof(kLevels[0]);
 // The smoketest's frames.
 constexpr u32 kSmoketestFrames[] = { 60, 120, 180, 240, 300 };
 
-const MaterialImage* const kImages[kMaterials] = { &material::kBricks, &material::kPavingStones };
-const DisplacementImage* const kDisplacements[kMaterials] = { &displacement::kBricks, &displacement::kPavingStones };
+// The package displace-cube.package.json cooks: bump-cube's two materials and their height maps.
+constexpr const char* kPackage = "data/packages/displace-cube/displace-cube.epk";
+constexpr assets::AssetId kMaterialIds[kMaterials] = { assets::asset_id("bricks.emat"),
+                                                       assets::asset_id("paving_stones.emat") };
+constexpr assets::AssetId kDisplacementIds[kMaterials] = { assets::asset_id("bricks.edis"),
+                                                           assets::asset_id("paving_stones.edis") };
 
 // The faces across x and z are bricks, those across y paving stones: the three in view show both.
 constexpr u32 kFaceMaterial[kCubeFaces] = { 0, 0, 1, 1, 0, 0 };
@@ -287,6 +287,7 @@ public:
         config.width = 640;
         config.height = 448;
         config.user_folder = "displace-cube";
+        config.assets.enabled = true;
 
         // The smoketest's pictures must not depend on the console, the options or the frame times.
         const bool smoketest = sys::cmdline::has_flag("--smoketest");
@@ -319,35 +320,35 @@ public:
         make_glow();
         Renderer& r = renderer();
 
-        for (u32 f = 0; f < kCubeFaces; ++f)
+        // The materials and displacement maps, loaded before the first frame.
+        if (!assets().mount(kPackage))
         {
-            const TangentFrame frame = cube_face_frame(static_cast<CubeFace>(f));
-            m_face[f] = r.create_displaced_surface(
-                { kDisplacements[kFaceMaterial[f]], frame, frame.normal * kHalfExtent, kHalfExtent });
-            m_face_palette[f] = r.create_palette();
-            if (!m_face[f].is_valid() || !m_face_palette[f].is_valid())
+            return false;
+        }
+        for (u32 i = 0; i < kMaterials; ++i)
+        {
+            m_materials[i] = assets().request<MaterialAsset>(kMaterialIds[i]);
+            m_displacements[i] = assets().request<DisplacementAsset>(kDisplacementIds[i]);
+        }
+        assets().wait_all();
+        for (u32 i = 0; i < kMaterials; ++i)
+        {
+            m_material[i] = assets().get(m_materials[i]);
+            m_displacement[i] = assets().get(m_displacements[i]);
+            if (m_material[i] == nullptr || m_displacement[i] == nullptr)
             {
+                log::error(log::Channel::Game, "displace-cube: material %u did not load", i);
                 return false;
             }
         }
 
-        for (u32 i = 0; i < kMaterials; ++i)
+        for (u32 f = 0; f < kCubeFaces; ++f)
         {
-            const MaterialImage& image = *kImages[i];
-            const DisplacementImage& displacement = *kDisplacements[i];
-            if (image.normal_count > kPaletteColors || displacement.relief_normal_count > kPaletteColors)
-            {
-                log::error(log::Channel::Game, "displace-cube: %s has too many normals", image.name);
-                return false;
-            }
-            m_colour[i] = r.create_texture({ image.color_format, image.width, image.height, image.color_indices });
-            m_normal[i] = r.create_texture({ image.normal_format, image.width, image.height, image.normal_indices });
-            m_relief[i] = r.create_texture(
-                { displacement.relief_format, displacement.size, displacement.size, displacement.relief_indices });
-            m_colour_palette[i] =
-                r.create_palette(std::span<const PaletteColor, kPaletteColors>{ image.color_palette, kPaletteColors });
-            if (!m_colour[i].is_valid() || !m_normal[i].is_valid() || !m_relief[i].is_valid() ||
-                !m_colour_palette[i].is_valid())
+            const TangentFrame frame = cube_face_frame(static_cast<CubeFace>(f));
+            m_face[f] = r.create_displaced_surface(
+                { &m_displacement[kFaceMaterial[f]]->image, frame, frame.normal * kHalfExtent, kHalfExtent });
+            m_face_palette[f] = r.create_palette();
+            if (!m_face[f].is_valid() || !m_face_palette[f].is_valid())
             {
                 return false;
             }
@@ -435,13 +436,9 @@ public:
             r.destroy_displaced_surface(m_face[f]);
             r.destroy_palette(m_face_palette[f]);
         }
-        for (u32 i = 0; i < kMaterials; ++i)
-        {
-            r.destroy_texture(m_colour[i]);
-            r.destroy_texture(m_normal[i]);
-            r.destroy_texture(m_relief[i]);
-            r.destroy_palette(m_colour_palette[i]);
-        }
+        // After the surfaces, which borrow the displacements' points.
+        assets().release(m_materials);
+        assets().release(m_displacements);
         r.destroy_texture(m_glow);
         r.destroy_palette(m_glow_palette);
 
@@ -508,13 +505,11 @@ private:
         PaletteColor palette[kPaletteColors];
         if (m_view.mode == Mode::Bump)
         {
-            const MaterialImage& image = *kImages[index];
-            light_relief_palette(lights, frame, centre, eye, { image.normals, image.normal_count }, m_lighting,
-                                 palette);
+            light_relief_palette(lights, frame, centre, eye, m_material[index]->normals, m_lighting, palette);
         }
         else
         {
-            const DisplacementImage& image = *kDisplacements[index];
+            const DisplacementImage& image = m_displacement[index]->image;
             Vec3 normals[kPaletteColors];
             const std::span<const Vec3> relief{ image.relief_normals, image.relief_normal_count };
             scale_relief(relief, relief_scale(image, height, kHalfExtent), normals);
@@ -535,8 +530,8 @@ private:
         }
 
         MaterialPass colour;
-        colour.texture = m_colour[index];
-        colour.palette = m_colour_palette[index];
+        colour.texture = m_material[index]->color;
+        colour.palette = m_material[index]->color_palette;
         colour.filter = TextureFilter::Bilinear;
         material.passes.push_back(colour);
         if (m_view.mode == Mode::Displaced)
@@ -544,7 +539,7 @@ private:
             return material;
         }
 
-        const TextureId relief = m_view.mode == Mode::Bump ? m_normal[index] : m_relief[index];
+        const TextureId relief = m_view.mode == Mode::Bump ? m_material[index]->normal : m_displacement[index]->relief;
 
         MaterialPass shade;
         shade.texture = relief;
@@ -617,10 +612,10 @@ private:
 
     DisplacedSurfaceId m_face[kCubeFaces];
     PaletteId m_face_palette[kCubeFaces];
-    TextureId m_colour[kMaterials];
-    TextureId m_normal[kMaterials];
-    TextureId m_relief[kMaterials];
-    PaletteId m_colour_palette[kMaterials];
+    assets::Asset<MaterialAsset> m_materials[kMaterials];
+    assets::Asset<DisplacementAsset> m_displacements[kMaterials];
+    const MaterialAsset* m_material[kMaterials] = {};
+    const DisplacementAsset* m_displacement[kMaterials] = {};
     TextureId m_glow;
     PaletteId m_glow_palette;
     ReliefLighting m_lighting;
