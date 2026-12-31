@@ -36,8 +36,9 @@ u32 level_extent(u32 extent, u32 level)
     return extent >> level != 0 ? extent >> level : 1u;
 }
 
-// The bytes of every level of `image`, level 0 first, each packed.
-usize image_bytes(const Image& image)
+// The bytes of every level of `image`, level 0 first, each packed. Only an assert reads it, which
+// builds without asserts compile but never call.
+[[maybe_unused]] usize image_bytes(const Image& image)
 {
     usize bytes = 0;
     for (u32 l = 0; l < image.levels(); ++l)
