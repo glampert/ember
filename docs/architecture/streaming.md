@@ -12,7 +12,9 @@ converts it on load with shared decoders (decision D-8).
 | Ext | Content | PS2 load | PC load-time conversion |
 |---|---|---|---|
 | `.epk` | package: header + sorted TOC + 2048-B aligned entries in access order; each entry optionally miniz-deflated | inflate on the EE at load (quake2-ps2 `.pkz` style) | same |
-| `.etex` | GS memory image (doom3-bfg-ps2 GSTX v2 lineage): mips + CSM1 CLUT, PSMT4/8 (CT16/32 allowed); TEX0/MIPTBP cooked relative to block 0 | REF upload, relocated by one add | unswizzle → R8 + palette, or RGBA8 |
+| `.etex` | GS memory image (doom3-bfg-ps2 GSTX v2 lineage, D-69): every mip level placed first-fit in one run of blocks, carried by PSMCT32 rectangles; the CLUT as 256 PSMCT32 words in CSM1 order; Indexed8/4 (PSMT8/4), Rgba32, Rgba5551 (PSMCT16) | rectangles REF'd at DBP = placement + their block; TBP0 and MIPTBP1/2 relocated by one add; the CLUT copied into a palette slot | rectangles → memory image → each level unswizzled (`gs_swizzle`) to R8 or RGBA8 mips; CLUT un-CSM1'd |
+| `.emat` | bump material (D-71): an Indexed8 colour map `.etex` with its CLUT, an Indexed8 normal-index map `.etex` without one (kTextureNoPalette), 256 normals as f32 bits | maps as `.etex`; normals in place | same |
+| `.edis` | displacement map (D-71): four levels of V4_16 points (16-byte aligned), the relief's normals, its normal-index map `.etex` | points REF'd in place by Displace | same |
 | `.emdl` | VIF-packed batches (s16 positions, 4.12 UVs, RGBA8 or normals), batch headers, bounds, materials, skin partitions | REF'd as is | VIF decode → vertex/index buffers |
 | `.eanm` | quantized animation tracks | as is | as is |
 | `.ewld` | world sections, portals, batches per section, lightmap pages, entity spawns | as is | as is |
@@ -27,7 +29,7 @@ namespace ember::assets {   // engine/assets/formats/generated/common.hpp (gener
 struct FileHeader { u32 magic; u16 version; u16 flags; u32 payload_bytes; u32 payload_hash; };  // 16 B
 struct AssetId { u64 value; };
 enum class AssetType : u8 { Texture, Model, Animation, World, Collision, SoundBank, Stream, Video,
-                            Font, Json, Blob };
+                            Font, Json, Blob, Material, Displacement };
 }
 namespace ember::assets {   // engine/assets/asset_id.hpp, engine/assets/file_header.hpp
 constexpr AssetId asset_id(std::string_view path);                 // kNoAsset for an invalid path
@@ -109,11 +111,14 @@ public:
     void wait_all();     // finish every request: a loading screen
 };
 
-struct LoadContext { AssetId id; AssetType type; std::span<const u8> file, payload; };
+struct LoadContext { AssetId id; AssetType type; std::span<const u8> file, payload;
+                     void* user; AssetManager* manager; };   // request/release dependencies
+struct UnloadContext { void* user; AssetManager* manager; };
 struct LoaderTable {                     // one per AssetType; no RTTI
     u32 magic; u16 version; mem::Tag tag;  // the cooked file's FileHeader is checked against them
     void* (*load)(const LoadContext& context);
-    void (*unload)(void* asset);
+    void (*unload)(void* asset, const UnloadContext& context);
+    void* user;                            // what the loader builds with (the renderer)
     // M9: void (*relocate)(void* asset, isize delta), when the streaming heap compacts.
 };
 struct BlobAsset { std::span<const u8> bytes; };                 // built in, AssetType::Blob
@@ -131,9 +136,36 @@ struct JsonAsset { mem::LinearArena arena; json::Document document; };   // Asse
 - **Buffers.** Each entry's cooked file (`Align64`, whole 64-byte units, the loader's tag) lives as
   long as the asset: a loader's object may point into it, as PS2 data is used in place. A record
   released while its read is in flight is freed when the read lands.
+- **Dependencies.** A loader may request assets from `load` (it gets the manager) and release
+  them in `unload`: a texture keeps its fallback so. The pools never move, so a request or a
+  release from inside a loader leaves the manager's records where they are.
 - **M4 keeps what is requested resident.** Budgets per type, eviction, the frame fence on frees
-  (`chain_done`) and the streaming heap come with M9; A3's textures free through
+  (`chain_done`) and the streaming heap come with M9; textures free through
   `Renderer::destroy_texture`, which waits for the chains that REF them.
+
+**The renderer's assets** (M4 A3, D-69, D-71; `engine/renderer/render_assets.hpp`, registered
+by `game::run` with `renderer::register_asset_loaders`):
+
+```cpp
+namespace ember::renderer {
+struct TextureAsset { TextureId texture; PaletteId palette; TextureFormat format; u16 width, height;
+                      u8 levels; assets::Asset<TextureAsset> fallback; assets::TextureFile file; };
+struct MaterialAsset { u16 width, height; TextureId color; PaletteId color_palette; TextureId normal;
+                       std::span<const Vec3> normals; assets::MaterialFile file; };
+struct DisplacementAsset { DisplacementImage image; TextureId relief; assets::DisplacementFile file; };
+}
+```
+
+- Each loader checks its file in full first (`assets::parse_texture_file`,
+  `parse_material_file`, `parse_displacement_file`: every offset, size, alignment and level
+  against the others, an embedded map as a cooked file of its own), so the renderer uploads and
+  samples without checking again. Textures upload through `Renderer::create_cooked_texture` and
+  `create_cooked_palette` (rendering.md §1.5).
+- What an asset points at (normals, points, the cooked images) lies in its cooked file. Index
+  maps whose palette the game lights every frame (a material's normals, a displacement's relief)
+  carry no CLUT (`kTextureNoPalette`).
+- `assets::decode_texture_level` decodes a cooked level to linear texels (tests, material-test's
+  check, the PC's upload).
 
 **Package layout.**
 - Sector 0 holds the `PackageHeader` (magic `EPKG`) and the TOC; the header's `FileHeader` covers
@@ -180,10 +212,11 @@ game ─────────────────────────
 - **Gathered reads.** Adjacent entries are read together, up to 128 KiB with gaps of at most
   16 KiB. Hardware is latency-bound: about 33 ms per read on USB and 12 ms on HDD, measured in
   doom3-bfg-ps2.
-- **Texture fallback.** Each texture's lowest mip chain (≤ 32×32) is a small separate `.etex`
-  entry and stays resident while its package is mounted. On a streaming miss the texture draws
-  with that fallback, so the surface looks blurry rather than missing. Full mips replace it
-  when they arrive.
+- **Texture fallback.** Each texture larger than 32×32 has its levels from 32×32 down cooked as
+  a separate `.etex` entry, `<path>#fallback`, packed right after it (built in A3); its texture
+  requests it and keeps it resident while it is. On a streaming miss (M9) the texture draws with
+  that fallback, so the surface looks blurry rather than missing. Full mips replace it when they
+  arrive.
 - **Missing models draw nothing.**
 - **Jumps.** After a spawn, teleport or level load, the frame waits for the required set instead
   of drawing fallbacks.
@@ -204,8 +237,9 @@ Section streaming is what slice v2 exercises.
 ## 4. PC load-time conversion
 
 The shared C++ decoders live in `engine/assets/decode/`:
-- `gs_swizzle.{hpp,cpp}`: GS memory model (PSMCT32/16, PSMT8/4 swizzle and CSM1) to linear
-  indices and palettes.
+- `gs_swizzle.{hpp,cpp}` (built in A3.1, D-69): the GS memory model (PSMCT32/16, PSMT8/4
+  addressing, CSM1), levels decoded from a memory image to linear texels and back; the PC's
+  cooked-texture upload and `assets::decode_texture_level` use it.
 - `vif_decode.{hpp,cpp}`: cooked VIF batches to vertex and index arrays (strip index stream to
   triangle list).
 - `adpcm.{hpp,cpp}`: SPU2 ADPCM to PCM (ported from quake2-ps2's `spu_adpcm.h`).

@@ -225,12 +225,14 @@ proofs are in performance.md.
   VRAM. `samples/lit-cube --verify` probes the face centres of a spinning cube at frame 30 on
   both platforms (PS2 4:3, so its picture is wider than the PC's square-pixel one); `--no-glow`
   drops its second pass (the animated rings) to look at the lighting alone.
-- **Materials** (R4, D-64): `cargo test -p ember-tex` runs the baker's unit tests and a golden test
-  of `ember-tex material` on 8×8 fixtures (`tests/data/`; rewrite with `EMBER_BLESS=1` only for an
-  explained change). `Material.*` checks a bricks material baked at 128 into the unit tests.
-  `samples/material-test --verify` draws bump-cube's three materials (colour and normal maps, 1:1)
-  and compares every pixel with the baked data on both platforms: it proves the GPU draws the data,
-  the golden proves the data. Pass `--verify` alone: the loop's own `--capture` at the same frame
+- **Materials** (R4, D-64, D-71): `cargo test -p ember-tex` runs the baker's unit tests, an `.emat`
+  round trip and the golden `fixture.emat` of 8×8 fixtures (`tests/data/`; rewrite with
+  `EMBER_BLESS=1` only for an explained change). `SurfaceFiles.*` reads bump-cube's bricks cooked at
+  128 into the unit tests' `surfaces.epk` (maps, CLUT, unit normals, every parser check reached by
+  one damaged field). `samples/material-test --verify` draws bump-cube's three cooked materials
+  (colour and normal maps, 1:1) and compares every pixel with the data decoded from the cooked
+  memory images (`assets::decode_texture_level`) on both platforms: it proves the GPU draws the
+  data, the golden proves the data. Pass `--verify` alone: the loop's own `--capture` at the same frame
   replaces the sample's request.
 - **Per-texel lighting and smoketests** (R5, D-65): `PaletteLighting.*` tests the relief ratio
   (the face's own normal exactly 0x80, the clamp, the ambient ratio), the highlight and the
@@ -245,7 +247,8 @@ proofs are in performance.md.
   **Blessing** replaces references: `ember-run run <exe> --bless samples/bump-cube/references/<pc|ps2>`
   (it adds `--smoketest --bless`; a PC run gets a run folder through `--user-root`), then look at
   every new picture and say why it changed in the commit. ember-run stages `<bin>/references/<stem>/`
-  into every PCSX2 run.
+  into every PCSX2 run. The PS2 references were blessed again after the sprite clip (f883f3a),
+  which moves a glow crossing the canvas edge by up to 2 levels.
 - **Assets** (M4 A2, D-68): `cargo test -p ember-pack -p ember-cook` (the package builder and
   reader, the golden `fixture.epk`, manifests, the cook cache, determinism). The unit tests mount
   packages the build cooks from `engine/tests/data/assets/` (`a.epk`, `b.epk`, staged into PCSX2
@@ -258,6 +261,21 @@ proofs are in performance.md.
   FNV-1a 32 against config.json and the reads made (one gathered read of 3, one plain). Its text
   blobs' hashes assume LF checkouts. **Rebuild ember-run** (`cargo build`) after changing it:
   `cargo test` does not rebuild `tools/target/debug/ember-run`.
+- **Cooked textures** (M4 A3.2-A3.3, D-69, D-70): `cargo test -p ember-tex -p ember-cook` (levels,
+  layouts, fallbacks, formats, the CLUT's CSM1 order, determinism; texture kinds, multi-entry
+  cooks and the cache). `Etex.*` reads textures.epk's four (`engine/tests/data/assets/textures/`:
+  Indexed8 with mips and a fallback, Indexed4, Rgba5551, Rgba32) and reaches every check with one
+  damaged field. On both platforms `Textures.Cooked*` compares every pixel of an Indexed8
+  texture's levels 0-3 drawn at their LOD (sprites at 1, 2, 4 and 8 texels a pixel) with the level
+  decoded from its memory image, the texture placed after another so its levels relocate (a
+  seeded MIPTBP-without-placement defect failed it in PCSX2), the other formats at their levels,
+  the fallback held with its texture, a cooked CLUT against `create_palette`, a cooked material and
+  displacement. `Vram.CookedUploadSendsEachRect` checks the upload chain. `TextureLod.*` checks K
+  against `perspective()`. Mesh draws with mips are tested at the register level only
+  (`StaticLitBatches.*`). Console checks still open: the GS's 5-to-8-bit expansion, mip selection
+  and trilinear banding, ST precision with mips, the cooked files' D-cache write-back before their
+  REFs, upload times. The asset-file tests read cooked files through
+  `engine/tests/unit/assets/captured_files.hpp` (a test loader that copies each entry).
 - **The GS memory model** (M4 A3.1, D-69): `cargo test -p ember-gs` (every page unit reached
   once, round trips, layouts, rectangles, CSM1, shared vectors) and the C++ `GsSwizzle.*` on both
   platforms (the same vectors' FNV-1a 32, so Rust and C++ agree). The judge is the GS:
@@ -266,9 +284,10 @@ proofs are in performance.md.
   a 64-wide buffer (pixels, not blocks: encoded back as PSMCT32 at block 0 they are the raw blocks)
   and compares them with the model, including a base three blocks off a page (a seeded PSMT8 table
   defect failed it in the three PSMT8 cases). PCSX2 emulates GS memory; a console is still the judge.
-- **Displacement** (R6, D-66): `cargo test -p ember-tex` adds `ember-tex displacement`'s unit
-  tests (borders 0 at every level, a ramp's gradient, the relief of a ripple the points miss) and a
-  golden of a 32x32 bricks fixture baked at 128. `Displacement.*` tests the reference
+- **Displacement** (R6, D-66, D-71): `cargo test -p ember-tex` adds `ember-tex displacement`'s unit
+  tests (borders 0 at every level, a ramp's gradient, the relief of a ripple the points miss), an
+  `.edis` round trip and the golden `fixture.edis` of a 32x32 bricks fixture baked at 128;
+  `SurfaceFiles.*` reads displace-cube's bricks cooked at 128. `Displacement.*` tests the reference
   (`renderer/displacement.hpp`: the shape, a ramp's tilt on two faces, the patch lookup, the white
   vertex in the material scale), `DisplaceHead.*` the EE's patch qwords and judgement and the PRIMs,
   `Scene.Displaced*` the refusals and a surface lit and moved out on both platforms; the fixture

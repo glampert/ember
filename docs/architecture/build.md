@@ -212,24 +212,18 @@ Floyd-Steinberg) and writes `<bin>/splash/my_game.splash.{cpp,hpp}` defining
 platform. The engine bakes `kEmber` from `docs/images/ember-engine-logo.png` in PS2 builds
 (rendering.md §1.1, D-56).
 
-**Materials.** `ember_add_material(<target> NAME Bricks COLOR <file> NORMAL <file> [SIZE 512]
-[PUBLIC])` (`cmake/EmberTex.cmake`) runs `ember-tex material` when a map or the tool changes: the
-colour map and the NormalGL map resized to SIZE x SIZE, a 256-colour k-means palette with an index a
-texel, and 256 k-means normals with an index a texel, written as
-`<bin>/material/bricks.material.{cpp,hpp}` defining `ember::material::kBricks`, a
-`renderer::MaterialImage` (D-64). About 1.8 MB of generated C++ a 512 x 512 material.
+**Materials and displacement maps** (M4 A3.4, D-71) are package assets, cooked by ember-cook's
+`material` and `displacement` kinds (below; [tools.md](tools.md)) into `.emat` and `.edis` and
+loaded as `renderer::MaterialAsset` and `DisplacementAsset`. Until A3 they were C++ that
+`ember_add_material` and `ember_add_displacement` generated at build time (about 1.8 MB and 1.1 MB
+of source a 512 x 512 surface); those functions are gone, and `cmake/EmberTex.cmake` only builds
+ember-tex for the splash.
 
-**Displacement maps.** `ember_add_displacement(<target> NAME Bricks HEIGHT <file> [SIZE 512]
-[DEPTH 0.06] [EDGE_FADE 0.0625] [PUBLIC])` (`cmake/EmberTex.cmake`) runs `ember-tex displacement`
-when the height map or the tool changes: a surface's height-map points at four levels (1, 2, 4 and 8
-quads a patch side, 8 x 8 patches), each point its height and two gradients as V4_16, the heights
-fading to 0 over EDGE_FADE of the side; and the relief those points leave out at SIZE x SIZE, as 256
-k-means normals made at DEPTH (the displacement at height 1 over the side) with an index a texel.
-It writes `<bin>/displacement/bricks.displacement.{cpp,hpp}` defining `ember::displacement::kBricks`,
-a `renderer::DisplacementImage` (D-66): about 1.1 MB of generated C++ at 512.
-
-**Asset cooking.** `ember_cook_assets(TARGET game SOURCE assets/ OUTPUT build/cooked/)` runs
-`ember-cook` incrementally ([tools.md](tools.md)).
+**Asset cooking.** `ember_add_package(<target> MANIFEST <name>.package.json)`
+(`cmake/EmberCook.cmake`, D-68) runs `ember-cook cook` with its depfile and the build tree's
+cache (`<bin>/cache/cook`) when the manifest, a source or the cooker changes, writing
+`<bin>/packages/<target>/<name>.epk`, which the game mounts as
+`data/packages/<target>/<name>.epk` ([tools.md](tools.md)).
 
 ## 4. Consuming Ember as a git submodule
 

@@ -343,11 +343,12 @@ qw 957..1023 the clipper's ping-pong buffers, saved registers and spills
 - A static mesh is expanded once, at `create_static_mesh`, into batches of whole triangles in EE
   RAM: each its count qword and up to 63 vertices of four qwords (position, normal, colour, ST),
   one UNPACK. Frames REF them; nothing is copied per frame.
-- Each draw writes a 43-qword header into the chain for every one of its batches, unpacked at the
+- Each draw writes a 49-qword header into the chain for every one of its batches, unpacked at the
   half's start: the model-view-projection (the model matrix times the frame's guard-band
   view-projection, on the EE), the lights in the draw's model space (`renderer::to_model_space`),
   the material's colour scale, the pass count, and one A+D block a pass (TEX0 with CLD=1 for an
-  indexed texture, TEX1, CLAMP, ALPHA, TEST, ZBUF, PRIM). The batch follows as a REF'd UNPACK
+  indexed texture, TEX1, MIPTBP1, MIPTBP2, CLAMP, ALPHA, TEST, ZBUF, PRIM: nine registers since
+  A3.2's mips, PRIM at `kStaticLitPassPrim`, which Displace rewrites per patch). The batch follows as a REF'd UNPACK
   behind it, then MSCAL. Per-draw data rides with the batch, so nothing waits for VU1 between
   draws (no FLUSHE) and the work area stays the program's.
 - Phase 1 lights each vertex with `renderer/lighting.hpp`'s formula into its PACKED RGBAQ; phase 2
@@ -416,7 +417,8 @@ public:
     void advance();
     u32 next_use(u32 texture);                   // linked lazily, the first time a frame asks
 };
-struct TextureImage { std::span<const Qword> pixels; gs::Psm psm; u32 width, height, buffer_width, footprint; };
+struct TextureImage { std::span<const Qword> pixels; std::span<const assets::TextureRect> rects;  // rects: cooked
+                      gs::Psm psm; u32 width, height, buffer_width, footprint; };
 class TextureCache {                             // EE RAM is the home; VRAM is a per-frame staging area
 public:
     void reset(u32 begin_block, u32 end_block);  // init and every mode restart: nothing resident
@@ -453,6 +455,18 @@ EE memory by DIRECT in chunks of up to 32767 qwords (an IMAGE tag's NLOOP), the 
 packet; a TEXFLUSH after each burst. A texture of a page or more is placed on a page, a smaller one
 on any block; its size is the far-corner block (`texture_footprint_blocks`).
 
+**Cooked textures** (M4 A3, D-69: `.etex`, `Renderer::create_cooked_texture`). The asset's EE copy
+is its whole GS memory image (every mip level, placed first-fit) as PSMCT32 rectangles of a 64-wide
+buffer; the image's length in blocks is the footprint. An upload sends each rectangle in one
+packet: its setup (BITBLTBUF with DBP = placement + the rectangle's page, DBW 1, PSMCT32; TRXPOS at
+its x, y in that page, which keeps TRXPOS's 11 bits of y in range; TRXREG) and IMAGE tag, then its
+words REF'd from the cooked file, the last tag ending the packet. Written at any block, the
+rectangles put the image there unchanged, so TBP0 is the placement and each level's MIPTBP1/2
+entry is the placement plus its cooked block. The loader writes the file back from the D-cache
+before the cache first REFs it. A cooked palette (`create_cooked_palette`) is the slot's 256 words
+already (CSM1 order, GS alpha): one copy into the slot on the PS2, CSM1 undone on the PC. The PC
+decodes each level from the memory image with `gs_swizzle` into a Vulkan image's mips.
+
 **Palettes** (CLUT slots) sit above the arena: `Config::max_palettes` slots of 4 blocks (a 16 x 16
 PSMCT32 CLUT in CSM1 order), always resident. A palette changed since the last frame is uploaded at
 the start of the next frame's chain (chain N has finished by then), and every indexed TEX0 loads
@@ -462,8 +476,8 @@ its CLUT (CLD=1, D-60).
 evictions`, `tex repacks`, `tex overflows`, `tex fallbacks`, `tex resident kib`.
 
 **Not yet:** state blocks for 3D materials (R3) take a fresh block when their texture moves; a state
-block the chain already REFs is never rewritten. Streaming from packages (M4) replaces borrowed
-pixels with the asset system's copies.
+block the chain already REFs is never rewritten. M9's streaming heap moves cooked textures' EE
+copies (relocating their REFs) and draws a missing texture with its resident fallback.
 
 **Rules carried over from the earlier ports:**
 - TBW must be even for PSMT8/PSMT4.
@@ -649,15 +663,37 @@ public:
     void draw_displaced_surface(DisplacedSurfaceId surface, const Mat4& transform, const Material& material,
                                 const Displacement& displacement);          // height, quads, wire
 
-    // Textures and palettes (R1, D-61): outside frames, the pixels borrowed until destroy.
-    TextureId create_texture(const TextureDesc& desc);       // Rgba32 or Indexed8, powers of two
+    // Textures and palettes (R1, D-61; A3, D-69): outside frames, the pixels borrowed until destroy.
+    TextureId create_texture(const TextureDesc& desc);       // Rgba32, Indexed8/4, Rgba5551; one level
+    TextureId create_cooked_texture(const CookedTextureDesc& desc); // an .etex: every level, rects
+    bool update_texture(TextureId texture, std::span<const u8> pixels); // runtime textures, next frame
     void destroy_texture(TextureId texture);
     PaletteId create_palette(std::span<const PaletteColor, 256> colors);
+    PaletteId create_cooked_palette(std::span<const u32, 256> clut);   // CSM1 order, GS alpha
     void update_palette(PaletteId palette, std::span<const PaletteColor, 256> colors); // next frame
     void destroy_palette(PaletteId palette);
 };
 }
 ```
+
+**Texture formats and mips** (M4 A3.2, D-69, D-70). `Indexed8` (PSMT8), `Indexed4` (PSMT4: two
+texels a byte, the first in the low nibble, reading its palette's first 16 colours, which CSM1 puts
+in the slot's first 8 x 2), `Rgba32` and `Rgba5551` (PSMCT16, TEXA's TA0 0 and TA1 0x80; the PC
+expands each channel by `<< 3`, as PCSX2 does). Indexed runtime textures are at least 128 wide
+(their TBW is even); cooked ones place their levels in the memory image as the GS addresses them.
+Runtime textures have one level; mipmaps come from cooked textures. `MipFilter { None, Nearest,
+Linear }` on `Sprite` and `MaterialPass` chooses between levels as the GS does (nearest rounds the
+LOD, linear blends two; LOD ≤ 0 magnifies), MXL = levels − 1.
+
+**Per-pixel LOD** (D-70): TEX1.LCM 0, L 0, so the GS takes LOD = log2(1/Q) + K per pixel, with Q
+= 1/w from StaticLit's and Displace's STQ. K is set per draw (renderer/texture_lod.hpp): log2 of
+the texels a world unit (sqrt(w·h) × the mesh's UV density, sqrt of its UV area over its model
+area, measured at `create_static_mesh`; a displaced surface's from its side) over the transform's
+smallest scale, minus log2 of the pixels a unit covers at w = 1 (focal_y × drawing height / 2),
+in TEX1's 7.4 fixed point. A sprite (Q = 1) takes K = log2(texels per pixel). The PC's fragment
+shaders compute the same LOD from `gl_FragCoord.w` and K. Mipmapped draws write MIPTBP1/2 with TEX0:
+sprites take up to 11 registers, and each StaticLit/Displace pass's A+D block is 9 (TEX0, TEX1,
+MIPTBP1, MIPTBP2, CLAMP, ALPHA, TEST, ZBUF, PRIM), the draw header 49 qwords.
 
 ### 2.2 Frame flow
 
@@ -742,7 +778,9 @@ class Renderer { public: bool init(const Config&, sys::Window&); void begin_fram
   triangle batches on PATH1), their textures planned and committed by the texture cache (§1.5) and
   changed palettes uploaded at the chain's start. Sprites are clipped to the canvas first, their
   texels cut in proportion (`renderer::clip_sprite`, `renderer/batching.hpp`): the GS window's
-  12.4 registers hold only 4096 pixels, and one wholly off the canvas is neither planned nor drawn. Frames are pipelined (D-58): the next frame's kick shows this one
+  12.4 registers hold only 4096 pixels, and one wholly off the canvas is neither planned nor drawn.
+  A sprite cut at the canvas edge samples slightly differently (up to 2 levels in bump-cube's
+  glow), so the PS2 references were blessed again with the clip. Frames are pipelined (D-58): the next frame's kick shows this one
   (double-buffered, or the 32/16 copy). Alpha-blended with `(Cs - Cd) * As + Cd`.
 - **PC** (`engine/pc/renderer/vk/backend.cpp`, on §1.8's types): the canvas triangles into the
   render target from the frame's upload buffer (`shaders/canvas.{vert,frag}`, the same blend
@@ -807,7 +845,7 @@ The rest of M3 builds two samples (roadmap R1-R6); each phase's plan fills in it
   palette normal costs a few dot products. Bilinear filtering of the looked-up colours makes the
   light move smoothly over the relief.
 - **Displacement** (`samples/displace-cube`, built in R6, D-66). `ember-tex displacement` bakes a
-  height map into a `renderer::DisplacementImage`: a square surface of 8 x 8 patches, each level (1,
+  height map into a `renderer::DisplacementImage` (cooked as an `.edis` since A3.4, D-71): a square surface of 8 x 8 patches, each level (1,
   2, 4 or 8 quads a patch side) its own points, the map box-filtered over the level's spacing with
   that level's central-difference gradients, the heights fading to 0 at the borders so cube faces
   meet; and the relief the finest level leaves out (the map minus its bilinear surface) as 256

@@ -314,7 +314,7 @@ streaming heap can take over. Each phase gets its own plan.
   and blocking: one gathered read of three entries, one plain read, 181 KiB inflated; the unit tests
   (542 in PCSX2) mount packages the build cooks. Dependencies between assets wait for A3's
   materials. PCSX2 times no drive: USB and disc latency, what gathering is for, is a console run.*
-- [ ] **A3. `ember-gs`, `.etex` and the texture formats.**
+- [x] **A3. `ember-gs`, `.etex` and the texture formats.**
   - `ember-gs`: the GS memory model (PSMCT32/16, PSMT8/4 swizzle, CSM1, block and page math,
     far-corner footprints; port of doom3-bfg-ps2's `gs_memory.cpp`), tested against
     `gs/texture_layout.hpp`'s sizes.
@@ -333,6 +333,16 @@ streaming heap can take over. Each phase gets its own plan.
     `ember_add_displacement` to packages (`.emat` materials and `.edis` displacement maps), their
     references unchanged. If the M3 console run has
     settled bump-cube's uploads (`SIZE 256` or 32/16), the cooked materials follow it.
+  *Done in PCSX2 and on PC (D-69, D-70, D-71), in five steps: the GS memory model, checked
+  against the GS's own readback in PCSX2; Indexed4, Rgba5551, mip filters and per-pixel LOD (K per
+  draw from texel density); `.etex` with its fallback entries, cooked uploads and the texture
+  loader, the CLUT cooked as the slot's words; `.emat` and `.edis`, the three samples on packages
+  with their references held (PC exactly; the PS2 references re-blessed for the sprite clip of
+  f883f3a, up to 2 levels where a glow crosses the canvas edge). Indexed cooked textures are opaque
+  for now. Open, for a console: the swizzle on a real GS, the GS's 5-to-8-bit expansion, mip
+  selection and trilinear banding, large-ST precision with mips, the cooked files' D-cache
+  write-back before their REFs, upload times, and the M3 question of bump-cube's uploads (now a
+  `size` option in its manifest). Mipmapped mesh draws are tested at the register level only.*
 - [ ] **A4. `ember-vif` and static meshes.**
   - `ember-vif`: a VIF packet builder and decoder mirroring `gfx::vif` bit for bit, checked
     against packets the C++ encoders write in a shared fixture.
