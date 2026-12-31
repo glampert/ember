@@ -363,7 +363,7 @@ mod tests {
         ("Package", 2, 0x75c2_8c7a),
         ("Blob", 2, 0xc12a_519e),
         ("Json", 2, 0xc12a_519e),
-        ("Texture", 1, 0x5549_c8f2),
+        ("Texture", 2, 0xd751_515d),
     ];
 
     #[test]

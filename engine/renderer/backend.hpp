@@ -58,8 +58,11 @@ public:
     bool create_cooked_texture(u32 index, const CookedTextureDesc& desc); // checked by the renderer
     void update_texture(u32 index, const TextureDesc& desc); // outside a frame: the same format and size, new pixels
     void destroy_texture(u32 index);                         // outside a frame; the pixels are the caller's on return
+
+    // Color Palettes (CLUTs):
     void create_palette(u32 index);
     void update_palette(u32 index, std::span<const PaletteColor, kPaletteColors> colors);
+    void update_palette_clut(u32 index, std::span<const u32, kPaletteColors> clut); // CSM1 order, GS alpha
     void destroy_palette(u32 index);
 
     // Static meshes at the renderer's indices, validated by the renderer (a triangle list, indices

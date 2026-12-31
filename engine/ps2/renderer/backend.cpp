@@ -1480,6 +1480,15 @@ void Backend::update_palette(u32 index, std::span<const PaletteColor, kPaletteCo
     s_state.palette_dirty[index] = 1;
 }
 
+void Backend::update_palette_clut(u32 index, std::span<const u32, kPaletteColors> clut)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.palette_live.size() && s_state.palette_live[index] != 0);
+
+    // A cooked CLUT is the slot's words already: CSM1 order, GS alpha.
+    std::memcpy(static_cast<void*>(&s_state.cluts[index * kClutQwords]), clut.data(), clut.size_bytes());
+    s_state.palette_dirty[index] = 1;
+}
+
 void Backend::destroy_palette(u32 index)
 {
     EMBER_ASSERT(m_initialized && index < s_state.palette_live.size());

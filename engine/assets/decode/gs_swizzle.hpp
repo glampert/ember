@@ -67,6 +67,13 @@ u32 gs_block_number(GsPsm psm, u32 x, u32 y, u32 bp, u32 bw);
 // The pixel's unit within its block: a word, halfword, byte or nibble.
 u32 gs_unit_in_block(GsPsm psm, u32 x, u32 y);
 
+// A CLUT entry's slot in CSM1 order: in every 32 entries the two middle groups of 8 swap (bits 3
+// and 4 of the index). Its own inverse; ember-gs's csm1.
+constexpr u32 gs_csm1_index(u32 index)
+{
+    return (index & ~0x18u) | ((index & 0x08u) << 1) | ((index & 0x10u) >> 1);
+}
+
 // One pixel of `memory`. False when its address lies outside the run (or bw is 0).
 bool read_gs_pixel(std::span<const u8> memory, GsPsm psm, u32 bp, u32 bw, u32 x, u32 y, u32& value);
 bool write_gs_pixel(std::span<u8> memory, GsPsm psm, u32 bp, u32 bw, u32 x, u32 y, u32 value);

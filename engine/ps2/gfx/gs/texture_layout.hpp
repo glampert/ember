@@ -73,11 +73,6 @@ constexpr u32 texture_bits_per_pixel(Psm psm)
     }
 }
 
-constexpr bool is_power_of_two(u32 value)
-{
-    return value != 0 && (value & (value - 1)) == 0;
-}
-
 constexpr u32 log2_of(u32 value)
 {
     u32 bits = 0;

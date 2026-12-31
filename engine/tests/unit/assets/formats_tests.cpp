@@ -94,7 +94,7 @@ EMBER_TEST(Formats, GeneratedConstants)
 {
     EMBER_CHECK_EQ(kSectorBytes, 2048u);
     EMBER_CHECK_EQ(kPackageVersion, 2u);
-    EMBER_CHECK_EQ(kTextureVersion, 1u);
+    EMBER_CHECK_EQ(kTextureVersion, 2u);
     EMBER_CHECK_EQ(kFixtureMagic, make_4cc('E', 'F', 'I', 'X'));
     EMBER_CHECK_EQ(kFixtureLimit, 300u);
     EMBER_CHECK_EQ(static_cast<u32>(Shape::Polygon), 3u);

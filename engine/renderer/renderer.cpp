@@ -530,6 +530,16 @@ PaletteId Renderer::create_palette(std::span<const PaletteColor, kPaletteColors>
     return palette;
 }
 
+PaletteId Renderer::create_cooked_palette(std::span<const u32, kPaletteColors> clut)
+{
+    const PaletteId palette = create_palette();
+    if (palette.is_valid())
+    {
+        m_backend.update_palette_clut(palette.index(), clut);
+    }
+    return palette;
+}
+
 void Renderer::update_palette(PaletteId palette, std::span<const PaletteColor, kPaletteColors> colors)
 {
     EMBER_ASSERT(m_initialized);

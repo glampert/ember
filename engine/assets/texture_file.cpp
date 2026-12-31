@@ -33,9 +33,10 @@ decode::GsPsm psm_of(TexelFormat format)
     return decode::GsPsm::Ct32;
 }
 
+// A whole CLUT for either indexed format: the renderer copies it into a palette slot as it is.
 u32 palette_colors_of(TexelFormat format)
 {
-    return format == TexelFormat::Indexed8 ? 256u : format == TexelFormat::Indexed4 ? 16u : 0u;
+    return format == TexelFormat::Indexed8 || format == TexelFormat::Indexed4 ? 256u : 0u;
 }
 
 // A section of `bytes` at `offset` lies in a file of `size` (u64: no u32 sum wraps).
@@ -167,8 +168,9 @@ TextureFileCheck parse_texture_file(std::span<const u8> file, TextureFile& out)
     const bool sections = inside(header.palette_offset, static_cast<u64>(header.palette_colors) * 4u, size) &&
                           inside(header.rect_offset, static_cast<u64>(header.rect_count) * sizeof(TextureRect), size) &&
                           inside(header.upload_offset, static_cast<u64>(header.upload_qwords) * 16u, size) &&
-                          header.rect_offset % alignof(TextureRect) == 0 && header.upload_offset % 16 == 0 &&
-                          header.rect_count != 0 && header.upload_qwords != 0 && header.blocks != 0;
+                          header.palette_offset % alignof(u32) == 0 && header.rect_offset % alignof(TextureRect) == 0 &&
+                          header.upload_offset % 16 == 0 && header.rect_count != 0 && header.upload_qwords != 0 &&
+                          header.blocks != 0;
     if (!sections) [[unlikely]]
     {
         return TextureFileCheck::BadSection;
@@ -201,7 +203,8 @@ TextureFileCheck parse_texture_file(std::span<const u8> file, TextureFile& out)
     }
 
     out.header = &header;
-    out.palette = file.subspan(header.palette_offset, static_cast<usize>(header.palette_colors) * 4u);
+    out.clut = { static_cast<const u32*>(static_cast<const void*>(file.data() + header.palette_offset)),
+                 header.palette_colors };
     out.levels = { header.level, header.levels };
     out.rects = rects;
     out.upload = file.subspan(header.upload_offset, static_cast<usize>(header.upload_qwords) * 16u);

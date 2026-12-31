@@ -44,26 +44,19 @@ EMBER_COLD_FN void* load_texture(const assets::LoadContext& context)
     const assets::TextureHeader& header = *file.header;
     const TextureFormat format = to_texture_format(header.format);
 
-    // A palette of 256 colours whatever the format uses: Indexed4 reads the first 16.
+    // The cooked CLUT is a palette slot's words (Indexed4 reads its first 16 colours).
     PaletteId palette;
     if (is_indexed(format))
     {
-        PaletteColor colors[kPaletteColors] = {};
-        for (u32 i = 0; i < header.palette_colors; ++i)
-        {
-            colors[i] = { file.palette[i * 4], file.palette[i * 4 + 1], file.palette[i * 4 + 2],
-                          file.palette[i * 4 + 3] };
-        }
-
-        palette = renderer.create_palette(colors);
+        palette = renderer.create_cooked_palette(file.clut.first<kPaletteColors>());
         if (!palette.is_valid()) [[unlikely]]
         {
             return nullptr; // logged by the renderer
         }
     }
 
-    const CookedTextureDesc desc{ format, header.width, header.height, header.blocks,
-                                  file.levels, file.rects, file.upload };
+    const CookedTextureDesc desc{ format,      header.width, header.height, header.blocks,
+                                  file.levels, file.rects,   file.upload };
 
     const TextureId texture = renderer.create_cooked_texture(desc);
     if (!texture.is_valid()) [[unlikely]]

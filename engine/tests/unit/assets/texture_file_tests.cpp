@@ -9,6 +9,7 @@
 
 #include "ember/engine/assets/asset_id.hpp"
 #include "ember/engine/assets/asset_manager.hpp"
+#include "ember/engine/assets/decode/gs_swizzle.hpp"
 #include "ember/engine/assets/texture_file.hpp"
 #include "ember/engine/mem/mem.hpp"
 #include "ember/engine/test/test.hpp"
@@ -150,11 +151,11 @@ EMBER_TEST(Etex, ParsesTheCookedTextures)
         EMBER_CHECK_EQ(file.levels[l].buffer_width % 2, 0u);
     }
     EMBER_CHECK_EQ(file.levels[0].block, 0u);
-    EMBER_CHECK_EQ(file.palette.size(), 256u * 4u);
+    EMBER_CHECK_EQ(file.clut.size(), 256u);
     bool opaque = true;
-    for (usize i = 3; i < file.palette.size(); i += 4)
+    for (const u32 word : file.clut)
     {
-        opaque = opaque && file.palette[i] == 0x80;
+        opaque = opaque && (word >> 24) == 0x80;
     }
     EMBER_CHECK(opaque);
     EMBER_CHECK_EQ(file.header->file.flags, kTextureHasFallback);
@@ -170,12 +171,14 @@ EMBER_TEST(Etex, ParsesTheCookedTextures)
     EMBER_CHECK_EQ(small.header->width, 32u);
     EMBER_CHECK_EQ(small.levels.size(), 3u);
     EMBER_CHECK(small.header->fallback.value == 0);
-    EMBER_CHECK(std::memcmp(small.palette.data(), file.palette.data(), file.palette.size()) == 0);
+    EMBER_CHECK(std::memcmp(small.clut.data(), file.clut.data(), file.clut.size_bytes()) == 0);
 
-    // Indexed4: 16 colours, 32 x 32 down to 8 x 8, no fallback at 32 x 32.
+    // Indexed4: a whole CLUT, its first 16 colours used (the rest black), 32 x 32 down to 8 x 8,
+    // no fallback at 32 x 32.
     EMBER_REQUIRE(parse_texture_file(nibbles->file(), file) == TextureFileCheck::Ok);
     EMBER_CHECK(file.header->format == TexelFormat::Indexed4);
-    EMBER_CHECK_EQ(file.palette.size(), 16u * 4u);
+    EMBER_CHECK_EQ(file.clut.size(), 256u);
+    EMBER_CHECK_EQ(file.clut[decode::gs_csm1_index(16)], 0x80000000u);
     EMBER_CHECK_EQ(file.levels.size(), 3u);
     EMBER_CHECK_EQ(file.header->file.flags, 0u);
 
@@ -183,7 +186,7 @@ EMBER_TEST(Etex, ParsesTheCookedTextures)
     EMBER_REQUIRE(parse_texture_file(cells->file(), file) == TextureFileCheck::Ok);
     EMBER_CHECK(file.header->format == TexelFormat::Rgba5551);
     EMBER_CHECK_EQ(file.levels.size(), 2u);
-    EMBER_CHECK(file.palette.empty());
+    EMBER_CHECK(file.clut.empty());
     EMBER_REQUIRE(parse_texture_file(glass->file(), file) == TextureFileCheck::Ok);
     EMBER_CHECK(file.header->format == TexelFormat::Rgba32);
     EMBER_CHECK_EQ(file.levels.size(), 1u);
@@ -228,6 +231,7 @@ EMBER_TEST(Etex, RefusesDamagedFiles)
                 TextureFileCheck::BadLevels);
     EMBER_CHECK(damaged([](std::span<u8> f) { header_of(f).palette_colors = 16; }) == TextureFileCheck::BadPalette);
     EMBER_CHECK(damaged([](std::span<u8> f) { header_of(f).upload_offset += 4; }) == TextureFileCheck::BadSection);
+    EMBER_CHECK(damaged([](std::span<u8> f) { header_of(f).palette_offset += 2; }) == TextureFileCheck::BadSection);
     EMBER_CHECK(damaged([](std::span<u8> f) { header_of(f).rect_count = 0x10000000u; }) ==
                 TextureFileCheck::BadSection);
     EMBER_CHECK(damaged([](std::span<u8> f) { header_of(f).palette_offset = 0xFFFFFF00u; }) ==

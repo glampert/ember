@@ -1645,6 +1645,19 @@ void Backend::update_palette(u32 index, std::span<const PaletteColor, kPaletteCo
     palette.dirty = true;
 }
 
+void Backend::update_palette_clut(u32 index, std::span<const u32, kPaletteColors> clut)
+{
+    EMBER_ASSERT(m_initialized && index < s_state.palettes.size() && s_state.palettes[index].live);
+
+    // The PC's palettes are in index order: CSM1 undone.
+    Palette& palette = s_state.palettes[index];
+    for (u32 i = 0; i < kPaletteColors; ++i)
+    {
+        palette.colors[i] = clut[vk::csm1_index(i)];
+    }
+    palette.dirty = true;
+}
+
 void Backend::destroy_palette(u32 index)
 {
     EMBER_ASSERT(m_initialized && index < s_state.palettes.size() && s_state.palettes[index].live);

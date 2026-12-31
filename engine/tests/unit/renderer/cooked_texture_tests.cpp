@@ -176,8 +176,11 @@ bool decode_level(const TextureAsset& texture, u32 level, DecodedLevel& out)
             {
             case TextureFormat::Indexed8:
             case TextureFormat::Indexed4:
-                color = { file.palette[unit * 4], file.palette[unit * 4 + 1], file.palette[unit * 4 + 2] };
+            {
+                const u32 word = file.clut[gs_csm1_index(unit)]; // the CLUT is in CSM1 order
+                color = { static_cast<u8>(word), static_cast<u8>(word >> 8), static_cast<u8>(word >> 16) };
                 break;
+            }
             case TextureFormat::Rgba5551:
                 if ((unit & 0x8000u) != 0)
                 {

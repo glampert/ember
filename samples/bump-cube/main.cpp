@@ -87,7 +87,7 @@ enum class Mode : u8
 };
 
 constexpr const char* kModeNames[] = { "Bump", "Flat", "Light only" };
-static_assert(sizeof(kModeNames) / sizeof(kModeNames[0]) == static_cast<u32>(Mode::Count));
+static_assert(array_length(kModeNames) == static_cast<int>(Mode::Count));
 
 Mode smoketest_mode(u32 frame)
 {

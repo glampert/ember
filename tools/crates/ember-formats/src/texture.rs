@@ -7,7 +7,8 @@
 //        engine/assets/formats/generated/texture.hpp.
 //
 //   TextureHeader (144 B)
-//   palette       palette_colors x 4 bytes (R, G, B, A; linear order, GS alpha: 0x80 = 1.0)
+//   palette       palette_colors PSMCT32 words: the CLUT as the GS reads it (R, G, B, A in bytes,
+//                 GS alpha 0x80 = 1.0) in CSM1 order, 256 of them for both indexed formats
 //   rects         rect_count x TextureRect (16 B each)
 //   upload        at upload_offset (16-byte aligned): each rect's PSMCT32 words, row by row
 //
@@ -15,7 +16,8 @@
 // (ember-gs mip_layout). The rects cover it in block order; one written with BITBLTBUF DBP =
 // placement + rect.block, DBW 1, PSMCT32, at (x, y) puts its blocks there unchanged, so the
 // texture relocates to any block by one add (TBP0 and every MIPTBP level). The CLUT is not in the
-// image: Ember's palettes are renderer objects (D-60), created from the palette here.
+// image: Ember's palettes are renderer objects (D-60), each a 256-word slot the CLUT is copied
+// into as it is (Indexed4 reads its first 16 colours: CSM1's first 8 x 2 of the slot).
 //
 // A texture larger than 32 x 32 has a fallback (flags HasFallback): its levels of 32 x 32 and
 // below as an `.etex` of their own (flags IsFallback), packed next to it as `<path>#fallback`.
@@ -78,7 +80,7 @@ pub struct TextureRect {
 /// The start of a texture file.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, NoUninit, CheckedBitPattern, CppLayout)]
-#[cpp(format = "Texture", magic = "ETEX", version = 1)]
+#[cpp(format = "Texture", magic = "ETEX", version = 2)]
 pub struct TextureHeader {
     /// flags: has a fallback, is one (FLAG_HAS_FALLBACK, FLAG_IS_FALLBACK).
     pub file: FileHeader,
@@ -90,7 +92,7 @@ pub struct TextureHeader {
     pub format: TexelFormat,
     /// 1 to 7.
     pub levels: u8,
-    /// 0 for the direct formats, 16 (Indexed4) or 256 (Indexed8).
+    /// 0 for the direct formats, 256 for the indexed ones.
     pub palette_colors: u16,
     /// The memory image's length in blocks.
     pub blocks: u32,

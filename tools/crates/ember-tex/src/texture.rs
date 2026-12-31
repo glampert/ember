@@ -4,8 +4,9 @@
 // File: texture.rs
 // Brief: An image cooked into an `.etex` (ember-formats texture.rs, D-69): mips box-filtered on
 //        premultiplied RGBA, one palette for every level, the levels written into a GS memory
-//        image (ember-gs), and the PSMCT32 rectangles that upload it at any block. Also its
-//        fallback (the levels of 32 x 32 and below) and a reader for tests.
+//        image (ember-gs), and the PSMCT32 rectangles that upload it at any block; the palette
+//        as the GS's CLUT (256 PSMCT32 words in CSM1 order). Also its fallback (the levels of
+//        32 x 32 and below) and a reader for tests.
 //
 // The layout and rectangles are GSTX v2's (doom3-bfg-ps2 src/tools/assets/gstx_v2.cpp,
 // docs/reuse.md), through ember-gs; the palette and indices are ember-tex's quantizer.
@@ -20,7 +21,7 @@ use ember_formats::texture::{
     FLAG_HAS_FALLBACK, FLAG_IS_FALLBACK, MAX_LEVELS, TexelFormat, TextureHeader, TextureLevel,
     TextureRect,
 };
-use ember_gs::{GsMemory, Psm, mip_layout, rectangles};
+use ember_gs::{GsMemory, Psm, csm1, mip_layout, rectangles};
 
 /// k-means passes at most (it stops sooner once nothing moves).
 const ITERATIONS: usize = 16;
@@ -31,6 +32,8 @@ const MIN_SIZE: usize = 8;
 const MIN_LEVEL: usize = 8;
 /// A texture larger than this on either side has a fallback.
 const FALLBACK_SIZE: usize = 32;
+/// A CLUT's colours: a palette slot holds 256, whatever the format reads.
+const CLUT_COLORS: usize = 256;
 /// `auto` takes Indexed4 when its palette keeps the base level within this PSNR.
 const INDEXED4_PSNR_DB: f64 = 40.0;
 
@@ -294,13 +297,19 @@ fn write_etex(
         }
     }
 
-    let colors: &[[u8; 3]] = match format {
-        TexelFormat::Indexed8 | TexelFormat::Indexed4 => palette,
-        _ => &[],
+    // An indexed texture's CLUT as the renderer's palette slot holds it: all 256 words (Indexed4
+    // reads the first 16 colours: CSM1's first 8 x 2 of the slot), the unused ones black.
+    let clut: Vec<u32> = match format {
+        TexelFormat::Indexed8 | TexelFormat::Indexed4 => {
+            let mut colors = palette.to_vec();
+            colors.resize(CLUT_COLORS, [0, 0, 0]);
+            quantize::gs_clut(&colors)
+        }
+        _ => Vec::new(),
     };
     let header_bytes = std::mem::size_of::<TextureHeader>();
     let palette_offset = header_bytes;
-    let rect_offset = palette_offset + colors.len() * 4;
+    let rect_offset = palette_offset + clut.len() * 4;
     let upload_offset =
         (rect_offset + rects.len() * std::mem::size_of::<TextureRect>()).next_multiple_of(16);
 
@@ -311,7 +320,7 @@ fn write_etex(
         height: base.height as u16,
         format,
         levels: levels as u8,
-        palette_colors: colors.len() as u16,
+        palette_colors: clut.len() as u16,
         blocks: layout.blocks,
         rect_count: rects.len() as u32,
         palette_offset: palette_offset as u32,
@@ -324,8 +333,8 @@ fn write_etex(
 
     let mut out = Vec::with_capacity(upload_offset + upload.len());
     out.extend_from_slice(bytemuck::bytes_of(&header));
-    for [r, g, b] in colors {
-        out.extend_from_slice(&[*r, *g, *b, 0x80]);
+    for word in &clut {
+        out.extend_from_slice(&word.to_le_bytes());
     }
     for rect in &rects {
         out.extend_from_slice(bytemuck::bytes_of(rect));
@@ -427,6 +436,7 @@ pub fn cook(image: &Rgba, options: &TextureOptions, fallback_id: AssetId) -> Res
 #[derive(Debug)]
 pub struct ReadTexture {
     pub header: TextureHeader,
+    /// The CLUT's colours in index order (R, G, B, A), CSM1 undone.
     pub palette: Vec<[u8; 4]>,
     pub levels: Vec<Vec<u32>>,
 }
@@ -454,6 +464,9 @@ pub fn read(file: &[u8]) -> Result<ReadTexture> {
     .as_chunks::<4>()
     .0
     .to_vec();
+    let palette = (0..palette.len())
+        .map(|i| palette[csm1(i as u32) as usize])
+        .collect();
     let rect_bytes = section(
         header.rect_offset,
         header.rect_count as usize * 16,
@@ -578,6 +591,31 @@ mod tests {
     }
 
     #[test]
+    fn the_palette_is_the_gs_clut() {
+        let options = TextureOptions {
+            format: FormatChoice::Indexed8,
+            ..TextureOptions::default()
+        };
+        let cooked = cook(&card(64, 64, opaque), &options, AssetId::default()).unwrap();
+        let read = read(&cooked.texture).unwrap();
+        let at = read.header.palette_offset as usize;
+        let word = |slot: usize| {
+            let bytes = &cooked.texture[at + slot * 4..at + slot * 4 + 4];
+            [bytes[0], bytes[1], bytes[2], bytes[3]]
+        };
+
+        // Colours 0-7 stay; 8-15 sit in slots 16-23 and 16-23 in 8-15 (CSM1).
+        assert_eq!(word(3), read.palette[3]);
+        assert_eq!(word(16), read.palette[8]);
+        assert_eq!(word(8), read.palette[16]);
+        assert_eq!(word(255), read.palette[255]);
+        assert_ne!(
+            read.palette[8], read.palette[16],
+            "the test needs them to differ"
+        );
+    }
+
+    #[test]
     fn the_file_is_aligned_and_its_header_covers_the_rest() {
         let cooked = cook(
             &card(64, 64, opaque),
@@ -694,8 +732,12 @@ mod tests {
                 .texture,
         )
         .unwrap();
-        assert_eq!(read4.header.palette_colors, 16);
+        assert_eq!(read4.header.palette_colors, 256, "a whole CLUT");
         assert!(read4.levels[0].iter().all(|&i| i < 16));
+        assert!(
+            read4.palette[16..].iter().all(|c| *c == [0, 0, 0, 0x80]),
+            "black past 16"
+        );
 
         assert!(
             cook(&image, &options4, AssetId::default()).is_err(),

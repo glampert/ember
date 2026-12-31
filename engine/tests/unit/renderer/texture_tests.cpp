@@ -14,6 +14,7 @@
 //        do.
 // ================================================================================================
 
+#include "ember/engine/assets/decode/gs_swizzle.hpp"
 #include "ember/engine/log.hpp"
 #include "ember/engine/renderer/renderer.hpp"
 #include "ember/engine/sys/window.hpp"
@@ -510,6 +511,58 @@ EMBER_TEST(Textures, Indexed4ReadsThePalettesFirst16Colours)
 
     s_renderer.destroy_texture(bands);
     s_renderer.destroy_palette(palette);
+}
+
+EMBER_TEST(Textures, CookedPaletteIsTheGsClut)
+{
+    if (!available("Textures.CookedPaletteIsTheGsClut"))
+    {
+        return;
+    }
+    Session session;
+    EMBER_REQUIRE(session.ok);
+
+    // The same 128 colours as PaletteColors and as a cooked CLUT (CSM1 order), each drawn under the
+    // ramp (index = column): a CLUT copied in linear order swaps columns 8-15 with 16-23.
+    PaletteColor colors[kPaletteColors];
+    solid_palette(colors, 0, 0, 0);
+    alignas(16) static u32 s_clut[kPaletteColors];
+    for (u32 i = 0; i < kPaletteColors; ++i)
+    {
+        if (i < 128)
+        {
+            colors[i] = { static_cast<u8>(2 * i), static_cast<u8>(255 - 2 * i), static_cast<u8>((i * 37) & 0xFF),
+                          0x80 };
+        }
+        const PaletteColor& c = colors[i];
+        s_clut[assets::decode::gs_csm1_index(i)] = static_cast<u32>(c.r) | static_cast<u32>(c.g) << 8 |
+                                                   static_cast<u32>(c.b) << 16 | static_cast<u32>(c.a) << 24;
+    }
+
+    const PaletteId plain = s_renderer.create_palette(colors);
+    const PaletteId cooked = s_renderer.create_cooked_palette(s_clut);
+    const TextureId ramp = s_renderer.create_texture({ TextureFormat::Indexed8, 128, 8, { s_ramp, sizeof(s_ramp) } });
+    EMBER_REQUIRE(plain.is_valid() && cooked.is_valid() && ramp.is_valid());
+
+    Image capture;
+    frame(capture,
+          [&](Canvas& canvas)
+          {
+              canvas.sprite({ .texture = ramp, .palette = plain, .dst = { 0, 0, 128, 8 }, .uv = { 0, 0, 128, 8 } });
+              canvas.sprite({ .texture = ramp, .palette = cooked, .dst = { 0, 16, 128, 8 }, .uv = { 0, 0, 128, 8 } });
+          });
+    EMBER_REQUIRE(capture.valid());
+
+    for (u32 x = 0; x < 128; ++x)
+    {
+        const PaletteColor& c = colors[x];
+        EMBER_CHECK(near(capture, x, 4, Rgb{ c.r, c.g, c.b }));
+        EMBER_CHECK(near(capture, x, 20, Rgb{ c.r, c.g, c.b }));
+    }
+
+    s_renderer.destroy_texture(ramp);
+    s_renderer.destroy_palette(cooked);
+    s_renderer.destroy_palette(plain);
 }
 
 EMBER_TEST(Textures, Rgba5551ShiftsItsChannelsAndKeysItsAlpha)

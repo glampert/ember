@@ -175,6 +175,9 @@ public:
     // out of a frame: the next frame drawn uses them.
     PaletteId create_palette();
     PaletteId create_palette(std::span<const PaletteColor, kPaletteColors> colors);
+    // A palette from a cooked CLUT (an .etex's): 256 PSMCT32 words (R, G, B, A in bytes, GS alpha)
+    // in CSM1 order, as the GS reads them. The PS2 copies them into the slot as they are.
+    PaletteId create_cooked_palette(std::span<const u32, kPaletteColors> clut);
     void update_palette(PaletteId palette, std::span<const PaletteColor, kPaletteColors> colors);
     void destroy_palette(PaletteId palette);
     bool palette_valid(PaletteId palette) const { return m_palettes.contains(palette); }

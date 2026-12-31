@@ -26,7 +26,7 @@ namespace ember::assets
 struct TextureFile
 {
     const TextureHeader* header = nullptr;
-    std::span<const u8> palette; // palette_colors x R, G, B, A (GS alpha)
+    std::span<const u32> clut; // an indexed texture's 256 PSMCT32 words in CSM1 order (GS alpha)
     std::span<const TextureLevel> levels;
     std::span<const TextureRect> rects;
     std::span<const u8> upload; // 16-byte aligned: the rects' PSMCT32 words

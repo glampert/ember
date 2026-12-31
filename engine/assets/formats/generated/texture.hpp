@@ -102,7 +102,7 @@ struct TextureHeader
     TexelFormat format;
     // 1 to 7.
     u8 levels;
-    // 0 for the direct formats, 16 (Indexed4) or 256 (Indexed8).
+    // 0 for the direct formats, 256 for the indexed ones.
     u16 palette_colors;
     // The memory image's length in blocks.
     u32 blocks;
@@ -140,7 +140,7 @@ static_assert(offsetof(TextureHeader, reserved) == 140);
 
 // Texture: the file's first four bytes, the version this engine loads, the layout's hash.
 constexpr u32 kTextureMagic = make_4cc('E', 'T', 'E', 'X');
-constexpr u16 kTextureVersion = 1;
-constexpr u32 kTextureLayoutHash = 0x5549c8f2u;
+constexpr u16 kTextureVersion = 2;
+constexpr u32 kTextureLayoutHash = 0xd751515du;
 
 } // namespace ember::assets

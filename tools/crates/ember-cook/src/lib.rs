@@ -21,8 +21,8 @@
 // after it. Options are the kind's own; a kind without options refuses any.
 //
 // The cache (`--cache`) holds each asset's entries as stored, keyed by FNV-1a 64 of the cooker's
-// version, the asset's type, options and path, and its input's bytes: a hit skips cooking and
-// deflating. A key collision would reuse the wrong bytes; at 64 bits that needs billions of
+// version, every cooked format's version and layout hash (so a format change misses by itself),
+// the asset's type, options and path, and its input's bytes: a hit skips cooking and deflating. A key collision would reuse the wrong bytes; at 64 bits that needs billions of
 // distinct inputs.
 // ================================================================================================
 
@@ -40,7 +40,8 @@ use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Part of every cache key: a cooker change that alters output bumps it, so old entries miss.
+/// Part of every cache key: a cooker change that alters output bumps it, so old entries miss. A
+/// format's own change needs no bump: the formats' stamps are in the key too.
 const COOKER_VERSION: u32 = 2;
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,9 +247,19 @@ pub fn cook_asset(
     }
 }
 
+/// Every cooked format's name, version and layout hash, in the generator's order.
+fn format_identity() -> String {
+    ember_formats::codegen::format_stamps(&ember_formats::codegen::modules())
+        .iter()
+        .map(|s| format!("{}:{}:{:08x}", s.name, s.version, s.layout_hash))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn cache_key(spec: &AssetSpec, input: &[u8]) -> u64 {
     let identity = format!(
-        "ember-cook {COOKER_VERSION} {:?} {:?} {} {}",
+        "ember-cook {COOKER_VERSION} [{}] {:?} {:?} {} {}",
+        format_identity(),
         spec.kind,
         spec.compress,
         serde_json::Value::Object(spec.options.clone()),
@@ -659,6 +670,22 @@ mod tests {
             r#"{ "assets": [ { "path": "a", "type": "texture", "options": { "format": "rgba5551", "size": 64 } } ] }"#
         )
         .is_ok());
+    }
+
+    #[test]
+    fn the_cache_key_names_the_formats() {
+        let identity = format_identity();
+        assert!(identity.contains("Texture:"), "{identity}");
+        assert!(identity.contains("Package:"), "{identity}");
+
+        let spec = AssetSpec {
+            path: "a.png".into(),
+            kind: Kind::Texture,
+            compress: Compress::Auto,
+            options: serde_json::Map::new(),
+        };
+        assert_eq!(cache_key(&spec, b"x"), cache_key(&spec, b"x"));
+        assert_ne!(cache_key(&spec, b"x"), cache_key(&spec, b"y"));
     }
 
     #[test]
