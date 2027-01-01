@@ -192,6 +192,19 @@ enum class MipFilter : u8
     Linear,
 };
 
+// The mode's texture VRAM and the texture cache's work in the last frame drawn (PS2, D-61; the PC
+// has no VRAM budget and leaves it empty).
+struct TextureStats
+{
+    bool vram = false;   // a VRAM budget applies (PS2)
+    u32 buffers_kib = 0; // the mode's colour and depth buffers
+    u32 arena_kib = 0;   // what textures get (below the palettes' CLUT slots)
+    u32 uploads = 0;     // the last frame's
+    u32 upload_kib = 0;
+    u32 evictions = 0; // mid-frame ones included
+    u32 fallbacks = 0; // binds that found no room: drawn untextured
+};
+
 // A texture's pixels are borrowed: they stay alive and unchanged until destroy_texture returns
 // (the PS2 uploads from them again whenever its texture cache brings the texture back). 16-byte
 // aligned; width and height powers of two from 8 to 1024.

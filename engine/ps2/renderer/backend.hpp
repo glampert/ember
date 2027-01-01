@@ -103,6 +103,7 @@ struct BackendState
     Array<u8> palette_live;
     Array<u8> palette_dirty;
     u32 clut_base = 0; // the first palette's CLUT block
+    TextureStats texture_stats; // the last frame's, and the mode's VRAM
 
     Array<StaticMesh> meshes;
     Array<DisplacedSurface> surfaces;

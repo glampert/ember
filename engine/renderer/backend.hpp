@@ -76,6 +76,9 @@ public:
     bool create_displaced_surface(u32 index, const DisplacedSurfaceDesc& desc);
     void destroy_displaced_surface(u32 index); // outside a frame
 
+    // The texture VRAM and the last frame's texture uploads (PS2; empty on the PC).
+    TextureStats texture_stats() const;
+
     // The drawing size in pixels: the canvas's coordinate space (PC: from PcResolution, updated at
     // begin_frame).
     u16 width() const { return m_width; }

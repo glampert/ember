@@ -864,7 +864,9 @@ void Renderer::draw_displaced_surface(DisplacedSurfaceId surface, const Mat4& tr
 f32 Renderer::display_aspect() const
 {
 #if EMBER_PLATFORM_PS2
-    return 4.0f / 3.0f;
+    // An SD mode fills a 4:3 TV whatever its lines; the HD modes' pixels are square on a 16:9 one
+    // (1080i's 1920x1024 is letterboxed in its 1080 lines).
+    return width() > 640 ? static_cast<f32>(width()) / static_cast<f32>(height()) : 4.0f / 3.0f;
 #else  // EMBER_PLATFORM_PS2
     return static_cast<f32>(width()) / static_cast<f32>(height());
 #endif // EMBER_PLATFORM_PS2

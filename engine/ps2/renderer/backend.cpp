@@ -226,8 +226,12 @@ void reset_texture_vram(const gs::Device& device)
     const u32 clut_blocks = s_state.palette_live.size() * kClutBlocks;
     s_state.clut_base = layout.texture_end_block - clut_blocks;
     s_state.cache.reset(layout.texture_begin_block, s_state.clut_base);
+    s_state.texture_stats = {};
+    s_state.texture_stats.vram = true;
+    s_state.texture_stats.buffers_kib = layout.fixed_pages * 8;
+    s_state.texture_stats.arena_kib = (s_state.clut_base - layout.texture_begin_block) / 4;
     log::info(log::Channel::Renderer, "Texture VRAM: %u KiB for textures, %u palette slots",
-              (s_state.clut_base - layout.texture_begin_block) / 4, s_state.palette_live.size());
+              s_state.texture_stats.arena_kib, s_state.palette_live.size());
 
     for (u8& dirty : s_state.palette_dirty)
     {
@@ -1302,10 +1306,21 @@ void Backend::submit(const FrameData& frame, Image* capture)
     EMBER_PROFILE_COUNTER("tex resident kib", textures.resident_blocks / 4);
 #endif // EMBER_ENABLE_PROFILER
 
+    const vram::CacheStats& cache = s_state.cache.stats();
+    s_state.texture_stats.uploads = cache.uploads;
+    s_state.texture_stats.upload_kib = cache.upload_qwords / 64;
+    s_state.texture_stats.evictions = cache.evictions;
+    s_state.texture_stats.fallbacks = cache.fallbacks;
+
     if (capture != nullptr)
     {
         capture_displayed(*capture);
     }
+}
+
+TextureStats Backend::texture_stats() const
+{
+    return s_state.texture_stats;
 }
 
 bool Backend::capture_displayed(Image& out)

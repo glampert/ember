@@ -1414,6 +1414,11 @@ void Backend::begin_frame()
     m_height = size.height;
 }
 
+TextureStats Backend::texture_stats() const
+{
+    return {}; // no VRAM budget: textures live in the device's memory
+}
+
 bool Backend::capture_displayed(Image& out)
 {
     EMBER_ASSERT(m_initialized);

@@ -236,8 +236,11 @@ public:
     // every build.
     const FrameStats& stats() const { return m_stats; }
 
-    // The picture's width over its height as the viewer sees it: 4:3 on the PS2 (a TV, whatever
-    // the mode's lines), the drawing size's on the PC (its pixels are square).
+    // The mode's texture VRAM and the last frame's texture uploads and evictions (PS2; empty on PC).
+    TextureStats texture_stats() const { return m_backend.texture_stats(); }
+
+    // The picture's width over its height as the viewer sees it: 4:3 in the PS2's SD modes (a TV,
+    // whatever the mode's lines), the drawing size's in its HD modes and on the PC (square pixels).
     f32 display_aspect() const;
 
     // The drawing size: the canvas's coordinate space (PS2: 640 by the mode's lines).
