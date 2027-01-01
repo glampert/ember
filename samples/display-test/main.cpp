@@ -18,11 +18,12 @@
 //   --save      writes every capture, failing or not.
 //
 // The matrix: NTSC and PAL in FIELD and FRAME mode, and 480p, each with 32/32 (Z16 and Z32),
-// 32/16 (Z16 and Z32) and 16/16 (Z16): 25 modes. 16/16 with Z32 is checked to be refused. The PC
-// draws each entry at the mode's canvas size (640x448, 640x512, 640x480) with its depth format,
-// always in 32-bit colour, and accepts every pair (D-57). A capture proves the buffer's contents;
-// DISPLAY's position, magnification and the flicker filter need eyes (and 480p a component cable
-// on a console).
+// 32/16 (Z16 and Z32) and 16/16 (Z16): 25 modes; then 720p and 1080i, 16/16 without depth (the one
+// layout that fits them, D-72): 27. 16/16 with Z32 is checked to be refused. The PC draws each entry
+// at the mode's canvas size (640x448, 640x512, 640x480, 1280x720, 1920x1024) with its depth
+// format, always in 32-bit colour, and accepts every pair (D-57). A capture proves the buffer's
+// contents (1080i's is a 1920x512 field); DISPLAY's position, magnification and the flicker filter
+// need eyes (and the digital modes a component or HDMI cable on a console).
 // ================================================================================================
 
 #include "ember/engine/game/game.hpp"
@@ -44,7 +45,8 @@ using renderer::Interlace;
 using renderer::VideoOutput;
 using renderer::VideoStandard;
 
-constexpr u32 kModeCount = 25;
+constexpr u32 kSdModes = 25;
+constexpr u32 kModeCount = kSdModes + 2; // and 720p, 1080i
 constexpr u32 kMaxRects = 40;
 
 struct Rect
@@ -64,6 +66,14 @@ const char* output_name(const DisplayConfig& display)
     {
         return "480p";
     }
+    if (display.output == VideoOutput::Progressive720)
+    {
+        return "720p";
+    }
+    if (display.output == VideoOutput::Interlaced1080)
+    {
+        return "1080i";
+    }
     const bool pal = display.standard == VideoStandard::Pal;
     if (display.interlace == Interlace::Field)
     {
@@ -74,6 +84,10 @@ const char* output_name(const DisplayConfig& display)
 
 const char* format_name(const DisplayConfig& display)
 {
+    if (display.depth_format == DepthFormat::None)
+    {
+        return display.frame_format == FrameFormat::Color16 ? "16/16 no depth" : "32-bit no depth";
+    }
     const bool deep = display.depth_format == DepthFormat::Depth32;
     switch (display.frame_format)
     {
@@ -86,6 +100,18 @@ const char* format_name(const DisplayConfig& display)
 
 DisplayConfig mode_at(u32 index)
 {
+    // The HD modes, after the standard-definition matrix.
+    if (index >= kSdModes)
+    {
+        DisplayConfig display;
+        display.output = index == kSdModes ? VideoOutput::Progressive720 : VideoOutput::Interlaced1080;
+        display.standard = VideoStandard::Ntsc;
+        display.interlace = Interlace::Frame;
+        display.frame_format = FrameFormat::Color16;
+        display.depth_format = DepthFormat::None;
+        return display;
+    }
+
     struct Output
     {
         VideoOutput output;
