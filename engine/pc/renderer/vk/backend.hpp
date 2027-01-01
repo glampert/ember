@@ -169,7 +169,8 @@ struct BackendState
     // The render target, and the depth format it and the scene pipelines were made for.
     vk::Image color;
     vk::Image depth;
-    VkFormat depth_format = VK_FORMAT_UNDEFINED;
+    VkFormat depth_format = VK_FORMAT_UNDEFINED; // also DepthFormat::None's: no depth image
+    bool scene_pipelines = false;                // built for depth_format
 
     vk::Pipeline canvas;  // into the target
     vk::Pipeline sprite;  // into the target

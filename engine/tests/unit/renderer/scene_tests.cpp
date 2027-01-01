@@ -60,15 +60,17 @@ bool available(const char* test)
     return true;
 }
 
-// A renderer for one test: NTSC 32/32 with 16-bit depth (on PS2, 162 pages of texture VRAM).
+// A renderer for one test: NTSC 32/32 with 16-bit depth (on PS2, 162 pages of texture VRAM), or
+// without depth.
 struct Session
 {
     bool ok = false;
 
-    Session()
+    explicit Session(DepthFormat depth = DepthFormat::Depth16)
     {
         Config config;
         config.display.standard = VideoStandard::Ntsc;
+        config.display.depth_format = depth;
 #if EMBER_PLATFORM_PC
         config.gpu_validation = true;
 #endif // EMBER_PLATFORM_PC
@@ -355,6 +357,60 @@ EMBER_TEST(Scene, SecondPassLandsOnlyOnTheFirst)
     EMBER_CHECK(near(capture, pixel_of({ -0.3f, 0.0f, -2.5f }, capture), lit(1.0f, green)));
     EMBER_CHECK(near(capture, pixel_of({ 0.4f, 0.0f, -3.0f }, capture),
                      { clamp_255(once.r * 2), clamp_255(once.g * 2), clamp_255(once.b * 2) }));
+}
+
+EMBER_TEST(Scene, DepthlessDrawsPaintInOrder)
+{
+    if (!available("Scene.DepthlessDrawsPaintInOrder"))
+    {
+        return;
+    }
+    Session session{ DepthFormat::None };
+    EMBER_REQUIRE(session.ok);
+
+    // Without a depth buffer (D-72) the later draw wins wherever both reach, nearer or not: the
+    // far red quad drawn second covers the near green one.
+    Quad far_quad{ 0.0f, 0.0f, -4.0f, 1.4f };
+    Quad near_quad{ 0.3f, 0.0f, -3.0f, 0.6f };
+    EMBER_REQUIRE(far_quad.mesh.is_valid() && near_quad.mesh.is_valid());
+    const Color red = Color::opaque(255, 0, 0);
+    const Color green = Color::opaque(0, 255, 0);
+
+    for (u32 order = 0; order < 2; ++order)
+    {
+        Image capture;
+        frame(capture, even_light(1.0f),
+              [&]
+              {
+                  const StaticMeshId first = order == 0 ? far_quad.mesh : near_quad.mesh;
+                  const StaticMeshId second = order == 0 ? near_quad.mesh : far_quad.mesh;
+                  s_renderer.draw_static_mesh(first, Mat4::identity(), untextured(order == 0 ? red : green));
+                  s_renderer.draw_static_mesh(second, Mat4::identity(), untextured(order == 0 ? green : red));
+              });
+        EMBER_REQUIRE(capture.valid());
+        const Pixel at = pixel_of({ 0.3f, 0.0f, -3.0f }, capture);
+        EMBER_CHECK(near(capture, at, lit(1.0f, order == 0 ? green : red)));
+        EMBER_CHECK(near(capture, pixel_of({ -0.5f, 0.0f, -4.0f }, capture), lit(1.0f, red)));
+    }
+
+    // A two-pass material (opaque, then Add FIX 1.0) drawn over a nearer quad: both passes land on
+    // its own pixels, the cover's included, since nothing tests depth between them.
+    Quad cover{ -0.3f, 0.0f, -2.5f, 0.5f };
+    Quad quad{ 0.0f, 0.0f, -3.0f, 1.2f };
+    EMBER_REQUIRE(cover.mesh.is_valid() && quad.mesh.is_valid());
+    const Color colour = Color::opaque(100, 60, 30);
+    Image capture;
+    frame(capture, even_light(1.0f),
+          [&]
+          {
+              s_renderer.draw_static_mesh(cover.mesh, Mat4::identity(), untextured(green));
+              s_renderer.draw_static_mesh(quad.mesh, Mat4::identity(), untextured(colour, PassBlend::Add, 128));
+          });
+    EMBER_REQUIRE(capture.valid());
+    const Rgb once = lit(1.0f, colour);
+    const Rgb twice = { clamp_255(once.r * 2), clamp_255(once.g * 2), clamp_255(once.b * 2) };
+    EMBER_CHECK(near(capture, pixel_of({ -0.3f, 0.0f, -3.0f }, capture), twice));
+    EMBER_CHECK(near(capture, pixel_of({ 0.4f, 0.0f, -3.0f }, capture), twice));
 }
 
 EMBER_TEST(Scene, CanvasDrawsOverThreeD)

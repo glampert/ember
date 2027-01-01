@@ -208,14 +208,26 @@ void draw_batch(dma::DisplayList& list, u32 entry, const CanvasVertex* vertices,
 // ------------------------------------------------------------------------------------------------
 // Textures and palettes
 
+// Whether `layout` leaves room for the CLUT slots above its buffers (an HD mode leaves 32 pages).
+bool palettes_fit(const gs::VramLayout& layout)
+{
+    const u32 clut_blocks = s_state.palette_live.size() * kClutBlocks;
+    return layout.texture_begin_block + clut_blocks <= layout.texture_end_block;
+}
+
 // VRAM for the device's mode: the CLUT slots at the top of the texture range, the cache's arena
 // below them. Nothing is resident afterwards, and every palette uploads again.
 void reset_texture_vram(const gs::Device& device)
 {
     const gs::VramLayout& layout = device.layout();
+    EMBER_VERIFY_MSG(palettes_fit(layout), "renderer: %u palettes' CLUT slots do not fit the mode's VRAM",
+                     s_state.palette_live.size());
+
     const u32 clut_blocks = s_state.palette_live.size() * kClutBlocks;
     s_state.clut_base = layout.texture_end_block - clut_blocks;
     s_state.cache.reset(layout.texture_begin_block, s_state.clut_base);
+    log::info(log::Channel::Renderer, "Texture VRAM: %u KiB for textures, %u palette slots",
+              (s_state.clut_base - layout.texture_begin_block) / 4, s_state.palette_live.size());
 
     for (u8& dirty : s_state.palette_dirty)
     {
@@ -821,7 +833,10 @@ vu::StaticLitPassRegisters pass_registers(const DrawPass& pass, u32 index, vram:
         registers.clamp = texture.clamp;
     }
     registers.alpha = vu::static_lit_alpha(pass.blend, pass.fix);
-    registers.test = gs::test({ .depth = gs::ZTest::GEqual });
+    // GEQUAL, or ALWAYS without a depth buffer (DepthFormat::None, D-72), where draws paint in the
+    // order they come and a later pass lands on its first pass's pixels because they are the same
+    // triangles.
+    registers.test = s_state.device.depth_test_register();
     registers.zbuf = s_state.device.depth_register(index == 0);
     registers.prim = vu::static_lit_prim(textured, pass.blend);
     return registers;
@@ -1127,6 +1142,12 @@ bool Backend::set_display(const DisplayConfig& display)
     if (const char* why = gs::validate(mode); why != nullptr)
     {
         log::warning(log::Channel::Renderer, "Display mode rejected: %s", why);
+        return false;
+    }
+    if (!palettes_fit(gs::plan_layout(mode))) [[unlikely]]
+    {
+        log::warning(log::Channel::Renderer, "Display mode rejected: %u palettes' CLUT slots do not fit its VRAM",
+                     s_state.palette_live.size());
         return false;
     }
 

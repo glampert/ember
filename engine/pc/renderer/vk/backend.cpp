@@ -135,9 +135,16 @@ CanvasSize drawing_size(const DisplayConfig& display, CanvasSize current)
     return size;
 }
 
-// D16 or D32, as asked; the other if the device cannot attach that one.
+// D16 or D32, as asked; the other if the device cannot attach that one. DepthFormat::None has no
+// depth image at all (D-72): VK_FORMAT_UNDEFINED, for which the pipelines take no depth state and
+// the scene no depth attachment, so draws paint in their order as the PS2's do.
 VkFormat choose_depth_format(DepthFormat depth)
 {
+    if (depth == DepthFormat::None)
+    {
+        return VK_FORMAT_UNDEFINED;
+    }
+
     const VkFormat wanted = depth == DepthFormat::Depth32 ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_D16_UNORM;
     const VkFormat other = depth == DepthFormat::Depth32 ? VK_FORMAT_D16_UNORM : VK_FORMAT_D32_SFLOAT;
 
@@ -297,6 +304,7 @@ void release_scene_pipelines(vk::DeletionQueue* retired)
         }
     }
     release(s_state.displaced_wire);
+    s_state.scene_pipelines = false;
 }
 
 bool create_present_pipeline(VkFormat format)
@@ -325,7 +333,7 @@ bool ensure_target(CanvasSize size, vk::DeletionQueue* retired)
     const VkFormat depth_format = choose_depth_format(s_state.display.depth_format);
 
     if (s_state.color.valid() && s_state.color.width() == size.width && s_state.color.height() == size.height &&
-        s_state.depth_format == depth_format)
+        s_state.depth_format == depth_format && s_state.scene_pipelines)
     {
         return true;
     }
@@ -341,12 +349,13 @@ bool ensure_target(CanvasSize size, vk::DeletionQueue* retired)
         s_state.depth.destroy(s_state.device);
     }
 
-    if (depth_format != s_state.depth_format)
+    if (depth_format != s_state.depth_format || !s_state.scene_pipelines)
     {
         release_scene_pipelines(retired);
 
         s_state.depth_format = depth_format;
-        if (!create_scene_pipelines(depth_format))
+        s_state.scene_pipelines = create_scene_pipelines(depth_format);
+        if (!s_state.scene_pipelines)
         {
             return false;
         }
@@ -364,7 +373,8 @@ bool ensure_target(CanvasSize size, vk::DeletionQueue* retired)
     depth.format = depth_format;
     depth.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
 
-    if (!s_state.color.create(s_state.device, color) || !s_state.depth.create(s_state.device, depth))
+    const bool has_depth = depth_format != VK_FORMAT_UNDEFINED;
+    if (!s_state.color.create(s_state.device, color) || (has_depth && !s_state.depth.create(s_state.device, depth)))
     {
         log::error(log::Channel::Renderer, "Render target %ux%u could not be created", static_cast<u32>(size.width),
                    static_cast<u32>(size.height));
@@ -372,7 +382,10 @@ bool ensure_target(CanvasSize size, vk::DeletionQueue* retired)
     }
 
     log::info(log::Channel::Renderer, "Drawing at %ux%u, depth %s", static_cast<u32>(size.width),
-              static_cast<u32>(size.height), depth_format == VK_FORMAT_D32_SFLOAT ? "D32" : "D16");
+              static_cast<u32>(size.height),
+              !has_depth                             ? "none"
+              : depth_format == VK_FORMAT_D32_SFLOAT ? "D32"
+                                                     : "D16");
     return true;
 }
 
@@ -434,7 +447,11 @@ void set_viewport(VkCommandBuffer command_buffer, u32 x, u32 y, u32 width, u32 h
 void begin_scene(VkCommandBuffer command_buffer, Color clear)
 {
     s_state.color.transition(command_buffer, vk::ImageState::ColorAttachment);
-    s_state.depth.transition(command_buffer, vk::ImageState::DepthAttachment);
+    const bool has_depth = s_state.depth.valid();
+    if (has_depth)
+    {
+        s_state.depth.transition(command_buffer, vk::ImageState::DepthAttachment);
+    }
 
     VkRenderingAttachmentInfoKHR color = {};
     color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR;
@@ -461,7 +478,7 @@ void begin_scene(VkCommandBuffer command_buffer, Color clear)
     rendering.layerCount = 1;
     rendering.colorAttachmentCount = 1;
     rendering.pColorAttachments = &color;
-    rendering.pDepthAttachment = &depth;
+    rendering.pDepthAttachment = has_depth ? &depth : nullptr;
 
     vkCmdBeginRenderingKHR(command_buffer, &rendering);
     set_viewport(command_buffer, 0, 0, s_state.color.width(), s_state.color.height());
