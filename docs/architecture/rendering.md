@@ -27,12 +27,12 @@ timeline and [budgets.md](budgets.md) for VRAM and VU1 budgets.
 ```cpp
 namespace ember::gfx::gs {                    // engine/ps2/gfx/gs/
 enum class Standard : u8 { Auto, Ntsc, Pal };           // Auto: the console's ROM region
-enum class Output : u8 { Interlaced, Progressive480 };  // 720p/1080i: gfx::hires (§1.7)
+enum class Output : u8 { Interlaced, Progressive480, Progressive720, Interlaced1080 };  // HD: D-72
 enum class Interlace : u8 { Field, Frame };
 enum class FrameFormat : u8 { Color16, Color32Display16, Color32 };   // draw/display bits
-enum class DepthFormat : u8 { Depth16, Depth32 };   // 16 → PSMZ16/PSMZ16S (matched to the colour group), 32 → PSMZ32
+enum class DepthFormat : u8 { Depth16, Depth32, None };   // 16 → PSMZ16/PSMZ16S (matched to the colour group), 32 → PSMZ32
 struct DisplayMode { Output output; Standard standard; Interlace interlace;
-                     FrameFormat frame_format; DepthFormat depth_format; };   // 640 wide
+                     FrameFormat frame_format; DepthFormat depth_format; };   // display_width(): 640, 1280, 1920
 struct VramLayout;                            // pages of the draw/display/depth buffers, texture blocks
 
 // display_mode.hpp: pure, host-tested
@@ -40,6 +40,14 @@ const char* validate(const DisplayMode&);     // why the GS cannot run it, or nu
 VramLayout plan_layout(const DisplayMode&);   // whole page rows, page-aligned from 0
 DisplayTiming display_timing(const DisplayMode&, s32 bios_dx, s32 bios_dy);  // DISPLAY1/2, PMODE
 DisplayBuffers display_buffers(const DisplayMode&, u32 page, Psm);           // DISPFB1/2
+// HD (D-72): 720p is two 1280x720 PSMCT16 buffers, 1080i two 1920x512 FRAME-mode fields (each
+// the whole buffer: 1024 of its 1080 lines), 480 of 512 pages each, so both run 16/16 with
+// DepthFormat::None (validate refuses depth, 32-bit colour and FIELD mode there). SetGsCrt 0x52
+// and 0x51; DISPLAY from gsKit's console-set origins (720p 306/24 over 1280 clocks and 720 lines,
+// 1080i 236/38 over 1920 and 1080), the board's offsets, the magnification that fits, centred;
+// 1080i keeps an even start, a FRAME field's MAGV one less, and SMODE2 (1, 1, 0) written after
+// SetGsCrt, which leaves FFMD at FIELD (quake2-ps2's experimental_hi-res branch, run on a
+// console).
 
 enum class PresentMode : u8 { Pipelined, Immediate };
 enum class Target : u8 { Draw, Displayed };
@@ -499,13 +507,23 @@ VRAM is 4 MiB: 512 pages of 8 KiB.
 | PAL 640×512 | 32/32 | 400 pages | 917,504 B |
 | PAL 640×512 | 16/16 | 240 pages | 2,228,224 B |
 | 480p 640×480 | 16/16 | 240 pages | 2,228,224 B |
-| 720p 1280×720 | hi-res: one CT16 display buffer + strip Z16 | ≈ 260 pages | ≈ 2.0 MB (measure) |
-| 1080i 1920×1080 | hi-res: field-height 1920×540 CT16 buffer + strip Z16 | ≈ 300 pages | ≈ 1.7 MB (measure) |
+| 720p 1280×720 | 16/16 without depth (2× CT16, D-72) | 480 pages, 3,932,160 B | 262,144 B (224 KiB after the 32 CLUT slots) |
+| 1080i 1920×1024 (two 1920×512 fields) | 16/16 without depth (2× CT16, FRAME) | 480 pages | 262,144 B (224 KiB after the CLUT slots) |
+| 720p / 1080i (M10) | beam racing: one CT16 display buffer + strip Z16 | ≈ 260 / 300 pages | ≈ 2.0 / 1.7 MB (measure) |
 
 - Page geometry: a PSMCT32 page is 64×32 pixels and a PSMCT16 page is 64×64, so a 640×448
   CT32 buffer is 10 × 14 = 140 pages and a CT16 buffer is 10 × 7 = 70 pages.
 - `Depth32` (PSMZ32) doubles depth VRAM: 140 pages instead of 70 at 640×448, which leaves
-  753,664 B for textures in 32/32.
+  753,664 B for textures in 32/32. `DepthFormat::None` drops the depth buffer in any mode: 16/16
+  NTSC then holds 140 fixed pages, 32/32 280.
+- **Drawing without depth** (D-72): TEST keeps ZTE 1 with ZTST ALWAYS (ZTE 0 is prohibited),
+  ZBUF is masked, and draws paint in the order they come: a game draws back to front (hires-cube:
+  the floor, then a convex cube's faces turned to the eye, then the glow). A material's later
+  passes still land on its first pass's pixels, since they are the same triangles. The PC has no
+  depth attachment in that mode, so both platforms paint alike. `Renderer::texture_stats()`
+  reports the mode's buffer and texture VRAM and the last frame's texture uploads and evictions
+  (PS2). `Renderer::display_aspect()` is 4:3 in the SD modes and the canvas's ratio in the HD
+  ones (square pixels on a 16:9 TV).
 
 ### 1.7 Hi-res beam racing (`gfx::hires`)
 
@@ -536,8 +554,9 @@ public:
 }
 ```
 
-There is one 16-bit display buffer at full output resolution, and only a strip-sized depth
-buffer. Each strip is redrawn every field just behind the beam, by replaying the last finished
+Today's HD modes (D-72) have no depth buffer at all: two full 16-bit buffers. Beam racing (M10)
+trades the second buffer for depth: there is one 16-bit display buffer at full output resolution,
+and only a strip-sized depth buffer. Each strip is redrawn every field just behind the beam, by replaying the last finished
 frame's DMA chain.
 - **Timing.** EE timer T1 counts H-blanks and its interrupt wakes a highest-priority pass
   thread. quake2-ps2 found that an interrupt per H-sync line costs a quarter of the EE.

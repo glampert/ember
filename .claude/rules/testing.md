@@ -180,17 +180,20 @@ proofs are in performance.md.
   `--data-probe` as games do, so `-- --boot-profile usb --data-probe ember-probe.txt --filter Fs.`
   runs them on the FAT image (and `hdd` on PFS), where close results and flush differ from `host:`.
 - **Display modes and captures** (rendering.md §1.1, the M3 gate): `ember-run run
-  display-test.elf -- --cycle 60 --verify` steps through all 25 display modes (NTSC/PAL FIELD and
-  FRAME, 480p; 32/32, 32/16 and 16/16 with Z16 and Z32), reads each back from VRAM and compares the
+  display-test.elf -- --cycle 60 --verify` steps through all 27 display modes (NTSC/PAL FIELD and
+  FRAME, 480p; 32/32, 32/16 and 16/16 with Z16 and Z32; then 720p and 1080i, 16/16 without depth,
+  D-72), reads each back from VRAM and compares the
   whole capture with the pattern it drew (16-bit buffers within 12 levels for 5-bit channels plus
   dither, 32-bit within 3; pixels on a rectangle's edge may match either side). It logs
-  `display-test: <mode> PASS|FAIL`, then `display-test: PASS (25 of 25 modes)`, and exits 1 on a
+  `display-test: <mode> PASS|FAIL`, then `display-test: PASS (27 of 27 modes)`, and exits 1 on a
   failure, writing the failing capture to `user/captures/display-test-<n>.png`. The PC draws each
-  mode at its canvas size (448, 512 or 480 lines) with its depth format, in 32-bit colour, and
-  checks all 25 (D-57). Under PCSX2's **hardware** renderer 16/16 NTSC FRAME and 16/16 480p fail
-  from rows 192 and 448 (the last, half-filled PSMCT16 page row reads back stale VRAM from an
-  earlier mode, whatever the band size, hold length or clears); with the software renderer
-  (`[EmuCore/GS] Renderer = 13`, under the ini rule) all 25 pass. A capture proves the buffer, not
+  mode at its canvas size (448, 512 or 480 lines; 1280x720, 1920x1024) with its depth format, in
+  32-bit colour, and checks all 27 (D-57). Under PCSX2's **hardware** renderer 16/16 NTSC FRAME and
+  16/16 480p fail from rows 192 and 448 (the last, half-filled PSMCT16 page row reads back stale
+  VRAM from an earlier mode, whatever the band size, hold length or clears), and 720p reads rows
+  512-575 black (pages 160-179, the previous mode's depth buffer: a target cached in another
+  format); with the software renderer (`[EmuCore/GS] Renderer = 13`, under the ini rule) all 27
+  pass. 1080i's capture is its 1920x512 field. A capture proves the buffer, not
   DISPLAY's position, magnification or the flicker filter: those, the splash and mode switches
   without garbage need eyes, and 480p a console.
 - **Captures in any game:** `-- --capture 60,120` writes `user/captures/capture-60.png` (PS2: VRAM; PC: the
@@ -297,6 +300,13 @@ proofs are in performance.md.
   two strip tests). `samples/displace-cube --smoketest` compares frames 60 (Both, level 8), 120
   (Displaced, 4), 180 (Bump), 240 (Wire, 2) and 300 (Both, 8, close: the near plane cuts patches)
   with `samples/displace-cube/references/{pc,ps2}/`; reruns match exactly on both platforms.
+- **HD** (D-72): `DisplayMode.Hd*` (layouts, refusals, DISPLAY/SMODE2/CRT values worked out by
+  hand), `VuFrameConstants.HdScreensFitTheWindow`, `Scene.DepthlessDrawsPaintInOrder` on both
+  platforms (a later far quad covers a nearer one; a second pass lands on its first; a seeded
+  "None keeps D16" on PC failed it). `samples/hires-cube --smoketest` captures 480i at frame 60,
+  720p at 120 and 1080i at 180 (switched live) against `references/{pc,ps2}/`; reruns match
+  exactly on both. Its countdown back to 480i and its input need eyes; the HD picture on a TV
+  (component or HDMI), its setup and the GS's cost of it need a console.
 - **VU1 programs** (D-59): `VuPrograms.*` and `VuFrameConstants.*` test the program manager and
   the frame constants on both platforms with fake programs (the REF + MPG uploads a bind writes,
   evictions, init's fit checks). In PCSX2, `VuStaticLit.*`, `VuDisplace.*`, `VuCanvasTriangles.*` and

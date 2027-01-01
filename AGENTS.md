@@ -60,6 +60,8 @@ tools/target/debug/ember-run run  build/ps2-debug/bin/bump-cube.elf -- --smokete
 tools/target/debug/ember-run run  build/pc-debug/bin/bump-cube --bless samples/bump-cube/references/pc  # new references (explain why)
 tools/target/debug/ember-run run  build/ps2-debug/bin/displace-cube.elf -- --smoketest  # VU1 Displace: displaced faces, 5 frames
 tools/target/debug/ember-run run  build/ps2-debug/bin/asset-test.elf -- --verify   # a cooked package mounted, gathered, inflated, checked
+tools/target/debug/ember-run run  build/ps2-debug/bin/hires-cube.elf -- --mode 720p  # 480i/480p/720p/1080i live (L1/R1); --smoketest
+tools/target/debug/ember-run run  build/ps2-debug/bin/hello-triangle.elf -- --video 1080i  # any game in HD: 16/16 without depth (D-72)
 build/pc-debug/tools/ember/release/ember-cook list build/pc-debug/bin/packages/asset-test/asset-test.epk  # a package's TOC
 tools/target/debug/ember-run run  build/pc-debug/bin/hello-triangle -- --stats  # any game: fps and frame times at the top left
 tools/target/debug/ember-run run  build/ps2-profile/bin/hello-triangle.elf -- --serial-frames --frame-log user/serial.eflg --frames 600  # PS2 frames serial, not pipelined

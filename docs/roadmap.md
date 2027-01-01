@@ -494,6 +494,10 @@ per-section budgets are set so that the whole level cannot be resident at once.
 - [ ] `gfx::hires::BeamRacer`: T1 H-blank counter and pass thread, ZBUF fixups,
       `StripClassifier`/skip tags.
 - [ ] 720p and 1080i modes; watchdog fallback to 480p; hi-res content budget.
+      *Brought forward without beam racing (D-72): double-buffered 720p and 1080i at full
+      resolution without depth, `samples/hires-cube` switching live between 480i, 480p, 720p and
+      1080i with a 15 s fallback to 480i, display-test's 27 modes; PC and PCSX2. Beam racing
+      (depth back at full resolution), the content budget and the console run remain.*
 - [ ] Captures composited from strips.
 
 **Gate**

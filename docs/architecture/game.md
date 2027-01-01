@@ -56,8 +56,9 @@ frame log stop ─▶ Game::shutdown ─▶ Renderer::shutdown ─▶ Window::sh
   program name first.
 - **Display and splash** (rendering.md §1.1, D-56). `Config::display` picks the output, standard,
   interlace and frame and depth formats (by default auto-standard interlaced FIELD, 32/32 with a
-  16-bit depth buffer); `--video auto|ntsc|pal|480p` (480p runs in FRAME mode),
-  `--interlace field|frame`, `--frame-format 32|32-16|16` and `--depth 16|32` override it. On
+  16-bit depth buffer); `--video auto|ntsc|pal|480p|720p|1080i` (480p runs in FRAME mode; 720p
+  and 1080i also pick 16/16 without depth, the one layout that fits them, D-72),
+  `--interlace field|frame`, `--frame-format 32|32-16|16` and `--depth 16|32|none` override it. On
   PC, `display.pc_resolution` sets the drawing size (D-57: the PS2 canvas by default, the window's
   pixels, or a fixed size; `--pc-resolution console|window|<W>x<H>`), and `Config::gpu_validation`
   (or `--gpu-validation on|off`) switches Vulkan validation, on by default in Debug builds. The
