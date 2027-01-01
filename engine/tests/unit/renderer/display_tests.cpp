@@ -10,6 +10,8 @@
 #include "ember/engine/renderer/display.hpp"
 #include "ember/engine/test/test.hpp"
 
+#include <utility>
+
 using namespace ember;
 
 EMBER_TEST(Display, ConsoleCanvasSizes)
@@ -54,7 +56,7 @@ EMBER_TEST(Display, ConsoleCanvasMatchesTheGs)
             mode.standard = standard == renderer::VideoStandard::Pal ? gs::Standard::Pal : gs::Standard::Ntsc;
             mode.interlace = interlace == renderer::Interlace::Frame ? gs::Interlace::Frame : gs::Interlace::Field;
 
-            EMBER_CHECK_EQ(static_cast<u32>(renderer::console_canvas_size(display).width), gs::kDisplayWidth);
+            EMBER_CHECK_EQ(static_cast<u32>(renderer::console_canvas_size(display).width), gs::display_width(mode));
             EMBER_CHECK_EQ(static_cast<u32>(renderer::console_canvas_size(display).height), gs::visible_lines(mode));
         }
     }
@@ -68,6 +70,22 @@ EMBER_TEST(Display, ConsoleCanvasMatchesTheGs)
     mode.output = gs::Output::Progressive480;
     mode.interlace = gs::Interlace::Frame;
     EMBER_CHECK_EQ(static_cast<u32>(renderer::console_canvas_size(progressive).height), gs::visible_lines(mode));
+
+    // The HD canvases are the GS layer's buffers: 1280x720, and 1080i's two 1920x512 fields.
+    const std::pair<renderer::VideoOutput, gs::Output> hd[] = {
+        { renderer::VideoOutput::Progressive720, gs::Output::Progressive720 },
+        { renderer::VideoOutput::Interlaced1080, gs::Output::Interlaced1080 },
+    };
+    for (const auto& [output, gs_output] : hd)
+    {
+        renderer::DisplayConfig display;
+        display.output = output;
+        gs::DisplayMode hd_mode;
+        hd_mode.standard = gs::Standard::Ntsc;
+        hd_mode.output = gs_output;
+        EMBER_CHECK_EQ(static_cast<u32>(renderer::console_canvas_size(display).width), gs::display_width(hd_mode));
+        EMBER_CHECK_EQ(static_cast<u32>(renderer::console_canvas_size(display).height), gs::visible_lines(hd_mode));
+    }
 }
 
 EMBER_TEST(Display, ParsesPcResolution)

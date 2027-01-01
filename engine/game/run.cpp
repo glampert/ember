@@ -124,6 +124,14 @@ void apply_display_flags(renderer::DisplayConfig& display)
             display.output = VideoOutput::Progressive480;
             display.interlace = Interlace::Frame;
         }
+        else if (flag_is(video, "720p") || flag_is(video, "1080i"))
+        {
+            // The only layout that fits (D-72): 16/16 without depth, in FRAME mode.
+            display.output = flag_is(video, "720p") ? VideoOutput::Progressive720 : VideoOutput::Interlaced1080;
+            display.interlace = Interlace::Frame;
+            display.frame_format = FrameFormat::Color16;
+            display.depth_format = DepthFormat::None;
+        }
         else if (flag_is(video, "ntsc") || flag_is(video, "pal") || flag_is(video, "auto"))
         {
             display.output = VideoOutput::Interlaced;
@@ -133,7 +141,7 @@ void apply_display_flags(renderer::DisplayConfig& display)
         }
         else
         {
-            log::warning(log::Channel::Game, "--video takes auto, ntsc, pal or 480p, not %s", video);
+            log::warning(log::Channel::Game, "--video takes auto, ntsc, pal, 480p, 720p or 1080i, not %s", video);
         }
     }
 
@@ -165,13 +173,15 @@ void apply_display_flags(renderer::DisplayConfig& display)
 
     if (const char* depth = sys::cmdline::flag_value("--depth"); depth != nullptr)
     {
-        if (flag_is(depth, "16") || flag_is(depth, "32"))
+        if (flag_is(depth, "16") || flag_is(depth, "32") || flag_is(depth, "none"))
         {
-            display.depth_format = flag_is(depth, "32") ? DepthFormat::Depth32 : DepthFormat::Depth16;
+            display.depth_format = flag_is(depth, "32")     ? DepthFormat::Depth32
+                                   : flag_is(depth, "none") ? DepthFormat::None
+                                                            : DepthFormat::Depth16;
         }
         else
         {
-            log::warning(log::Channel::Game, "--depth takes 16 or 32, not %s", depth);
+            log::warning(log::Channel::Game, "--depth takes 16, 32 or none, not %s", depth);
         }
     }
 

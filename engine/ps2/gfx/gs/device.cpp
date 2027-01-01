@@ -130,9 +130,15 @@ void send_packet(std::span<const Qword> packet, const char* what)
     dma::wait(dma::Channel::Gif, what);
 }
 
+// Without a depth buffer ZBUF is masked (and TEST ALWAYS), so nothing reads or writes its page.
 u64 depth_state(const VramLayout& layout, bool write)
 {
-    return zbuf(layout.depth_page, layout.depth, !write);
+    return zbuf(layout.depth_page, layout.depth, !write || !layout.has_depth);
+}
+
+u64 depth_test(const VramLayout& layout)
+{
+    return test({ .depth = layout.has_depth ? ZTest::GEqual : ZTest::Always });
 }
 
 } // namespace
@@ -195,10 +201,11 @@ bool Device::init(const DisplayMode& requested, Color background)
     const CrtMode crt = crt_mode(mode);
     SetGsCrt(crt.interlaced, crt.mode, crt.frame_mode);
 
-    // 480p takes the board's own offsets where the BIOS has the syscall (gsKit's check).
+    // The digital modes take the board's own offsets where the BIOS has the syscall (gsKit's
+    // check).
     s32 bios_dx = 0;
     s32 bios_dy = 0;
-    if (mode.output == Output::Progressive480 && GetSyscallHandler(__NR__GetGsDxDyOffset) != nullptr)
+    if (is_digital(mode) && GetSyscallHandler(__NR__GetGsDxDyOffset) != nullptr)
     {
         int dx = 0;
         int dy = 0;
@@ -210,6 +217,10 @@ bool Device::init(const DisplayMode& requested, Color background)
     }
 
     const DisplayTiming timing = display_timing(mode, bios_dx, bios_dy);
+    if (timing.set_smode2)
+    {
+        write_privileged(kSmode2Address, timing.smode2); // 1080i: FRAME mode, which SetGsCrt leaves at FIELD
+    }
     write_privileged(kDisplay1Address, timing.display1);
     write_privileged(kDisplay2Address, timing.display2);
 
@@ -232,12 +243,14 @@ bool Device::init(const DisplayMode& requested, Color background)
     init_vblank_wait();
 
     log::info(log::Channel::Renderer, "GS %s %ux%u%s %s, depth %s: %u fixed pages, textures from block %u",
-              mode.output == Output::Progressive480 ? "480p" : standard_name(mode.standard), m_layout.width,
-              visible_lines(mode),
+              output_name(mode), m_layout.width, visible_lines(mode),
               mode.output == Output::Interlaced ? (mode.interlace == Interlace::Field ? " FIELD" : " FRAME") : "",
               frame_format_name(mode.frame_format),
-              m_layout.depth == Psm::Z32 ? "Z32" : (m_layout.depth == Psm::Z16 ? "Z16" : "Z16S"), m_layout.fixed_pages,
-              m_layout.texture_begin_block);
+              !m_layout.has_depth          ? "none"
+              : m_layout.depth == Psm::Z32 ? "Z32"
+              : m_layout.depth == Psm::Z16 ? "Z16"
+                                           : "Z16S",
+              m_layout.fixed_pages, m_layout.texture_begin_block);
     return true;
 }
 
@@ -290,7 +303,7 @@ void Device::write_frame_state(GifWriter& writer, Target target) const
     writer.set(Reg::Zbuf, depth_state(m_layout, depth));
     writer.set(Reg::XyOffset, xyoffset(to_fixed_12_4(origin_x()), to_fixed_12_4(origin_y())));
     writer.set(Reg::Scissor, scissor(0, m_layout.width - 1, 0, m_layout.height - 1));
-    writer.set(Reg::Test, test({ .depth = depth ? ZTest::GEqual : ZTest::Always }));
+    writer.set(Reg::Test, depth ? depth_test(m_layout) : test({ .depth = ZTest::Always }));
     writer.set(Reg::Alpha, kAlphaStraight);
     writer.set(Reg::Dimx, dimx(kDitherMatrix));
     writer.set(Reg::Dthe, dthe(dither));
@@ -302,6 +315,11 @@ void Device::write_frame_state(GifWriter& writer, Target target) const
 u64 Device::depth_register(bool write) const
 {
     return depth_state(m_layout, write);
+}
+
+u64 Device::depth_test_register() const
+{
+    return depth_test(m_layout);
 }
 
 void Device::write_clear(GifWriter& writer, Color color) const
@@ -316,7 +334,7 @@ void Device::write_clear(GifWriter& writer, Color color) const
     writer.set(Reg::Rgbaq, rgbaq(color.r, color.g, color.b, color.a));
     writer.set(Reg::Xyz2, xyz(x0, y0, 0));
     writer.set(Reg::Xyz2, xyz(x1, y1, 0));
-    writer.set(Reg::Test, test({ .depth = ZTest::GEqual }));
+    writer.set(Reg::Test, depth_test(m_layout));
 }
 
 void Device::clear_all_buffers(Color color)

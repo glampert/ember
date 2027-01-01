@@ -89,12 +89,18 @@ public:
     u32 origin_y() const { return kWindowCenter - m_layout.height / 2; }
 
     // Context 1's environment for the target buffer: FRAME, ZBUF, XYOFFSET, SCISSOR, TEST (ZTE 1,
-    // GEQUAL), ALPHA (straight), dither on 16-bit targets, COLCLAMP, PRMODECONT, TEXA. Inside an
-    // A+D run.
+    // GEQUAL; ALWAYS without depth), ALPHA (straight), dither on 16-bit targets, COLCLAMP,
+    // PRMODECONT, TEXA. Inside an A+D run.
     void write_frame_state(GifWriter& writer, Target target) const;
 
     // The draw buffers' ZBUF value, depth writes on or masked (a later pass over drawn pixels, 2D).
+    // Without a depth buffer (DepthFormat::None) it is always masked.
     u64 depth_register(bool write) const;
+
+    // TEST for a 3D draw: ZTE 1 with GEQUAL, or ALWAYS without a depth buffer, where draws paint
+    // in the order they come (ZTE 0 is prohibited: gs-renderer.md).
+    u64 depth_test_register() const;
+    bool has_depth() const { return m_layout.has_depth; }
 
     // One sprite over the whole buffer in `color`, depth to 0 (the far plane: near is the largest
     // value, ZTEST GEQUAL). Inside an A+D run, after write_frame_state.

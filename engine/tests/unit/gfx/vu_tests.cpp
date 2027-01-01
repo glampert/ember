@@ -454,6 +454,32 @@ EMBER_TEST(VuFrameConstants, ViewProjectionMapsClipSpaceToTheWindow)
     EMBER_CHECK(frame.view_projection.rows[0].x * vu::kGuardBandScale < 1.0f);
 }
 
+EMBER_TEST(VuFrameConstants, HdScreensFitTheWindow)
+{
+    // 720p's 1280x720 buffer and 1080i's 1920x512 fields (D-72): the screen's edge at half the
+    // buffer from the centre, and the guard band the clipper judges (the screen scaled by
+    // kGuardBandScale) still inside the 4096-pixel window, whose 12.4 registers hold it.
+    const f32 sizes[][2] = { { 1280.0f, 720.0f }, { 1920.0f, 512.0f } };
+    for (const auto& size : sizes)
+    {
+        vu::FrameConstants frame;
+        vu::init_frame_constants(frame);
+        vu::Viewport viewport;
+        viewport.width = size[0];
+        viewport.height = size[1];
+        vu::set_view_projection(frame, Mat4::identity(), viewport);
+
+        const f32 edge_x = frame.gs_offset[0] + frame.view_projection.rows[0].x * frame.gs_scale[0];
+        const f32 edge_y = frame.gs_offset[1] + frame.view_projection.rows[1].y * frame.gs_scale[1];
+        EMBER_CHECK_NEAR(edge_x, 2048.0f + size[0] * 0.5f, 0.01f);
+        EMBER_CHECK_NEAR(edge_y, 2048.0f + size[1] * 0.5f, 0.01f);
+
+        const f32 band_x = frame.view_projection.rows[0].x * vu::kGuardBandScale;
+        EMBER_CHECK(band_x < 1.0f);
+        EMBER_CHECK(2048.0f + band_x * 2048.0f < 4096.0f);
+    }
+}
+
 EMBER_TEST(VuFrameConstants, WritesFlushBaseOffsetAndTheBlock)
 {
     vu::FrameConstants frame;

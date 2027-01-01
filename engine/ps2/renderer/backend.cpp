@@ -77,7 +77,10 @@ static BackendState s_state;
 gs::DisplayMode to_gs_mode(const DisplayConfig& display)
 {
     gs::DisplayMode mode;
-    mode.output = display.output == VideoOutput::Progressive480 ? gs::Output::Progressive480 : gs::Output::Interlaced;
+    mode.output = display.output == VideoOutput::Progressive480   ? gs::Output::Progressive480
+                  : display.output == VideoOutput::Progressive720 ? gs::Output::Progressive720
+                  : display.output == VideoOutput::Interlaced1080 ? gs::Output::Interlaced1080
+                                                                  : gs::Output::Interlaced;
     mode.standard = display.standard == VideoStandard::Ntsc  ? gs::Standard::Ntsc
                     : display.standard == VideoStandard::Pal ? gs::Standard::Pal
                                                              : gs::Standard::Auto;
@@ -85,8 +88,9 @@ gs::DisplayMode to_gs_mode(const DisplayConfig& display)
     mode.frame_format = display.frame_format == FrameFormat::Color16            ? gs::FrameFormat::Color16
                         : display.frame_format == FrameFormat::Color32Display16 ? gs::FrameFormat::Color32Display16
                                                                                 : gs::FrameFormat::Color32;
-    mode.depth_format =
-        display.depth_format == DepthFormat::Depth32 ? gs::DepthFormat::Depth32 : gs::DepthFormat::Depth16;
+    mode.depth_format = display.depth_format == DepthFormat::Depth32 ? gs::DepthFormat::Depth32
+                        : display.depth_format == DepthFormat::None  ? gs::DepthFormat::None
+                                                                     : gs::DepthFormat::Depth16;
     return mode;
 }
 

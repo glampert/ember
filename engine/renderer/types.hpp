@@ -34,6 +34,8 @@ enum class VideoOutput : u8
 {
     Interlaced,     // 480i/576i
     Progressive480, // 480p (FRAME mode)
+    Progressive720, // 720p: 1280x720, 16/16 without depth (FRAME mode, D-72)
+    Interlaced1080, // 1080i: 1920x1024 in two 512-line fields, 16/16 without depth (FRAME mode)
 };
 
 enum class Interlace : u8
@@ -53,6 +55,7 @@ enum class DepthFormat : u8
 {
     Depth16,
     Depth32, // 32-bit colour only
+    None,    // no depth buffer: draws paint in the order they come (the HD modes' only choice)
 };
 
 // The PC's drawing size (D-57). The PC draws into a target of its own and scales it into the window

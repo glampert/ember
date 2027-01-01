@@ -10,6 +10,8 @@
 #include "ember/engine/ps2/gfx/gs/display_mode.hpp"
 #include "ember/engine/test/test.hpp"
 
+#include <string_view>
+
 using namespace ember;
 using namespace ember::gfx;
 
@@ -160,4 +162,107 @@ EMBER_TEST(DisplayMode, ProgressiveRegisters)
 
     const gs::CrtMode crt = gs::crt_mode(progressive);
     EMBER_CHECK(crt.interlaced == 0 && crt.mode == 0x50 && crt.frame_mode == 1);
+}
+
+namespace
+{
+
+gs::DisplayMode hd(gs::Output output)
+{
+    return mode(gs::Standard::Ntsc, gs::FrameFormat::Color16, gs::DepthFormat::None, gs::Interlace::Frame, output);
+}
+
+} // namespace
+
+EMBER_TEST(DisplayMode, HdLayouts)
+{
+    // 720p: two 1280x720 PSMCT16 buffers, 20 pages across and 12 page rows (720 lines pad to 768),
+    // 240 pages each; no depth. 32 pages of 512 left.
+    const gs::VramLayout p720 = gs::plan_layout(hd(gs::Output::Progressive720));
+    EMBER_CHECK(p720.width == 1280 && p720.height == 720);
+    EMBER_CHECK(p720.draw_page[0] == 0 && p720.draw_page[1] == 240);
+    EMBER_CHECK_EQ(p720.fixed_pages, 480u);
+    EMBER_CHECK(!p720.has_depth);
+    EMBER_CHECK(p720.draw == gs::Psm::Ct16 && p720.display == gs::Psm::Ct16);
+    EMBER_CHECK_EQ(p720.texture_begin_block, 480u * 32u);
+
+    // 1080i: two 1920x512 FRAME-mode fields, 30 pages across and exactly 8 page rows.
+    const gs::VramLayout i1080 = gs::plan_layout(hd(gs::Output::Interlaced1080));
+    EMBER_CHECK(i1080.width == 1920 && i1080.height == 512);
+    EMBER_CHECK(i1080.draw_page[0] == 0 && i1080.draw_page[1] == 240);
+    EMBER_CHECK_EQ(i1080.fixed_pages, 480u);
+    EMBER_CHECK_EQ(gs::visible_lines(hd(gs::Output::Interlaced1080)), 1024u);
+    EMBER_CHECK_EQ(gs::display_width(hd(gs::Output::Interlaced1080)), 1920u);
+
+    // Without depth an SD mode keeps only its colour buffers: 16/16 NTSC is 140 pages, 32/32 280.
+    EMBER_CHECK_EQ(
+        gs::plan_layout(mode(gs::Standard::Ntsc, gs::FrameFormat::Color16, gs::DepthFormat::None)).fixed_pages, 140u);
+    EMBER_CHECK_EQ(
+        gs::plan_layout(mode(gs::Standard::Ntsc, gs::FrameFormat::Color32, gs::DepthFormat::None)).fixed_pages, 280u);
+    EMBER_CHECK_EQ(gs::display_width(mode(gs::Standard::Pal, gs::FrameFormat::Color32)), 640u);
+}
+
+EMBER_TEST(DisplayMode, HdRejectsWhatDoesNotFit)
+{
+    using O = gs::Output;
+    for (const O output : { O::Progressive720, O::Interlaced1080 })
+    {
+        EMBER_CHECK(gs::validate(hd(output)) == nullptr);
+
+        gs::DisplayMode deep = hd(output);
+        deep.depth_format = gs::DepthFormat::Depth16;
+        EMBER_CHECK(gs::validate(deep) != nullptr);
+
+        gs::DisplayMode wide = hd(output);
+        wide.frame_format = gs::FrameFormat::Color32;
+        EMBER_CHECK(gs::validate(wide) != nullptr);
+
+        gs::DisplayMode field = hd(output);
+        field.interlace = gs::Interlace::Field;
+        EMBER_CHECK(gs::validate(field) != nullptr);
+    }
+    EMBER_CHECK(std::string_view{ gs::validate(
+                                      []
+                                      {
+                                          gs::DisplayMode m = hd(gs::Output::Progressive720);
+                                          m.depth_format = gs::DepthFormat::Depth16;
+                                          return m;
+                                      }()) }
+                    .find("480 of VRAM's 512 pages") != std::string_view::npos);
+}
+
+EMBER_TEST(DisplayMode, HdRegisters)
+{
+    // 720p: gsKit's 306/24 over 1280 clocks and 720 lines; the buffer fills it at 1 clock a pixel,
+    // so nothing to centre. Only circuit 2 shows it, without the filter.
+    const gs::DisplayMode p720 = hd(gs::Output::Progressive720);
+    const gs::DisplayTiming timing = gs::display_timing(p720);
+    EMBER_CHECK(!timing.filter && !timing.set_smode2);
+    EMBER_CHECK_EQ(timing.display1, gs::display(306, 24, 1, 1, 1280, 720));
+    EMBER_CHECK_EQ(timing.display2, timing.display1);
+    EMBER_CHECK_EQ(timing.pmode, u64{ 0x8046 });
+    EMBER_CHECK_EQ(gs::display_timing(p720, 4, -2).display1, gs::display(310, 22, 1, 1, 1280, 720));
+    const gs::CrtMode crt720 = gs::crt_mode(p720);
+    EMBER_CHECK(crt720.interlaced == 0 && crt720.mode == 0x52 && crt720.frame_mode == 1);
+    EMBER_CHECK_EQ(gs::display_buffers(p720, 240, gs::Psm::Ct16).dispfb1, gs::dispfb(240, 20, gs::Psm::Ct16, 0, 0));
+
+    // 1080i: gsKit's 236/38 over 1920 clocks and 1080 lines; 512 rows at 2 lines each are 1024,
+    // centred 28 lines down (66, even), and a FRAME-mode field sees MAGV one less: register 0.
+    // SMODE2 is written after SetGsCrt as interlaced FRAME mode.
+    const gs::DisplayMode i1080 = hd(gs::Output::Interlaced1080);
+    const gs::DisplayTiming field = gs::display_timing(i1080);
+    EMBER_CHECK_EQ(field.display1, gs::display(236, 66, 1, 1, 1920, 1024));
+    EMBER_CHECK_EQ((field.display1 >> 27) & 0x3u, u64{ 0 });
+    EMBER_CHECK(field.set_smode2);
+    EMBER_CHECK_EQ(field.smode2, gs::smode2(true, true));
+    EMBER_CHECK_EQ(field.smode2, u64{ 3 });
+    // The board's offsets keep the start even: 38 + 28 + 1 is 67, taken back to 66.
+    EMBER_CHECK_EQ(gs::display_timing(i1080, 3, 1).display1, gs::display(239, 66, 1, 1, 1920, 1024));
+    const gs::CrtMode crt1080 = gs::crt_mode(i1080);
+    EMBER_CHECK(crt1080.interlaced == 1 && crt1080.mode == 0x51 && crt1080.frame_mode == 1);
+    EMBER_CHECK_EQ(gs::display_buffers(i1080, 0, gs::Psm::Ct16).dispfb2, gs::dispfb(0, 30, gs::Psm::Ct16, 0, 0));
+
+    EMBER_CHECK(std::string_view{ gs::output_name(p720) } == "720p");
+    EMBER_CHECK(std::string_view{ gs::output_name(i1080) } == "1080i");
+    EMBER_CHECK(std::string_view{ gs::output_name(mode(gs::Standard::Pal, gs::FrameFormat::Color32)) } == "PAL");
 }

@@ -18,13 +18,22 @@ struct CanvasSize
     u16 height = 0;
 };
 
-// The PS2 canvas: 640 by the lines the picture shows (NTSC 448, PAL 512, 480p 480). Auto is NTSC
-// here; the PS2 resolves it from the console's region first. FRAME mode keeps display pixels.
+// The PS2 canvas: 640 by the lines the picture shows (NTSC 448, PAL 512, 480p 480), and 1280x720
+// at 720p and 1920x1024 at 1080i (two 512-line fields, D-72). Auto is NTSC here; the PS2 resolves
+// it from the console's region first. FRAME mode keeps display pixels.
 constexpr CanvasSize console_canvas_size(const DisplayConfig& display)
 {
     if (display.output == VideoOutput::Progressive480)
     {
         return { 640, 480 };
+    }
+    if (display.output == VideoOutput::Progressive720)
+    {
+        return { 1280, 720 };
+    }
+    if (display.output == VideoOutput::Interlaced1080)
+    {
+        return { 1920, 1024 };
     }
     return { 640, display.standard == VideoStandard::Pal ? u16{ 512 } : u16{ 448 } };
 }
